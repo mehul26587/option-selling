@@ -411,6 +411,7 @@ export default {
         service: "LiveIPO Strictly Read-Only DhanHQ Feed Worker",
         storage: creds.storage,
         kvBound: Boolean(env.DHAN_KV),
+        authEnabled: Boolean(env.DHAN_KV),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
         clientIdMasked: maskClientId(creds.clientId),
@@ -536,7 +537,108 @@ export default {
       return jsonResponse(res, res.ok ? 200 : 400);
     }
 
-    // 6. Backward-Compatible Read-Only POST Relay for Direct Proxy Calls
+    // 6. Multi-Provider Cloud Auth (Google, Apple ID / @icloud.com, Email) backed by DHAN_KV
+    if (request.method === "POST" && path === "/auth/register") {
+      if (!env.DHAN_KV) {
+        return jsonResponse({ status: "error", error: "Cloud auth storage (DHAN_KV) is not bound." }, 501);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const email = String(body.email || "").trim().toLowerCase();
+      const name = String(body.name || email.split("@")[0] || "Trader").trim();
+      const provider = String(body.provider || "Email").trim();
+      const passwordHash = String(body.passwordHash || "").trim();
+      if (!email || !email.includes("@") || !passwordHash) {
+        return jsonResponse({ status: "error", error: "Valid email and password hash are required." }, 400);
+      }
+
+      const kvKey = `auth_user:${email}`;
+      const existing = await env.DHAN_KV.get(kvKey, { type: "json" });
+      if (existing) {
+        return jsonResponse({ status: "error", error: "Account already exists for this email. Please log in." }, 409);
+      }
+
+      const userRecord = {
+        id: `usr_${email}`,
+        email,
+        name,
+        provider,
+        passwordHash,
+        createdAt: new Date().toISOString()
+      };
+      await env.DHAN_KV.put(kvKey, JSON.stringify(userRecord));
+      return jsonResponse({
+        status: "ok",
+        user: { id: userRecord.id, email: userRecord.email, name: userRecord.name, provider: userRecord.provider }
+      });
+    }
+
+    if (request.method === "POST" && path === "/auth/login") {
+      if (!env.DHAN_KV) {
+        return jsonResponse({ status: "error", error: "Cloud auth storage (DHAN_KV) is not bound." }, 501);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const email = String(body.email || "").trim().toLowerCase();
+      const passwordHash = String(body.passwordHash || "").trim();
+      if (!email || !passwordHash) {
+        return jsonResponse({ status: "error", error: "Email and password are required." }, 400);
+      }
+
+      const existing = await env.DHAN_KV.get(`auth_user:${email}`, { type: "json" });
+      if (!existing) {
+        return jsonResponse({ status: "error", error: "No account found for this email. Please Create Account first." }, 404);
+      }
+      if (!constantTimeEqual(existing.passwordHash || "", passwordHash)) {
+        return jsonResponse({ status: "error", error: "Incorrect password. Please try again." }, 401);
+      }
+
+      return jsonResponse({
+        status: "ok",
+        user: { id: existing.id, email: existing.email, name: existing.name, provider: existing.provider }
+      });
+    }
+
+    if (request.method === "POST" && path === "/auth/oauth") {
+      if (!env.DHAN_KV) {
+        return jsonResponse({ status: "error", error: "Cloud auth storage (DHAN_KV) is not bound." }, 501);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!email || !email.includes("@")) {
+        return jsonResponse({ status: "error", error: "Valid email is required." }, 400);
+      }
+      const kvKey = `auth_user:${email}`;
+      const existing = await env.DHAN_KV.get(kvKey, { type: "json" });
+      const record = {
+        id: (existing && existing.id) || String(body.id || `usr_${email}`),
+        email,
+        name: String(body.name || (existing && existing.name) || email.split("@")[0]).trim(),
+        provider: String(body.provider || (existing && existing.provider) || "Google").trim(),
+        passwordHash: (existing && existing.passwordHash) || "",
+        updatedAt: new Date().toISOString()
+      };
+      await env.DHAN_KV.put(kvKey, JSON.stringify(record));
+      return jsonResponse({
+        status: "ok",
+        user: { id: record.id, email: record.email, name: record.name, provider: record.provider }
+      });
+    }
+
+    // 7. Backward-Compatible Read-Only POST Relay for Direct Proxy Calls
     if (request.method === "POST" && READONLY_RELAY_PATHS.has(path)) {
       const creds = await resolveDhanCreds(env);
       const clientId = (request.headers.get("client-id") || creds.clientId || "").trim();

@@ -165,7 +165,10 @@ function renderUsersTable(users) {
       html: `
         <tr>
           <td><strong>${u.name || 'User'}</strong></td>
-          <td>${u.email}</td>
+          <td>
+            <div>${u.email}</div>
+            ${u.provider ? `<div style="font-size: 10.5px; color: #64748b; margin-top: 2px;">via ${u.provider}</div>` : ''}
+          </td>
           <td><span style="font-weight: 600; color: #2563eb;">${u.plan || 'Free Trial'}</span></td>
           <td>${u.expiryDate}</td>
           <td>

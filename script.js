@@ -103,9 +103,13 @@ function activateInstantTestPass() {
  */
 
 // ==========================================
-// 1. GOOGLE IDENTITY SERVICES CONFIGURATION
+// 1. MULTI-PROVIDER AUTHENTICATION CONFIGURATION (GOOGLE, APPLE / iCLOUD, EMAIL)
 // ==========================================
 const GOOGLE_CLIENT_ID = "207372613533-2lvj2glt01tn79f5tnd38kcc6d74h2ch.apps.googleusercontent.com";
+const APPLE_CLIENT_ID = ""; // Optional: Add Apple Developer Services ID (e.g. "in.liveipo.web") for 1-click Apple OAuth popup
+const AUTH_WORKER_URL = "https://optionselling.mehul26587.workers.dev";
+let currentAuthMode = "login";
+let _workerAuthEnabled = false;
 
 // Default Plans
 const PLANS = {
@@ -481,6 +485,7 @@ function syncUserToGlobalDB(email, data) {
     email: email,
     name: currentUser ? currentUser.name : email.split("@")[0],
     picture: currentUser ? currentUser.picture : "",
+    provider: (currentUser && currentUser.provider) || detectAuthProvider(email),
     plan: data.plan,
     expiryDate: data.expiryDate,
     status: data.status,
@@ -495,25 +500,318 @@ function syncUserToGlobalDB(email, data) {
   localStorage.setItem("liveipo_users_db", JSON.stringify(db));
 }
 
+function detectAuthProvider(email) {
+  const e = String(email || "").toLowerCase();
+  if (e.endsWith("@icloud.com") || e.endsWith("@me.com") || e.endsWith("@mac.com") || e.endsWith("@privaterelay.appleid.com")) {
+    return "Apple / iCloud";
+  }
+  if (e.endsWith("@gmail.com") || e.endsWith("@googlemail.com")) {
+    return "Google / Gmail";
+  }
+  return "Email";
+}
+
+function getLocalAuthAccounts() {
+  try {
+    const raw = localStorage.getItem("liveipo_auth_accounts_db");
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return {};
+}
+
+function saveLocalAuthAccounts(accountsObj) {
+  localStorage.setItem("liveipo_auth_accounts_db", JSON.stringify(accountsObj));
+}
+
+async function hashAuthPassword(email, password) {
+  const raw = `liveipo::v1::${String(email || "").trim().toLowerCase()}::${String(password || "")}`;
+  if (window.crypto && window.crypto.subtle && typeof TextEncoder !== "undefined") {
+    try {
+      const data = new TextEncoder().encode(raw);
+      const digest = await window.crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+    } catch (e) {}
+  }
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `fnv_${(h >>> 0).toString(16)}`;
+}
+
+async function checkWorkerAuthSupport() {
+  try {
+    const res = await fetch(`${AUTH_WORKER_URL}/live/status`, { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.authEnabled === true) {
+      _workerAuthEnabled = true;
+    }
+  } catch (e) {}
+}
+
+function completeAuthSession(userObj, welcomeMessage) {
+  currentUser = userObj;
+  localStorage.setItem("live_ipo_current_user", JSON.stringify(currentUser));
+  const isoData = getUserIsolatedData(currentUser.email);
+  syncUserToGlobalDB(currentUser.email, isoData);
+  closeAuthModal();
+  renderAuthUI();
+  loadDashboardData();
+  showToast(welcomeMessage || `✓ Welcome ${currentUser.name}! Logged in via ${currentUser.provider || "Email"}.`);
+}
+
 // Google Sign-In Callback Handler
 window.handleGoogleSignIn = function(response) {
   if (!response || !response.credential) return;
   const payload = parseJwt(response.credential);
   if (payload) {
-    currentUser = {
+    const userObj = {
       id: payload.sub,
       name: payload.name || payload.given_name || "User",
-      email: payload.email,
-      picture: payload.picture || ""
+      email: String(payload.email || "").toLowerCase(),
+      picture: payload.picture || "",
+      provider: "Google"
     };
-    localStorage.setItem("live_ipo_current_user", JSON.stringify(currentUser));
-    getUserIsolatedData(currentUser.email);
-    closeAuthModal();
-    renderAuthUI();
-    loadDashboardData();
-    showToast(`✓ Welcome ${currentUser.name}! Logged in successfully.`);
+    if (_workerAuthEnabled) {
+      fetch(`${AUTH_WORKER_URL}/auth/oauth`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(userObj)
+      }).catch(() => {});
+    }
+    completeAuthSession(userObj, `✓ Welcome ${userObj.name}! Signed in with Google.`);
   }
 };
+
+function switchAuthMode(mode) {
+  currentAuthMode = mode === "register" ? "register" : "login";
+  const loginTab = document.getElementById("authTabLogin");
+  const regTab = document.getElementById("authTabRegister");
+  const nameGroup = document.getElementById("authNameGroup");
+  const submitText = document.getElementById("authSubmitBtnText");
+  const passInput = document.getElementById("authPasswordInput");
+
+  if (loginTab) loginTab.classList.toggle("active", currentAuthMode === "login");
+  if (regTab) regTab.classList.toggle("active", currentAuthMode === "register");
+  if (nameGroup) nameGroup.style.display = currentAuthMode === "register" ? "block" : "none";
+  if (submitText) {
+    submitText.textContent = currentAuthMode === "register"
+      ? "Create Account & Login"
+      : "Login with Email / iCloud";
+  }
+  if (passInput) {
+    passInput.setAttribute("autocomplete", currentAuthMode === "register" ? "new-password" : "current-password");
+  }
+  clearAuthFormError();
+}
+
+function applyAuthDomainHint(domainSuffix) {
+  const emailInput = document.getElementById("authEmailInput");
+  if (!emailInput) return;
+  const val = emailInput.value.trim();
+  clearAuthFormError();
+
+  if (!val) {
+    emailInput.value = domainSuffix;
+    emailInput.focus();
+    try {
+      emailInput.setSelectionRange(0, 0);
+    } catch (e) {}
+    return;
+  }
+
+  const localPart = val.includes("@") ? val.split("@")[0] : val;
+  if (!localPart) {
+    emailInput.value = domainSuffix;
+    emailInput.focus();
+    try {
+      emailInput.setSelectionRange(0, 0);
+    } catch (e) {}
+    return;
+  }
+
+  emailInput.value = `${localPart}${domainSuffix}`;
+  const passInput = document.getElementById("authPasswordInput");
+  if (passInput) passInput.focus();
+}
+
+function toggleAuthPasswordVisibility() {
+  const passInput = document.getElementById("authPasswordInput");
+  const toggleBtn = document.getElementById("authPassToggleBtn");
+  if (!passInput) return;
+  const isPass = passInput.type === "password";
+  passInput.type = isPass ? "text" : "password";
+  if (toggleBtn) {
+    toggleBtn.textContent = isPass ? "🙈" : "👁";
+    toggleBtn.title = isPass ? "Hide Password" : "Show Password";
+  }
+}
+
+function showAuthFormError(msg) {
+  const el = document.getElementById("authFormError");
+  if (!el) return;
+  el.textContent = msg;
+  el.style.display = "block";
+}
+
+function clearAuthFormError() {
+  const el = document.getElementById("authFormError");
+  if (!el) return;
+  el.textContent = "";
+  el.style.display = "none";
+}
+
+function triggerGoogleSignIn() {
+  clearAuthFormError();
+  if (window.google && google.accounts && google.accounts.id) {
+    try {
+      google.accounts.id.prompt((notification) => {
+        if (notification && (notification.isNotDisplayed() || notification.isSkippedMoment())) {
+          showAuthFormError("Google One-Tap popup was blocked or origin not authorized. Use the Google button above or sign in below with any Gmail / iCloud / Email.");
+        }
+      });
+      return;
+    } catch (e) {}
+  }
+  showAuthFormError("Google Sign-In SDK did not load in this browser context. You can log in directly below using your Gmail, Apple (@icloud.com), or any Email.");
+}
+
+function triggerAppleOAuthSignIn() {
+  if (!APPLE_CLIENT_ID || !window.AppleID || !AppleID.auth) {
+    applyAuthDomainHint("@icloud.com");
+    showAuthFormError("Official Apple OAuth requires an Apple Services ID. Meanwhile, enter your @icloud.com or @me.com email below to sign in.");
+    return;
+  }
+  AppleID.auth.signIn().then((res) => {
+    const token = res && res.authorization && res.authorization.id_token;
+    const payload = token ? parseJwt(token) : null;
+    if (payload && payload.email) {
+      const email = String(payload.email).toLowerCase();
+      const fullName = res.user && res.user.name
+        ? `${res.user.name.firstName || ""} ${res.user.name.lastName || ""}`.trim()
+        : email.split("@")[0];
+      completeAuthSession({
+        id: payload.sub || `apple_${Date.now()}`,
+        name: fullName || "Apple User",
+        email,
+        picture: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(fullName || email)}`,
+        provider: "Apple ID"
+      }, `✓ Welcome ${fullName || email}! Signed in with Apple.`);
+    }
+  }).catch(() => {
+    showAuthFormError("Apple Sign-In was cancelled or failed.");
+  });
+}
+
+async function submitEmailAuth(event) {
+  if (event) event.preventDefault();
+  clearAuthFormError();
+
+  const nameInput = document.getElementById("authFullNameInput");
+  const emailInput = document.getElementById("authEmailInput");
+  const passInput = document.getElementById("authPasswordInput");
+
+  const email = emailInput ? emailInput.value.trim().toLowerCase() : "";
+  const password = passInput ? passInput.value : "";
+  const fullNameRaw = nameInput ? nameInput.value.trim() : "";
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  if (!emailRegex.test(email)) {
+    showAuthFormError("Please enter a valid email address (e.g. name@icloud.com, name@yahoo.com, name@gmail.com).");
+    if (emailInput) emailInput.focus();
+    return;
+  }
+  if (!password || password.length < 4) {
+    showAuthFormError("Password must be at least 4 characters.");
+    if (passInput) passInput.focus();
+    return;
+  }
+
+  const providerLabel = detectAuthProvider(email);
+  const passwordHash = await hashAuthPassword(email, password);
+  const derivedName = fullNameRaw || email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+
+  // If upgraded Cloudflare Worker auth endpoint is active, authenticate across cloud KV too
+  if (_workerAuthEnabled) {
+    try {
+      const endpoint = currentAuthMode === "register" ? "/auth/register" : "/auth/login";
+      const res = await fetch(`${AUTH_WORKER_URL}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email,
+          name: derivedName,
+          provider: providerLabel,
+          passwordHash
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || data.status !== "ok") {
+        showAuthFormError(data.error || "Authentication failed. Please check your details.");
+        return;
+      }
+      const userObj = {
+        id: data.user.id || `usr_${email}`,
+        name: data.user.name || derivedName,
+        email,
+        picture: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(data.user.name || derivedName)}`,
+        provider: data.user.provider || providerLabel
+      };
+      completeAuthSession(userObj, `✓ Welcome ${userObj.name}! Logged in via ${userObj.provider}.`);
+      return;
+    } catch (err) {
+      // Fall back cleanly to local storage store if offline
+    }
+  }
+
+  const accounts = getLocalAuthAccounts();
+  if (currentAuthMode === "register") {
+    if (accounts[email]) {
+      showAuthFormError("Account already exists for this email. Please click 'Login' above and enter your password.");
+      return;
+    }
+    const newAccount = {
+      id: `usr_${Date.now().toString(36)}`,
+      email,
+      name: derivedName,
+      provider: providerLabel,
+      passwordHash,
+      createdAt: new Date().toISOString()
+    };
+    accounts[email] = newAccount;
+    saveLocalAuthAccounts(accounts);
+
+    completeAuthSession({
+      id: newAccount.id,
+      name: newAccount.name,
+      email,
+      picture: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(newAccount.name)}`,
+      provider: providerLabel
+    }, `✓ Account created! Welcome ${newAccount.name} (${providerLabel}).`);
+    return;
+  }
+
+  const existing = accounts[email];
+  if (!existing) {
+    showAuthFormError("No account found for this email yet. Click 'Create Account' tab above to register in 5 seconds.");
+    return;
+  }
+  if (existing.passwordHash !== passwordHash) {
+    showAuthFormError("Incorrect password. Please try again.");
+    if (passInput) passInput.focus();
+    return;
+  }
+
+  completeAuthSession({
+    id: existing.id || `usr_${email}`,
+    name: existing.name || derivedName,
+    email,
+    picture: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(existing.name || derivedName)}`,
+    provider: existing.provider || providerLabel
+  }, `✓ Welcome back ${existing.name || derivedName}!`);
+}
 
 function logoutUser() {
   localStorage.removeItem("live_ipo_current_user");
@@ -1444,12 +1742,12 @@ function renderSubscriptionTab(userData) {
   if (!currentUser) {
     container.innerHTML = `
       <div style="text-align: center; padding: 60px 20px; background: #fff; border-radius: 12px; border: 1px solid #e2e8f0;">
-        <h3 style="font-size: 20px; margin-bottom: 12px; color: #0f172a;">🔐 Google Login Required</h3>
+        <h3 style="font-size: 20px; margin-bottom: 12px; color: #0f172a;">🔐 Account Login Required</h3>
         <p style="color: #64748b; margin-bottom: 24px; max-width: 480px; margin-left: auto; margin-right: auto;">
-          Please sign in with your Google Account to view your subscription status, renew plan, and access verified options selling calls.
+          Please sign in with Google, Apple (@icloud.com), or any Email to view your subscription status, renew plan, and access verified options selling calls.
         </p>
         <button class="btn-gsi" style="margin: 0 auto;" onclick="openAuthModal()">
-          <img src="https://www.gstatic.com/images/branding/product/1x/gsa_512dp.png" alt="Google"> Sign In With Google
+          <img src="https://www.gstatic.com/images/branding/product/1x/gsa_512dp.png" alt="Sign In"> Sign In / Create Account
         </button>
       </div>
     `;
@@ -1783,11 +2081,14 @@ function switchTab(tabId) {
 }
 
 function openAuthModal() {
+  clearAuthFormError();
+  ensureGoogleGsiInitialized();
   const modal = document.getElementById("authModalOverlay");
   if (modal) modal.classList.add("active");
 }
 
 function closeAuthModal() {
+  clearAuthFormError();
   const modal = document.getElementById("authModalOverlay");
   if (modal) modal.classList.remove("active");
 }
@@ -2375,6 +2676,41 @@ function addStrikeToStrategyBasket(strike, type, action) {
 // ==========================================
 // 9. INITIALIZATION ON DOM READY
 // ==========================================
+let _gsiInitialized = false;
+
+function ensureGoogleGsiInitialized() {
+  if (!(window.google && google.accounts && google.accounts.id)) return;
+  try {
+    if (!_gsiInitialized) {
+      google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: window.handleGoogleSignIn,
+        auto_select: false
+      });
+      _gsiInitialized = true;
+    }
+
+    const modalBtnCont = document.getElementById("modalGsiContainer");
+    const fallbackGoogleBtn = document.getElementById("customGoogleFallbackBtn");
+    if (modalBtnCont && modalBtnCont.childElementCount === 0) {
+      google.accounts.id.renderButton(modalBtnCont, {
+        theme: "outline",
+        size: "large",
+        shape: "rectangular",
+        text: "continue_with",
+        width: 356
+      });
+      setTimeout(() => {
+        if (modalBtnCont.querySelector("iframe") && fallbackGoogleBtn) {
+          fallbackGoogleBtn.style.display = "none";
+        }
+      }, 600);
+    }
+  } catch (e) {
+    console.warn("GSI init note:", e);
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   renderAuthUI();
   syncFrontendPlanCards();
@@ -2382,39 +2718,17 @@ document.addEventListener("DOMContentLoaded", () => {
   populateExpiryDropdown(currentOcSymbol);
   fetchNSEOptionChain();
   startRealtimeOptionChainTicks();
+  checkWorkerAuthSupport();
 
-  if (window.google && google.accounts && google.accounts.id) {
-    try {
-      google.accounts.id.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        callback: window.handleGoogleSignIn,
-        auto_select: false
-      });
-
-      const headerBtnCont = document.getElementById("headerGsiContainer");
-      if (headerBtnCont) {
-        google.accounts.id.renderButton(headerBtnCont, {
-          theme: "outline",
-          size: "medium",
-          shape: "pill",
-          text: "signin_with"
-        });
-      }
-
-      const modalBtnCont = document.getElementById("modalGsiContainer");
-      if (modalBtnCont) {
-        google.accounts.id.renderButton(modalBtnCont, {
-          theme: "filled_blue",
-          size: "large",
-          shape: "rectangular",
-          text: "continue_with"
-        });
-      }
-    } catch (e) {
-      console.warn("GSI init note:", e);
-    }
+  const appleBtn = document.getElementById("officialAppleOAuthBtn");
+  if (appleBtn && APPLE_CLIENT_ID) {
+    appleBtn.style.display = "inline-flex";
   }
+
+  ensureGoogleGsiInitialized();
 });
+
+window.addEventListener("load", ensureGoogleGsiInitialized);
 
 
 function calculateSubscriberCustomPnl() {
