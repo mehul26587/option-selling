@@ -143,39 +143,61 @@ function refreshAdminDashboard() {
 // 3. USER MANAGEMENT & EXPIRY EXTENSION
 // ==========================================
 function renderUsersTable(users) {
-  const tbody = document.getElementById("adminUsersTableBody");
+  const activeTbody = document.getElementById("adminActiveUsersTableBody");
+  const inactiveTbody = document.getElementById("adminInactiveUsersTableBody");
+  const activeCountEl = document.getElementById("adminActiveUsersCount");
+  const inactiveCountEl = document.getElementById("adminInactiveUsersCount");
   const detailedTbody = document.getElementById("adminUsersDetailedTableBody");
-  if (!tbody && !detailedTbody) return;
+  if (!activeTbody && !inactiveTbody && !detailedTbody) return;
 
   const now = new Date();
-
-  const usersHtml = users.map(u => {
+  const buildUserRow = (u) => {
     const expDate = new Date(u.expiryDate);
     const diffDays = Math.ceil((expDate - now) / 86400000);
     const isExpired = diffDays <= 0;
+    return {
+      isExpired,
+      html: `
+        <tr>
+          <td><strong>${u.name || 'User'}</strong></td>
+          <td>${u.email}</td>
+          <td><span style="font-weight: 600; color: #2563eb;">${u.plan || 'Free Trial'}</span></td>
+          <td>${u.expiryDate}</td>
+          <td>
+            <span class="${isExpired ? 'badge-expired' : 'badge-active'}">
+              ${isExpired ? `Expired (${Math.abs(diffDays)}d ago)` : `${diffDays} Days Left`}
+            </span>
+          </td>
+          <td>
+            <button class="admin-btn-primary" style="padding: 5px 10px; font-size: 11.5px;" onclick="openExtendModal('${u.email}')">
+              ⏳ Extend Expiry
+            </button>
+          </td>
+        </tr>
+      `
+    };
+  };
 
-    return `
-      <tr>
-        <td><strong>${u.name || 'User'}</strong></td>
-        <td>${u.email}</td>
-        <td><span style="font-weight: 600; color: #2563eb;">${u.plan || 'Free Trial'}</span></td>
-        <td>${u.expiryDate}</td>
-        <td>
-          <span class="${isExpired ? 'badge-expired' : 'badge-active'}">
-            ${isExpired ? `Expired (${Math.abs(diffDays)}d ago)` : `${diffDays} Days Left`}
-          </span>
-        </td>
-        <td>
-          <button class="admin-btn-primary" style="padding: 5px 10px; font-size: 11.5px;" onclick="openExtendModal('${u.email}')">
-            ⏳ Extend Expiry
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join("");
+  const rows = users.map(buildUserRow);
+  const activeRows = rows.filter(r => !r.isExpired).map(r => r.html);
+  const inactiveRows = rows.filter(r => r.isExpired).map(r => r.html);
 
-  if (tbody) tbody.innerHTML = usersHtml;
-  if (detailedTbody) detailedTbody.innerHTML = usersHtml;
+  if (activeCountEl) activeCountEl.textContent = activeRows.length;
+  if (inactiveCountEl) inactiveCountEl.textContent = inactiveRows.length;
+
+  if (activeTbody) {
+    activeTbody.innerHTML = activeRows.length
+      ? activeRows.join("")
+      : `<tr><td colspan="6" style="text-align: center; color: #64748b; padding: 14px;">No active users</td></tr>`;
+  }
+  if (inactiveTbody) {
+    inactiveTbody.innerHTML = inactiveRows.length
+      ? inactiveRows.join("")
+      : `<tr><td colspan="6" style="text-align: center; color: #64748b; padding: 14px;">No non-active users</td></tr>`;
+  }
+  if (detailedTbody) {
+    detailedTbody.innerHTML = rows.map(r => r.html).join("");
+  }
 }
 
 function openExtendModal(email) {

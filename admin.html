@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261128-9">
-  <link rel="stylesheet" href="style.css?v=20261128-9">
+  <link rel="stylesheet" href="admin.css?v=20261130-1">
+  <link rel="stylesheet" href="style.css?v=20261130-1">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -37,7 +37,7 @@
     <ul class="admin-nav">
       <li class="admin-nav-item">
         <a class="admin-nav-link active" data-tab="overview" onclick="switchAdminTab('overview')">
-          <span>📊</span> Overview & Stats
+          <span>📊</span> Overview
         </a>
       </li>
       <li class="admin-nav-item">
@@ -116,9 +116,10 @@
 
     <!-- ==================== SECTION 1: OVERVIEW ==================== -->
     <section class="admin-tab-section" id="adminTab-overview">
+      <!-- Active Users Table -->
       <div class="admin-card">
         <div class="admin-card-head">
-          <h2>Active Users & Expiry Overview</h2>
+          <h2>✅ Active Users <span id="adminActiveUsersCount" style="font-size: 12px; font-weight: 600; color: #059669; background: #ecfdf5; padding: 2px 8px; border-radius: 12px; margin-left: 6px;">0</span></h2>
           <button class="admin-btn-primary" onclick="switchAdminTab('users')">Manage All Users</button>
         </div>
         <div class="table-responsive">
@@ -133,7 +134,32 @@
                 <th>Quick Action</th>
               </tr>
             </thead>
-            <tbody id="adminUsersTableBody">
+            <tbody id="adminActiveUsersTableBody">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Non-Active Users Table -->
+      <div class="admin-card">
+        <div class="admin-card-head">
+          <h2>⏸️ Non-Active Users <span id="adminInactiveUsersCount" style="font-size: 12px; font-weight: 600; color: #dc2626; background: #fee2e2; padding: 2px 8px; border-radius: 12px; margin-left: 6px;">0</span></h2>
+          <button class="btn-export" onclick="switchAdminTab('users')">View All Users</button>
+        </div>
+        <div class="table-responsive">
+          <table class="custom-table">
+            <thead>
+              <tr>
+                <th>User Name</th>
+                <th>Google Account Email</th>
+                <th>Current Plan</th>
+                <th>Expiry Date</th>
+                <th>Status</th>
+                <th>Quick Action</th>
+              </tr>
+            </thead>
+            <tbody id="adminInactiveUsersTableBody">
               <!-- Dynamically populated -->
             </tbody>
           </table>
@@ -142,7 +168,7 @@
 
       <div class="admin-card">
         <div class="admin-card-head">
-          <h2>Option Selling Calls Monitor</h2>
+          <h2>Trade Management</h2>
           <div style="display: flex; gap: 8px;">
             <button class="admin-btn-primary" onclick="openAddTradeModal()">+ Publish New Trade</button>
             <button class="btn-export" onclick="openBulkCsvModal()">📥 Import CSV</button>
@@ -812,8 +838,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261128-9"></script>
-  <script src="script.js?v=20261128-9"></script>
-  <script src="admin.js?v=20261128-9"></script>
+  <script src="option-chain-engine.js?v=20261130-1"></script>
+  <script src="script.js?v=20261130-1"></script>
+  <script src="admin.js?v=20261130-1"></script>
 </body>
 </html>
