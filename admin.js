@@ -121,7 +121,11 @@ function refreshAdminDashboard() {
   }).length;
 
   let totalRev = 0;
-  payments.forEach(p => totalRev += (p.amount || 0));
+  payments.forEach(p => {
+    if ((p.status || "PAID").toUpperCase() === "PAID") {
+      totalRev += (p.amount || 0);
+    }
+  });
 
   const totalUsersEl = document.getElementById("adminStatUsers");
   const activeSubsEl = document.getElementById("adminStatActiveSubs");
@@ -137,6 +141,7 @@ function refreshAdminDashboard() {
   renderUsersTable(users);
   renderTradesTable(trades);
   renderPaymentsTable(payments);
+  loadAdminUpiAndPlans();
 }
 
 // ==========================================
@@ -482,21 +487,277 @@ function parseAndImportCSV(csvText) {
 // ==========================================
 // 6. PAYMENTS & TRANSACTIONS
 // ==========================================
+const DEFAULT_ADMIN_PLANS = {
+  basic: { id: "basic", name: "Basic Starter", price: 999, durationDays: 30 },
+  silver: { id: "silver", name: "Silver Trader", price: 2499, durationDays: 90 },
+  gold: { id: "gold", name: "Gold Pro", price: 4499, durationDays: 180 },
+  premium: { id: "premium", name: "Premium Elite", price: 7999, durationDays: 365 }
+};
+
+function getAdminUpiConfig() {
+  try {
+    const raw = localStorage.getItem("liveipo_upi_config");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.upiId) {
+        return {
+          upiId: parsed.upiId.trim(),
+          payeeName: (parsed.payeeName || "LiveIPO Option Selling").trim()
+        };
+      }
+    }
+  } catch (e) {}
+  return { upiId: "liveipo@icici", payeeName: "LiveIPO Option Selling" };
+}
+
+function getAdminPlansConfig() {
+  const merged = {};
+  Object.keys(DEFAULT_ADMIN_PLANS).forEach(k => {
+    merged[k] = { ...DEFAULT_ADMIN_PLANS[k] };
+  });
+  try {
+    const raw = localStorage.getItem("liveipo_plans_config");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        Object.keys(merged).forEach(k => {
+          if (parsed[k]) {
+            merged[k].name = parsed[k].name || merged[k].name;
+            merged[k].price = Number(parsed[k].price) > 0 ? Number(parsed[k].price) : merged[k].price;
+            merged[k].durationDays = Number(parsed[k].durationDays) > 0 ? Number(parsed[k].durationDays) : merged[k].durationDays;
+          }
+        });
+      }
+    }
+  } catch (e) {}
+  return merged;
+}
+
+function loadAdminUpiAndPlans() {
+  const upiCfg = getAdminUpiConfig();
+  const plans = getAdminPlansConfig();
+
+  const upiInput = document.getElementById("adminUpiIdInput");
+  const payeeInput = document.getElementById("adminPayeeNameInput");
+  if (upiInput) upiInput.value = upiCfg.upiId;
+  if (payeeInput) payeeInput.value = upiCfg.payeeName;
+
+  const tbody = document.getElementById("adminPlansConfigBody");
+  if (!tbody) return;
+
+  tbody.innerHTML = Object.keys(plans).map(key => {
+    const p = plans[key];
+    return `
+      <tr>
+        <td><strong style="text-transform: uppercase;">${key}</strong></td>
+        <td>
+          <input type="text" id="planName_${key}" value="${p.name}" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;" />
+        </td>
+        <td>
+          <input type="number" id="planPrice_${key}" value="${p.price}" min="1" style="width: 110px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 700;" />
+        </td>
+        <td>
+          <input type="number" id="planDays_${key}" value="${p.durationDays}" min="1" style="width: 90px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;" />
+        </td>
+        <td>
+          <button type="button" class="btn-extend" style="background: #0f172a; padding: 5px 10px; font-size: 12px;" onclick="previewPlanUpiQr('${key}')">
+            📱 Preview QR
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function saveAdminUpiAndPlans() {
+  const upiInput = document.getElementById("adminUpiIdInput");
+  const payeeInput = document.getElementById("adminPayeeNameInput");
+  const upiId = upiInput ? upiInput.value.trim() : "liveipo@icici";
+  const payeeName = payeeInput ? payeeInput.value.trim() : "LiveIPO Option Selling";
+
+  if (!upiId || !upiId.includes("@")) {
+    alert("કૃપા કરીને માન્ય UPI ID દાખલ કરો (ઉદા. yourname@okicici).");
+    if (upiInput) upiInput.focus();
+    return;
+  }
+
+  localStorage.setItem("liveipo_upi_config", JSON.stringify({ upiId, payeeName: payeeName || "LiveIPO Option Selling" }));
+
+  const currentPlans = getAdminPlansConfig();
+  const updatedPlans = {};
+  Object.keys(currentPlans).forEach(key => {
+    const nameEl = document.getElementById(`planName_${key}`);
+    const priceEl = document.getElementById(`planPrice_${key}`);
+    const daysEl = document.getElementById(`planDays_${key}`);
+    updatedPlans[key] = {
+      id: key,
+      name: (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : currentPlans[key].name,
+      price: (priceEl && Number(priceEl.value) > 0) ? Number(priceEl.value) : currentPlans[key].price,
+      durationDays: (daysEl && Number(daysEl.value) > 0) ? Number(daysEl.value) : currentPlans[key].durationDays
+    };
+  });
+
+  localStorage.setItem("liveipo_plans_config", JSON.stringify(updatedPlans));
+  loadAdminUpiAndPlans();
+  alert("✓ UPI ID અને Subscription Plans સફળતાપૂર્વક સેવ થઈ ગયા છે!");
+}
+
+function previewPlanUpiQr(planKey) {
+  const upiInput = document.getElementById("adminUpiIdInput");
+  const payeeInput = document.getElementById("adminPayeeNameInput");
+  const upiCfg = getAdminUpiConfig();
+  const upiId = (upiInput && upiInput.value.trim()) ? upiInput.value.trim() : upiCfg.upiId;
+  const payeeName = (payeeInput && payeeInput.value.trim()) ? payeeInput.value.trim() : upiCfg.payeeName;
+
+  const plans = getAdminPlansConfig();
+  const plan = plans[planKey];
+  if (!plan) return;
+
+  const nameEl = document.getElementById(`planName_${planKey}`);
+  const priceEl = document.getElementById(`planPrice_${planKey}`);
+  const planName = (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : plan.name;
+  const price = (priceEl && Number(priceEl.value) > 0) ? Number(priceEl.value) : plan.price;
+
+  const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payeeName)}&am=${price}&cu=INR&tn=${encodeURIComponent(planName + " Subscription")}`;
+
+  const titleEl = document.getElementById("adminQrPreviewTitle");
+  const amountEl = document.getElementById("adminQrPreviewAmount");
+  const imgEl = document.getElementById("adminQrPreviewImg");
+  const upiEl = document.getElementById("adminQrPreviewUpi");
+  const overlay = document.getElementById("adminQrPreviewOverlay");
+
+  if (titleEl) titleEl.textContent = `${planName} — Fixed QR`;
+  if (amountEl) amountEl.textContent = `₹${price.toLocaleString("en-IN")}`;
+  if (imgEl) imgEl.src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(upiUri)}`;
+  if (upiEl) upiEl.textContent = `UPI ID: ${upiId}`;
+  if (overlay) overlay.classList.add("active");
+}
+
+function closeAdminQrPreview() {
+  const overlay = document.getElementById("adminQrPreviewOverlay");
+  if (overlay) overlay.classList.remove("active");
+}
+
 function renderPaymentsTable(payments) {
   const tbody = document.getElementById("adminPaymentsTableBody");
   if (!tbody) return;
 
-  tbody.innerHTML = payments.map(p => `
-    <tr>
-      <td><strong>${p.invoiceId}</strong></td>
-      <td>${p.date}</td>
-      <td>${p.userName || 'Member'} (${p.userEmail})</td>
-      <td><strong>${p.planName}</strong></td>
-      <td><strong>₹${(p.amount || 0).toLocaleString("en-IN")}</strong></td>
-      <td>${p.method || 'Razorpay UPI'}</td>
-      <td><span class="badge-active">PAID</span></td>
-    </tr>
-  `).join("");
+  if (!payments || payments.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding: 20px; color:#64748b;">No payment records yet.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = payments.map(p => {
+    const st = (p.status || "PAID").toUpperCase();
+    let badgeHtml = `<span class="badge-active">PAID</span>`;
+    let actionHtml = `<span style="color:#64748b; font-size:12px;">Verified</span>`;
+
+    if (st === "PENDING_VERIFICATION") {
+      badgeHtml = `<span style="background:#fef3c7; color:#b45309; padding:4px 8px; border-radius:6px; font-weight:700; font-size:11px;">PENDING UTR</span>`;
+      actionHtml = `
+        <button type="button" class="btn-extend" style="background:#10b981; padding:4px 8px; font-size:11px; margin-right:4px;" onclick="approvePaymentRecord('${p.invoiceId}')">✓ Approve</button>
+        <button type="button" class="btn-extend" style="background:#ef4444; padding:4px 8px; font-size:11px;" onclick="rejectPaymentRecord('${p.invoiceId}')">✕ Reject</button>
+      `;
+    } else if (st === "REJECTED") {
+      badgeHtml = `<span class="badge-expired">REJECTED</span>`;
+      actionHtml = `
+        <button type="button" class="btn-extend" style="background:#10b981; padding:4px 8px; font-size:11px;" onclick="approvePaymentRecord('${p.invoiceId}')">✓ Approve</button>
+      `;
+    }
+
+    return `
+      <tr>
+        <td><strong>${p.invoiceId}</strong></td>
+        <td>${p.date}</td>
+        <td>${p.userName || 'Member'} (${p.userEmail || '-'})</td>
+        <td><strong>${p.planName}</strong></td>
+        <td><strong>₹${(p.amount || 0).toLocaleString("en-IN")}</strong></td>
+        <td>${p.utr ? `<code>${p.utr}</code>` : (p.method || 'Razorpay UPI')}</td>
+        <td>${badgeHtml}</td>
+        <td>${actionHtml}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function syncUserPaymentStatus(userEmail, invoiceId, newStatus, planObj) {
+  if (!userEmail) return;
+  try {
+    const key = `liveipo_user_${userEmail}`;
+    const raw = localStorage.getItem(key);
+    let userData = raw ? JSON.parse(raw) : { payments: [] };
+    if (Array.isArray(userData.payments)) {
+      userData.payments = userData.payments.map(item =>
+        item.invoiceId === invoiceId ? { ...item, status: newStatus } : item
+      );
+    }
+    if (newStatus === "PAID" && planObj) {
+      const now = new Date();
+      const base = (userData.expiryDate && new Date(userData.expiryDate) > now)
+        ? new Date(userData.expiryDate)
+        : now;
+      base.setDate(base.getDate() + (planObj.durationDays || 30));
+      userData.plan = planObj.name;
+      userData.expiryDate = base.toISOString().split("T")[0];
+    }
+    localStorage.setItem(key, JSON.stringify(userData));
+  } catch (e) {}
+}
+
+function approvePaymentRecord(invoiceId) {
+  const payments = getAdminPayments();
+  const idx = payments.findIndex(p => p.invoiceId === invoiceId);
+  if (idx === -1) return;
+
+  const target = payments[idx];
+  target.status = "PAID";
+  localStorage.setItem("liveipo_payments_db", JSON.stringify(payments));
+
+  const plans = getAdminPlansConfig();
+  const planObj = (target.planId && plans[target.planId]) ? plans[target.planId] : { name: target.planName, durationDays: 30 };
+
+  if (target.userEmail) {
+    syncUserPaymentStatus(target.userEmail, invoiceId, "PAID", planObj);
+
+    const users = getAdminUsers();
+    const uIdx = users.findIndex(u => u.email === target.userEmail);
+    const now = new Date();
+    if (uIdx !== -1) {
+      const base = (users[uIdx].expiryDate && new Date(users[uIdx].expiryDate) > now)
+        ? new Date(users[uIdx].expiryDate)
+        : now;
+      base.setDate(base.getDate() + (planObj.durationDays || 30));
+      users[uIdx].plan = planObj.name;
+      users[uIdx].expiryDate = base.toISOString().split("T")[0];
+    } else {
+      const exp = new Date(now);
+      exp.setDate(exp.getDate() + (planObj.durationDays || 30));
+      users.unshift({
+        name: target.userName || "Member",
+        email: target.userEmail,
+        plan: planObj.name,
+        expiryDate: exp.toISOString().split("T")[0],
+        joined: now.toISOString().split("T")[0]
+      });
+    }
+    localStorage.setItem("liveipo_users_db", JSON.stringify(users));
+  }
+
+  refreshAdminDashboard();
+}
+
+function rejectPaymentRecord(invoiceId) {
+  const payments = getAdminPayments();
+  const idx = payments.findIndex(p => p.invoiceId === invoiceId);
+  if (idx === -1) return;
+
+  payments[idx].status = "REJECTED";
+  localStorage.setItem("liveipo_payments_db", JSON.stringify(payments));
+
+  if (payments[idx].userEmail) {
+    syncUserPaymentStatus(payments[idx].userEmail, invoiceId, "REJECTED", null);
+  }
+  refreshAdminDashboard();
 }
 
 // ==========================================

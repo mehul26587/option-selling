@@ -115,6 +115,68 @@ const PLANS = {
   premium: { id: "premium", name: "Premium Elite", price: 7999, durationDays: 365, trades: "All Access + Direct Support" }
 };
 
+function getUpiConfig() {
+  try {
+    const raw = localStorage.getItem("liveipo_upi_config");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.upiId) {
+        return {
+          upiId: parsed.upiId.trim(),
+          payeeName: (parsed.payeeName || "LiveIPO Option Selling").trim()
+        };
+      }
+    }
+  } catch (e) {}
+  return { upiId: "liveipo@icici", payeeName: "LiveIPO Option Selling" };
+}
+
+function getDynamicPlans() {
+  const merged = {};
+  Object.keys(PLANS).forEach(k => {
+    merged[k] = { ...PLANS[k] };
+  });
+  try {
+    const raw = localStorage.getItem("liveipo_plans_config");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        Object.keys(merged).forEach(k => {
+          if (parsed[k]) {
+            merged[k].name = parsed[k].name || merged[k].name;
+            merged[k].price = Number(parsed[k].price) > 0 ? Number(parsed[k].price) : merged[k].price;
+            merged[k].durationDays = Number(parsed[k].durationDays) > 0 ? Number(parsed[k].durationDays) : merged[k].durationDays;
+          }
+        });
+      }
+    }
+  } catch (e) {}
+  return merged;
+}
+
+function buildUpiPayUri(upiCfg, plan) {
+  const pa = encodeURIComponent(upiCfg.upiId || "liveipo@icici");
+  const pn = encodeURIComponent(upiCfg.payeeName || "LiveIPO Option Selling");
+  const am = Number(plan.price || 0);
+  const tn = encodeURIComponent(`${plan.name} Subscription`);
+  return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+}
+
+function syncFrontendPlanCards() {
+  const plans = getDynamicPlans();
+  Object.keys(plans).forEach(key => {
+    const card = document.querySelector(`[data-plan-key="${key}"]`);
+    if (!card) return;
+    const plan = plans[key];
+    const nameEl = card.querySelector(".plan-name");
+    const amountEl = card.querySelector(".plan-amount");
+    const durEl = card.querySelector(".plan-duration");
+    if (nameEl) nameEl.textContent = plan.name;
+    if (amountEl) amountEl.textContent = `₹${plan.price.toLocaleString("en-IN")}`;
+    if (durEl) durEl.textContent = `/ ${plan.durationDays} Days`;
+  });
+}
+
 // ==========================================
 // 2. MULTI-LEG OPTION STRATEGIES DATA (SENSIBULL STYLE)
 // 3 Strikes combined into 1 Single Trade with Day-by-Day Analysis
@@ -1472,21 +1534,30 @@ function renderPaymentsTab(userData) {
         </tr>
       </thead>
       <tbody>
-        ${payments.map(p => `
+        ${payments.map(p => {
+          const st = (p.status || "PAID").toUpperCase();
+          let badgeHtml = `<span style="color: #10b981; font-weight: 700; background: #ecfdf5; padding: 4px 8px; border-radius: 4px;">SUCCESS</span>`;
+          if (st === "PENDING_VERIFICATION") {
+            badgeHtml = `<span style="color: #b45309; font-weight: 700; background: #fef3c7; padding: 4px 8px; border-radius: 4px;">PENDING UTR</span>`;
+          } else if (st === "REJECTED") {
+            badgeHtml = `<span style="color: #dc2626; font-weight: 700; background: #fee2e2; padding: 4px 8px; border-radius: 4px;">REJECTED</span>`;
+          }
+          return `
           <tr>
             <td><strong>${p.invoiceId}</strong></td>
             <td>${p.date}</td>
             <td>${p.planName}</td>
-            <td><strong>₹${p.amount.toLocaleString("en-IN")}</strong></td>
+            <td><strong>₹${(p.amount || 0).toLocaleString("en-IN")}</strong></td>
             <td>${p.method || 'UPI / Razorpay'}</td>
-            <td><span style="color: #10b981; font-weight: 700; background: #ecfdf5; padding: 4px 8px; border-radius: 4px;">SUCCESS</span></td>
+            <td>${badgeHtml}</td>
             <td>
               <button class="btn-export" style="padding: 4px 8px; font-size: 11px;" onclick="downloadInvoice('${p.invoiceId}', '${p.planName}', ${p.amount}, '${p.date}')">
                 📄 Receipt
               </button>
             </td>
           </tr>
-        `).join("")}
+        `;
+        }).join("")}
       </tbody>
     </table>
   `;
@@ -1500,14 +1571,32 @@ function startPlanSubscription(planKey) {
     openAuthModal();
     return;
   }
-  const plan = PLANS[planKey];
+  const plans = getDynamicPlans();
+  const plan = plans[planKey];
   if (!plan) return;
   selectedPlanForPayment = plan;
+
+  const upiCfg = getUpiConfig();
+  const upiUri = buildUpiPayUri(upiCfg, plan);
 
   document.getElementById("modalPlanName").textContent = plan.name;
   document.getElementById("modalPlanAmount").textContent = `₹${plan.price.toLocaleString("en-IN")}`;
   document.getElementById("modalPlanDuration").textContent = `${plan.durationDays} Days Membership`;
   document.getElementById("modalUserEmail").textContent = currentUser.email;
+
+  const qrImg = document.getElementById("modalUpiQrImg");
+  if (qrImg) {
+    qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(upiUri)}`;
+    qrImg.alt = `UPI QR for ₹${plan.price}`;
+  }
+  const upiDisplay = document.getElementById("modalUpiIdDisplay");
+  if (upiDisplay) upiDisplay.textContent = upiCfg.upiId;
+
+  const upiAppLink = document.getElementById("modalUpiAppLink");
+  if (upiAppLink) upiAppLink.href = upiUri;
+
+  const utrInput = document.getElementById("upiUtrInput");
+  if (utrInput) utrInput.value = "";
 
   const overlay = document.getElementById("razorpayModalOverlay");
   if (overlay) overlay.classList.add("active");
@@ -1517,6 +1606,65 @@ function closeRazorpayModal() {
   const overlay = document.getElementById("razorpayModalOverlay");
   if (overlay) overlay.classList.remove("active");
   selectedPlanForPayment = null;
+}
+
+function copyModalUpiId() {
+  const upiCfg = getUpiConfig();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(upiCfg.upiId).then(() => {
+      showToast(`UPI ID copied: ${upiCfg.upiId}`);
+    }).catch(() => {
+      showToast(`UPI ID: ${upiCfg.upiId}`);
+    });
+  } else {
+    showToast(`UPI ID: ${upiCfg.upiId}`);
+  }
+}
+
+function submitUpiPaymentUtr() {
+  if (!selectedPlanForPayment || !currentUser) return;
+  const utrInput = document.getElementById("upiUtrInput");
+  const utr = utrInput ? utrInput.value.trim() : "";
+  if (!utr || utr.length < 6) {
+    showToast("⚠️ Please enter a valid 12-digit UPI UTR / Reference number.");
+    if (utrInput) utrInput.focus();
+    return;
+  }
+
+  const now = new Date();
+  const invoiceId = `INV-${Date.now().toString().slice(-6)}`;
+  const paymentRecord = {
+    invoiceId: invoiceId,
+    planId: selectedPlanForPayment.id,
+    planName: selectedPlanForPayment.name,
+    amount: selectedPlanForPayment.price,
+    date: now.toISOString().split("T")[0],
+    method: `UPI QR (UTR: ${utr})`,
+    utr: utr,
+    status: "PENDING_VERIFICATION"
+  };
+
+  let userData = getUserData(currentUser.email);
+  if (!userData) userData = { payments: [] };
+  if (!Array.isArray(userData.payments)) userData.payments = [];
+  userData.payments.unshift(paymentRecord);
+  saveUserData(currentUser.email, userData);
+
+  let globalPayments = [];
+  try {
+    const rawP = localStorage.getItem("liveipo_payments_db");
+    if (rawP) globalPayments = JSON.parse(rawP);
+  } catch (e) {}
+  globalPayments.unshift({
+    ...paymentRecord,
+    userEmail: currentUser.email,
+    userName: currentUser.name
+  });
+  localStorage.setItem("liveipo_payments_db", JSON.stringify(globalPayments));
+
+  closeRazorpayModal();
+  loadDashboardData();
+  showToast(`✓ Payment UTR (${utr}) submitted! Admin will verify & activate your plan shortly.`);
 }
 
 function completeSimulatedPayment() {
@@ -1610,6 +1758,10 @@ function switchTab(tabId) {
   document.querySelectorAll(".tab-content").forEach(content => {
     content.classList.toggle("active", content.id === `tab-${tabId}`);
   });
+
+  if (tabId === "pricing") {
+    syncFrontendPlanCards();
+  }
 
   const titles = {
     dashboard: { title: "Dashboard & Live Signals", sub: "Live options selling positions, hedging & intraday spreads" },
@@ -2224,6 +2376,7 @@ function addStrikeToStrategyBasket(strike, type, action) {
 // ==========================================
 document.addEventListener("DOMContentLoaded", () => {
   renderAuthUI();
+  syncFrontendPlanCards();
   loadDashboardData();
   populateExpiryDropdown(currentOcSymbol);
   fetchNSEOptionChain();

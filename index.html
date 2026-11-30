@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261130-2">
+  <link rel="stylesheet" href="style.css?v=20261130-3">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -333,7 +333,7 @@
 
         <div class="plans-grid">
           <!-- Plan 1 -->
-          <div class="plan-card">
+          <div class="plan-card" data-plan-key="basic">
             <div class="plan-name">Basic Starter</div>
             <div class="plan-desc">Perfect for small accounts learning safe option selling.</div>
             <div class="plan-price-box">
@@ -350,13 +350,13 @@
           </div>
 
           <!-- Plan 2 (Popular) -->
-          <div class="plan-card popular">
+          <div class="plan-card popular" data-plan-key="silver">
             <div class="popular-badge">MOST POPULAR</div>
             <div class="plan-name">Silver Trader</div>
             <div class="plan-desc">Ideal for consistent monthly returns on NIFTY & BANKNIFTY.</div>
             <div class="plan-price-box">
               <span class="plan-amount">₹2,499</span>
-              <span class="plan-duration">/ 90 Days (Quarterly)</span>
+              <span class="plan-duration">/ 90 Days</span>
             </div>
             <ul class="plan-features">
               <li><span class="check-icon">✓</span> 2-3 High Probability Trades/Week</li>
@@ -368,12 +368,12 @@
           </div>
 
           <!-- Plan 3 -->
-          <div class="plan-card">
+          <div class="plan-card" data-plan-key="gold">
             <div class="plan-name">Gold Pro</div>
             <div class="plan-desc">For serious derivative traders seeking professional hedging.</div>
             <div class="plan-price-box">
               <span class="plan-amount">₹4,499</span>
-              <span class="plan-duration">/ 180 Days (Half-Yearly)</span>
+              <span class="plan-duration">/ 180 Days</span>
             </div>
             <ul class="plan-features">
               <li><span class="check-icon">✓</span> 4-5 Spreads across all Indices</li>
@@ -385,12 +385,12 @@
           </div>
 
           <!-- Plan 4 -->
-          <div class="plan-card">
+          <div class="plan-card" data-plan-key="premium">
             <div class="plan-name">Premium Elite</div>
             <div class="plan-desc">Full year institutional level option selling signals.</div>
             <div class="plan-price-box">
               <span class="plan-amount">₹7,999</span>
-              <span class="plan-duration">/ 365 Days (Annual)</span>
+              <span class="plan-duration">/ 365 Days</span>
             </div>
             <ul class="plan-features">
               <li><span class="check-icon">✓</span> Unlimited Access to All Signals</li>
@@ -452,41 +452,54 @@
     </div>
   </div>
 
-  <!-- ==================== RAZORPAY CHECKOUT MODAL ==================== -->
+  <!-- ==================== DYNAMIC UPI QR CHECKOUT MODAL ==================== -->
   <div class="modal-overlay" id="razorpayModalOverlay">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>⚡ Razorpay Secure Checkout</h3>
+        <h3>💳 UPI QR Secure Checkout</h3>
         <button class="modal-close-btn" onclick="closeRazorpayModal()">✕</button>
       </div>
       <div class="modal-body">
-        <div style="background: #f8fafc; padding: 16px; border-radius: 10px; border: 1px solid #e2e8f0; margin-bottom: 20px;">
-          <div style="display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px;">
+        <div style="background: #f8fafc; padding: 12px 14px; border-radius: 10px; border: 1px solid #e2e8f0; margin-bottom: 14px;">
+          <div style="display: flex; justify-content: space-between; font-size: 13.5px; margin-bottom: 5px;">
             <span style="color: #64748b;">Selected Plan:</span>
             <strong id="modalPlanName">Silver Trader</strong>
           </div>
-          <div style="display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px;">
+          <div style="display: flex; justify-content: space-between; font-size: 13.5px; margin-bottom: 5px;">
             <span style="color: #64748b;">Validity:</span>
             <span id="modalPlanDuration" style="font-weight: 600;">90 Days</span>
           </div>
-          <div style="display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 6px;">
+          <div style="display: flex; justify-content: space-between; font-size: 13.5px; margin-bottom: 5px;">
             <span style="color: #64748b;">Account:</span>
             <span id="modalUserEmail" style="font-weight: 600; color: #2563eb;">user@gmail.com</span>
           </div>
-          <div style="border-top: 1px dashed #cbd5e1; margin-top: 10px; padding-top: 10px; display: flex; justify-content: space-between; font-size: 16px; font-weight: 800;">
-            <span>Total Payable:</span>
-            <span id="modalPlanAmount" style="color: #10b981;">₹2,499</span>
+          <div style="border-top: 1px dashed #cbd5e1; margin-top: 8px; padding-top: 8px; display: flex; justify-content: space-between; font-size: 15.5px; font-weight: 700;">
+            <span>Fixed Payable Amount:</span>
+            <span id="modalPlanAmount" style="color: #059669;">₹2,499</span>
           </div>
         </div>
 
-        <div style="text-align: center; margin-bottom: 20px;">
-          <div style="font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 12px;">Instant UPI & Gateway Simulation</div>
-          <img src="https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=upi://pay?pa=liveipo@icici&pn=LiveIPO%20Options" alt="UPI QR" style="border-radius: 8px; border: 1px solid #e2e8f0; padding: 6px;">
-          <div style="font-size: 12px; color: #64748b; margin-top: 8px;">Scan with Google Pay, PhonePe or Paytm</div>
+        <div style="text-align: center; margin-bottom: 14px;">
+          <div style="font-size: 11.5px; font-weight: 600; color: #475569; text-transform: uppercase; margin-bottom: 8px;">Scan Dynamic Fixed-Amount UPI QR</div>
+          <img id="modalUpiQrImg" src="https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=upi://pay?pa=liveipo@icici&pn=LiveIPO%20Options&am=2499&cu=INR" alt="UPI QR" style="width: 156px; height: 156px; border-radius: 8px; border: 1px solid #e2e8f0; padding: 6px; background: #fff;">
+          <div style="margin-top: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;">
+            <span id="modalUpiIdDisplay" style="font-size: 12.5px; font-weight: 600; color: #1e293b; background: #f1f5f9; padding: 4px 10px; border-radius: 6px; border: 1px solid #cbd5e1;">liveipo@icici</span>
+            <button type="button" onclick="copyModalUpiId()" style="font-size: 11.5px; padding: 4px 9px; border-radius: 6px; border: 1px solid #cbd5e1; background: #ffffff; cursor: pointer; font-weight: 600; color: #2563eb;">📋 Copy</button>
+            <a id="modalUpiAppLink" href="upi://pay" style="font-size: 11.5px; padding: 4px 9px; border-radius: 6px; background: #2563eb; color: #ffffff; text-decoration: none; font-weight: 600;">📱 Pay App</a>
+          </div>
+          <div style="font-size: 11.5px; color: #64748b; margin-top: 6px;">Scan with Google Pay, PhonePe, or Paytm (fixed plan amount pre-filled)</div>
         </div>
 
-        <button class="btn-select-plan" onclick="completeSimulatedPayment()">
-          ✓ Simulate Payment Success (Activate Instant)
+        <div style="margin-bottom: 12px;">
+          <label style="display: block; font-size: 11.5px; font-weight: 600; color: #475569; margin-bottom: 4px;">ENTER 12-DIGIT UPI UTR / REFERENCE NO. AFTER PAYMENT</label>
+          <input type="text" id="upiUtrInput" placeholder="e.g. 433412894512" style="width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13.5px; box-sizing: border-box;">
+        </div>
+
+        <button class="btn-select-plan" onclick="submitUpiPaymentUtr()">
+          ✓ Submit UTR for Admin Verification
+        </button>
+        <button type="button" onclick="completeSimulatedPayment()" style="width: 100%; margin-top: 8px; padding: 7px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #475569; font-size: 12px; font-weight: 500; cursor: pointer;">
+          ⚡ Demo Instant Activate (Testing Only)
         </button>
       </div>
     </div>
@@ -496,7 +509,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261130-2"></script>
-  <script src="script.js?v=20261130-2"></script>
+  <script src="option-chain-engine.js?v=20261130-3"></script>
+  <script src="script.js?v=20261130-3"></script>
 </body>
 </html>
