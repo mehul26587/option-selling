@@ -1567,6 +1567,7 @@ function renderPaymentsTab(userData) {
 // 6. RAZORPAY PAYMENT SIMULATION FLOW
 // ==========================================
 function startPlanSubscription(planKey) {
+  currentUser = getCurrentUser();
   if (!currentUser) {
     openAuthModal();
     return;
@@ -1622,6 +1623,7 @@ function copyModalUpiId() {
 }
 
 function submitUpiPaymentUtr() {
+  currentUser = getCurrentUser();
   if (!selectedPlanForPayment || !currentUser) return;
   const utrInput = document.getElementById("upiUtrInput");
   const utr = utrInput ? utrInput.value.trim() : "";
@@ -1644,11 +1646,10 @@ function submitUpiPaymentUtr() {
     status: "PENDING_VERIFICATION"
   };
 
-  let userData = getUserData(currentUser.email);
-  if (!userData) userData = { payments: [] };
+  let userData = getUserIsolatedData(currentUser.email);
   if (!Array.isArray(userData.payments)) userData.payments = [];
   userData.payments.unshift(paymentRecord);
-  saveUserData(currentUser.email, userData);
+  saveUserIsolatedData(currentUser.email, userData);
 
   let globalPayments = [];
   try {
