@@ -412,11 +412,23 @@ body.admin-body .trade-history-table th {
 }
 
 body.admin-body .trade-history-table td {
-  font-weight: 400 !important;
+  font-weight: 400;
   font-size: 12.5px !important;
-  color: #334155 !important;
+  color: #334155;
   padding: 7px 6px !important;
   line-height: 1.35;
+}
+
+body.admin-body .trade-history-table td.pnl-profit,
+.pnl-profit {
+  color: #059669 !important;
+  font-weight: 600 !important;
+}
+
+body.admin-body .trade-history-table td.pnl-loss,
+.pnl-loss {
+  color: #dc2626 !important;
+  font-weight: 600 !important;
 }
 
 /* ========================================================

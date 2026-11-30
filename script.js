@@ -1243,11 +1243,12 @@ function saveMultiStrikeTrades(trades) {
 function renderMultiStrikeTradeHistoryTable() {
   const tbody = document.getElementById("multiStrikeTradeTableBody");
   const adminTbody = document.getElementById("adminMultiStrikeTradeTableBody");
-  if (!tbody && !adminTbody) return;
+  const adminOverviewTbody = document.getElementById("adminOverviewMultiStrikeTradeTableBody");
+  if (!tbody && !adminTbody && !adminOverviewTbody) return;
 
   const trades = getMultiStrikeTrades();
   const role = getSimulatedRole();
-  const isSubscriber = role === "subscriber";
+  const isSubscriber = role === "subscriber" || Boolean(adminTbody || adminOverviewTbody);
 
   let html = "";
   trades.forEach(trade => {
@@ -1258,6 +1259,8 @@ function renderMultiStrikeTradeHistoryTable() {
     trade.legs.forEach((leg, idx) => {
       const isFirst = idx === 0;
       const isProfit = leg.netPnl >= 0;
+      const pnlCls = isProfit ? "pnl-profit" : "pnl-loss";
+      const pnlText = `${isProfit ? "+" : "-"}₹${Math.abs(leg.netPnl).toLocaleString("en-IN")}`;
 
       html += `<tr class="${isFirst ? 'trade-group-start' : ''}">`;
 
@@ -1294,7 +1297,7 @@ function renderMultiStrikeTradeHistoryTable() {
         html += `<td><span class="badge-action-${leg.action.toLowerCase()}">${leg.action}</span></td>`;
         html += `<td style="white-space: nowrap;">₹${leg.entry.toFixed(2)}</td>`;
         html += `<td style="white-space: nowrap;"><span class="oc-ltp-val ${isLive ? 'up' : ''}">₹${leg.ltp.toFixed(2)}</span></td>`;
-        html += `<td style="white-space: nowrap; font-weight: 500; color: ${isProfit ? '#059669' : '#dc2626'}">${isProfit ? '+' : ''}₹${leg.netPnl.toLocaleString("en-IN")}</td>`;
+        html += `<td class="${pnlCls}" style="white-space: nowrap; font-weight: 600; color: ${isProfit ? '#059669' : '#dc2626'};">${pnlText}</td>`;
       }
 
       // Total Profit & Status (rowspan across 3 strikes)
@@ -1304,8 +1307,11 @@ function renderMultiStrikeTradeHistoryTable() {
             🔒 <a href="javascript:void(0)" onclick="switchTab('pricing')" style="color: #2563eb; font-weight: 600; text-decoration: underline;">Subscribe to View</a>
           </td>`;
         } else {
-          html += `<td rowspan="${legCount}" class="trade-total-profit-cell" style="white-space: nowrap; color: ${totalProfit >= 0 ? '#10b981' : '#ef4444'};">
-            ${totalProfit >= 0 ? '+' : ''}₹${totalProfit.toLocaleString("en-IN")}
+          const isTotalProfit = totalProfit >= 0;
+          const totalCls = isTotalProfit ? "pnl-profit" : "pnl-loss";
+          const totalText = `${isTotalProfit ? "+" : "-"}₹${Math.abs(totalProfit).toLocaleString("en-IN")}`;
+          html += `<td rowspan="${legCount}" class="trade-total-profit-cell ${totalCls}" style="white-space: nowrap; font-weight: 600; color: ${isTotalProfit ? '#059669' : '#dc2626'};">
+            ${totalText}
           </td>`;
         }
         
@@ -1321,6 +1327,7 @@ function renderMultiStrikeTradeHistoryTable() {
 
   if (tbody) tbody.innerHTML = html;
   if (adminTbody) adminTbody.innerHTML = html;
+  if (adminOverviewTbody) adminOverviewTbody.innerHTML = html;
 }
 
 function exitMultiStrikeTrade(tradeNo) {
