@@ -293,9 +293,12 @@ async function fetchLiveOptionChainCached(symbol, expiry, creds, ctx) {
       }
 
       const rawErrStr = JSON.stringify(dhanJson || {});
+      const isAuthErr = res.status === 401 || rawErrStr.includes("808") || rawErrStr.toLowerCase().includes("authentication failed");
       const isRateLimited = res.status === 429 || rawErrStr.includes("805") || rawErrStr.includes("RL001") || rawErrStr.toLowerCase().includes("too many requests");
       if (isRateLimited) {
         _dhanCooldownUntil = Date.now() + DHAN_COOLDOWN_MS;
+      } else if (isAuthErr) {
+        _dhanCooldownUntil = Date.now() + 30000;
       }
 
       // If rate-limited or transient error, serve slightly stale cache gracefully if available
@@ -486,10 +489,10 @@ export default {
         return jsonResponse({ status: "error", error: "Invalid JSON body" }, 400);
       }
 
-      const clientId = String(body.clientId || env.DHAN_CLIENT_ID || "").trim();
+      const rawClientId = String(body.clientId || env.DHAN_CLIENT_ID || "").trim();
       const accessToken = String(body.accessToken || "").trim();
-      if (!clientId || !accessToken) {
-        return jsonResponse({ status: "error", error: "Both clientId and accessToken are required." }, 400);
+      if (!accessToken) {
+        return jsonResponse({ status: "error", error: "accessToken is required." }, 400);
       }
 
       const jwtMeta = decodeJwtMeta(accessToken);
@@ -499,6 +502,12 @@ export default {
           reason: "TOKEN_EXPIRED",
           error: `Provided JWT token is invalid or already expired (${jwtMeta.reason}).`
         }, 400);
+      }
+
+      // Always prefer the exact 10-digit dhanClientId embedded inside the JWT (prevents 16-digit BOID mismatch 808 errors)
+      const clientId = jwtMeta.clientIdFromToken || rawClientId;
+      if (!clientId) {
+        return jsonResponse({ status: "error", error: "clientId is required." }, 400);
       }
 
       const record = {

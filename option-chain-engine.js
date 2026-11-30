@@ -565,6 +565,12 @@
             _state.dhanError = "Dhan Rate Limit Cooldown (auto-resumes shortly)";
             return { ok: false, reason: "RATE_LIMIT_COOLDOWN", detail: _state.dhanError };
           }
+          if (res.status === 401 || errText.includes("808")) {
+            _state.dhanCooldownUntil = Date.now() + 30000;
+            _state.dhanLiveActive = false;
+            _state.dhanError = "Client ID / Token Invalid (808)";
+            return { ok: false, reason: "AUTH_FAILED_808", detail: errText };
+          }
 
           if (json && json.reason === "TOKEN_EXPIRED") {
             _state.workerOnline = true;

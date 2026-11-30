@@ -1317,12 +1317,21 @@ async function saveAndTestDhanConnection() {
 
   const workerUrl = workerUrlEl ? workerUrlEl.value.trim().replace(/\/+$/, "") : "";
   const workerAdminKey = adminKeyEl ? adminKeyEl.value.trim() : "";
-  const clientId = clientIdEl ? clientIdEl.value.trim() : "";
+  let clientId = clientIdEl ? clientIdEl.value.trim() : "";
   const accessToken = accessTokenEl ? accessTokenEl.value.trim() : "";
 
   if (!workerUrl) {
     alert("⚠️ કૃપા કરીને પહેલા તમારો Cloudflare Worker URL દાખલ કરો (ઉદા. https://liveipo-oc.yourname.workers.dev).");
     return;
+  }
+
+  // Auto-extract the exact 10-digit Dhan Client ID from JWT so 16-digit Demat BOID never causes 808 errors
+  if (accessToken && window.OCEngine && typeof window.OCEngine.inspectJwtExpiry === "function") {
+    const jwtInfo = window.OCEngine.inspectJwtExpiry(accessToken);
+    if (jwtInfo && jwtInfo.clientId && jwtInfo.clientId !== clientId) {
+      clientId = jwtInfo.clientId;
+      if (clientIdEl) clientIdEl.value = clientId;
+    }
   }
 
   const config = {
