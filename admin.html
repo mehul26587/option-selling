@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261202-2">
-  <link rel="stylesheet" href="style.css?v=20261202-2">
+  <link rel="stylesheet" href="admin.css?v=20261202-3">
+  <link rel="stylesheet" href="style.css?v=20261202-3">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -42,7 +42,7 @@
       </li>
       <li class="admin-nav-item">
         <a class="admin-nav-link" data-tab="users" onclick="switchAdminTab('users')">
-          <span>👥</span> User Expiry Management
+          <span>👥</span> User Management
         </a>
       </li>
       <li class="admin-nav-item">
@@ -52,12 +52,7 @@
       </li>
       <li class="admin-nav-item">
         <a class="admin-nav-link" data-tab="optionchain" onclick="switchAdminTab('optionchain')">
-          <span>⚡</span> Live Option Chain (NSE)
-        </a>
-      </li>
-      <li class="admin-nav-item">
-        <a class="admin-nav-link" data-tab="trades" onclick="switchAdminTab('trades')">
-          <span>📈</span> Option Trades Desk
+          <span>⚡</span> Live Option Chain
         </a>
       </li>
       <li class="admin-nav-item">
@@ -65,8 +60,8 @@
           <span>💳</span> Payments & Revenue
         </a>
       </li>
-      <li class="admin-nav-item" style="margin-top: 10px; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 10px;">
-        <a href="index.html" class="admin-nav-link" target="_blank" style="color: #60a5fa;">
+      <li class="admin-nav-item admin-nav-divider">
+        <a href="index.html" class="admin-nav-link admin-nav-external" target="_blank">
           <span>🌐</span> Open Live Frontend ↗
         </a>
       </li>
@@ -127,7 +122,7 @@
             <thead>
               <tr>
                 <th>User Name</th>
-                <th>Google Account Email</th>
+                <th>Account Email &amp; Provider</th>
                 <th>Current Plan</th>
                 <th>Expiry Date</th>
                 <th>Status</th>
@@ -152,7 +147,7 @@
             <thead>
               <tr>
                 <th>User Name</th>
-                <th>Google Account Email</th>
+                <th>Account Email &amp; Provider</th>
                 <th>Current Plan</th>
                 <th>Expiry Date</th>
                 <th>Status</th>
@@ -206,18 +201,18 @@
       </div>
     </section>
 
-    <!-- ==================== SECTION 2: USERS & EXPIRY ==================== -->
+    <!-- ==================== SECTION 2: USER MANAGEMENT ==================== -->
     <section class="admin-tab-section" id="adminTab-users" style="display: none;">
       <div class="admin-card">
         <div class="admin-card-head">
-          <h2>Registered Google Users & Subscription Validity</h2>
+          <h2>👥 Registered Users &amp; Subscription Validity</h2>
         </div>
         <div class="table-responsive">
           <table class="custom-table">
             <thead>
               <tr>
                 <th>User Name</th>
-                <th>Google Account Email</th>
+                <th>Account Email &amp; Provider</th>
                 <th>Current Plan</th>
                 <th>Expiry Date</th>
                 <th>Status</th>
@@ -429,41 +424,6 @@
         </form>
       </div>
 
-    </section>
-
-    <!-- ==================== SECTION 4: TRADES MANAGEMENT ==================== -->
-    <section class="admin-tab-section" id="adminTab-trades" style="display: none;">
-      <div class="admin-card">
-        <div class="admin-card-head">
-          <h2>Published Option Selling Spreads & Straddles</h2>
-          <div style="display: flex; gap: 8px;">
-            <button class="admin-btn-primary" onclick="openAddTradeModal()">+ New Option Signal</button>
-            <button class="btn-export" onclick="openBulkCsvModal()">📥 Import CSV</button>
-          </div>
-        </div>
-        <div class="table-responsive">
-          <table class="custom-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Date</th>
-                <th>Index</th>
-                <th>Strategy</th>
-                <th>Strikes</th>
-                <th>Action</th>
-                <th>Entry</th>
-                <th>LTP / Exit</th>
-                <th>P&L (₹)</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="adminTradesFullTableBody">
-              <!-- Dynamically populated -->
-            </tbody>
-          </table>
-        </div>
-      </div>
     </section>
 
     <!-- ==================== SECTION: NSE LIVE OPTION CHAIN ==================== -->
@@ -954,8 +914,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261202-2"></script>
-  <script src="script.js?v=20261202-2"></script>
-  <script src="admin.js?v=20261202-2"></script>
+  <script src="option-chain-engine.js?v=20261202-3"></script>
+  <script src="script.js?v=20261202-3"></script>
+  <script src="admin.js?v=20261202-3"></script>
 </body>
 </html>

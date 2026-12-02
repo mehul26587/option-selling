@@ -1236,8 +1236,6 @@ function switchAdminTab(tabKey) {
 
   if (tabKey === "users") {
     renderUsersTable(getAdminUsers());
-  } else if (tabKey === "trades") {
-    renderTradesTable(getAdminTrades());
   } else if (tabKey === "overview") {
     refreshAdminDashboard();
   } else if (tabKey === "strategy") {

@@ -50,24 +50,26 @@ body.admin-body h4 {
 /* Sidebar */
 .admin-sidebar {
   width: var(--admin-sidebar-w);
-  background-color: var(--admin-primary);
+  background: linear-gradient(180deg, #0b1324 0%, #0f172a 100%);
   color: #ffffff;
   position: fixed;
   top: 0;
   bottom: 0;
   left: 0;
-  padding: 18px 12px;
+  padding: 20px 14px;
   display: flex;
   flex-direction: column;
-  box-shadow: 2px 0 12px rgba(0,0,0,0.12);
+  box-shadow: 2px 0 16px rgba(15, 23, 42, 0.14);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
   z-index: 100;
+  box-sizing: border-box;
 }
 
 .admin-brand {
-  font-size: 16.5px;
+  font-size: 16px;
   font-weight: 600;
   color: #ffffff;
-  padding-bottom: 14px;
+  padding: 2px 4px 16px;
   border-bottom: 1px solid rgba(255,255,255,0.08);
   display: flex;
   align-items: center;
@@ -77,53 +79,68 @@ body.admin-body h4 {
 .admin-nav {
   list-style: none;
   padding: 0;
-  margin: 14px 0 0 0;
+  margin: 16px 0 0 0;
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .admin-nav-item {
-  margin-bottom: 3px;
+  margin: 0;
+}
+
+.admin-nav-divider {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255,255,255,0.08);
 }
 
 .admin-nav-link {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
+  padding: 10px 12px;
   color: #cbd5e1;
   text-decoration: none;
   font-size: 13px;
   font-weight: 500;
   border-radius: 8px;
+  white-space: nowrap;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.admin-nav-external {
+  color: #60a5fa;
 }
 
 .admin-nav-link:hover {
-  background: rgba(255,255,255,0.06);
+  background: rgba(255,255,255,0.08);
   color: #ffffff;
 }
 
 .admin-nav-link.active {
-  background: var(--admin-blue);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: #ffffff;
-  box-shadow: 0 4px 12px rgba(37,99,235,0.3);
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(37,99,235,0.35);
 }
 
 .admin-footer {
   border-top: 1px solid rgba(255,255,255,0.08);
-  padding-top: 12px;
+  padding-top: 14px;
 }
 
 .btn-admin-logout {
   width: 100%;
-  background: #fee2e2;
+  background: rgba(254, 226, 226, 0.96);
   color: #b91c1c;
   border: none;
-  padding: 9px;
-  border-radius: 6px;
+  padding: 10px;
+  border-radius: 8px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -136,7 +153,7 @@ body.admin-body h4 {
 .admin-main {
   margin-left: var(--admin-sidebar-w);
   flex: 1;
-  padding: 16px 20px;
+  padding: 20px 26px 28px;
   min-height: 100vh;
   min-width: 0;
   max-width: calc(100vw - var(--admin-sidebar-w));
@@ -149,12 +166,14 @@ body.admin-body h4 {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 .admin-title h1 {
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--admin-text);
   margin: 0 0 3px 0;
 }
@@ -166,50 +185,68 @@ body.admin-body h4 {
   margin: 0;
 }
 
-/* Metric Cards */
+/* Metric Cards — Crisp 4-Column Row on Desktop */
 .admin-stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
+}
+
+@media (max-width: 1080px) {
+  .admin-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 580px) {
+  .admin-stats-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .admin-stat-card {
   background: #ffffff;
-  padding: 14px 16px;
-  border-radius: 10px;
+  padding: 15px 18px;
+  border-radius: 12px;
   border: 1px solid var(--admin-border);
-  box-shadow: 0 2px 4px rgba(0,0,0,0.03);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.admin-stat-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
 }
 
 .admin-stat-label {
-  font-size: 11.5px;
-  font-weight: 500;
-  letter-spacing: 0.3px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.45px;
   text-transform: uppercase;
   color: var(--admin-muted);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .admin-stat-value {
-  font-size: 23px;
+  font-size: 24px;
   line-height: 1.2;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--admin-text);
 }
 
 /* Section Cards */
 .admin-card {
   background: #ffffff;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--admin-border);
-  box-shadow: 0 2px 6px rgba(0,0,0,0.03);
-  margin-bottom: 16px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  margin-bottom: 18px;
   overflow: hidden;
 }
 
 .admin-card-head {
-  padding: 12px 18px;
+  padding: 13px 20px;
   border-bottom: 1px solid var(--admin-border);
   display: flex;
   align-items: center;
@@ -231,13 +268,16 @@ body.admin-body h4 {
   color: #ffffff;
   border: none;
   padding: 8px 16px;
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 500;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  text-decoration: none;
+  transition: background 0.15s ease, transform 0.1s ease;
 }
 
 .admin-btn-primary:hover {
@@ -381,14 +421,26 @@ body.admin-body .custom-table th {
   color: #475569 !important;
   background: #f8fafc !important;
   letter-spacing: 0.3px;
-  padding: 9px 12px !important;
+  padding: 10px 14px !important;
+  white-space: nowrap;
 }
 
 body.admin-body .custom-table td {
   font-weight: 400 !important;
   font-size: 13px !important;
   color: #334155 !important;
-  padding: 9px 12px !important;
+  padding: 10px 14px !important;
+  vertical-align: middle;
+}
+
+body.admin-body .custom-table tbody tr:hover td {
+  background-color: #f8fafc;
+}
+
+.badge-active,
+.badge-expired {
+  white-space: nowrap;
+  display: inline-block;
 }
 
 body.admin-body .trade-history-basket-card {
