@@ -142,6 +142,7 @@ function refreshAdminDashboard() {
   renderTradesTable(trades);
   renderPaymentsTable(payments);
   loadAdminUpiAndPlans();
+  loadAdminEmailConfig();
 }
 
 // ==========================================
@@ -641,6 +642,113 @@ function closeAdminQrPreview() {
   if (overlay) overlay.classList.remove("active");
 }
 
+function getAdminEmailConfig() {
+  try {
+    const raw = localStorage.getItem("liveipo_email_config");
+    if (raw) return JSON.parse(raw) || {};
+  } catch (e) {}
+  return { serviceId: "", templateId: "", publicKey: "", replyTo: "mehul2687@gmail.com" };
+}
+
+function loadAdminEmailConfig() {
+  const cfg = getAdminEmailConfig();
+  const sEl = document.getElementById("adminEmailJsServiceId");
+  const tEl = document.getElementById("adminEmailJsTemplateId");
+  const kEl = document.getElementById("adminEmailJsPublicKey");
+  const rEl = document.getElementById("adminReplyToEmail");
+  const badge = document.getElementById("adminEmailConfigBadge");
+
+  if (sEl) sEl.value = cfg.serviceId || "";
+  if (tEl) tEl.value = cfg.templateId || "";
+  if (kEl) kEl.value = cfg.publicKey || "";
+  if (rEl) rEl.value = cfg.replyTo || "mehul2687@gmail.com";
+
+  if (badge) {
+    if (cfg.serviceId && cfg.templateId && cfg.publicKey) {
+      badge.textContent = "🟢 Auto-Email Active (EmailJS)";
+      badge.style.background = "#dcfce7";
+      badge.style.color = "#166534";
+    } else {
+      badge.textContent = "Gmail / Portal Mode";
+      badge.style.background = "#fef3c7";
+      badge.style.color = "#92400e";
+    }
+  }
+}
+
+function saveAdminEmailConfig() {
+  const serviceId = (document.getElementById("adminEmailJsServiceId")?.value || "").trim();
+  const templateId = (document.getElementById("adminEmailJsTemplateId")?.value || "").trim();
+  const publicKey = (document.getElementById("adminEmailJsPublicKey")?.value || "").trim();
+  const replyTo = (document.getElementById("adminReplyToEmail")?.value || "mehul2687@gmail.com").trim();
+
+  localStorage.setItem("liveipo_email_config", JSON.stringify({ serviceId, templateId, publicKey, replyTo }));
+  loadAdminEmailConfig();
+  alert(serviceId && templateId && publicKey
+    ? "✓ EmailJS સેટિંગ્સ સેવ થઈ ગઈ! હવે `✓ Approve` દબાવતા જ ગ્રાહકને આપમેળે કન્ફર્મેશન મેઈલ જશે."
+    : "✓ Email સેટિંગ્સ સેવ થઈ ગઈ.");
+}
+
+function buildGmailComposeUrl(paymentRecord, planObj, expiryStr) {
+  const email = paymentRecord.userEmail || "";
+  const subject = `LiveIPO Options - Payment Confirmed (${paymentRecord.invoiceId})`;
+  const body = `Namaste ${paymentRecord.userName || "Trader"},\n\nતમારું ₹${(paymentRecord.amount || 0).toLocaleString("en-IN")} (${planObj ? planObj.name : paymentRecord.planName}) નું UPI પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે!\n\nInvoice ID: ${paymentRecord.invoiceId}\nUTR / Ref: ${paymentRecord.utr || "Screenshot Verified"}\nMembership Valid Till: ${expiryStr || "Active"}\n\nThank you for joining LiveIPO Options Selling Desk!\nLogin Portal: https://mehul26587.github.io/option-selling/`;
+  return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+function openGmailConfirmForInvoice(invoiceId) {
+  const payments = getAdminPayments();
+  const target = payments.find(p => p.invoiceId === invoiceId);
+  if (!target || !target.userEmail) return;
+  const users = getAdminUsers();
+  const usr = users.find(u => u.email === target.userEmail);
+  const url = buildGmailComposeUrl(target, { name: target.planName }, usr ? usr.expiryDate : "Active");
+  window.open(url, "_blank", "noopener");
+}
+
+function openAdminScreenshotModal(invoiceId) {
+  const payments = getAdminPayments();
+  const p = payments.find(item => item.invoiceId === invoiceId);
+  if (!p || !p.screenshot) return;
+
+  const titleEl = document.getElementById("adminShotModalTitle");
+  const metaEl = document.getElementById("adminShotMetaInfo");
+  const imgEl = document.getElementById("adminShotPreviewImg");
+  const approveBtn = document.getElementById("adminShotApproveBtn");
+  const rejectBtn = document.getElementById("adminShotRejectBtn");
+  const overlay = document.getElementById("adminScreenshotModalOverlay");
+
+  if (titleEl) titleEl.textContent = `Payment Proof — ${p.invoiceId}`;
+  if (metaEl) {
+    metaEl.innerHTML = `
+      <div><strong>User:</strong> ${p.userName || "Member"} (${p.userEmail || "-"})</div>
+      <div><strong>Plan & Amount:</strong> ${p.planName} — <strong>₹${(p.amount || 0).toLocaleString("en-IN")}</strong></div>
+      <div><strong>UTR / Mode:</strong> ${p.utr || p.method || "-"} &bull; <strong>Status:</strong> ${p.status || "PAID"}</div>
+    `;
+  }
+  if (imgEl) imgEl.src = p.screenshot;
+  if (approveBtn) {
+    approveBtn.style.display = (p.status || "PAID").toUpperCase() === "PAID" ? "none" : "inline-block";
+    approveBtn.onclick = () => { closeAdminScreenshotModal(); approvePaymentRecord(p.invoiceId); };
+  }
+  if (rejectBtn) {
+    rejectBtn.style.display = (p.status || "PAID").toUpperCase() === "PAID" ? "none" : "inline-block";
+    rejectBtn.onclick = () => { closeAdminScreenshotModal(); rejectPaymentRecord(p.invoiceId); };
+  }
+  if (overlay) {
+    overlay.classList.add("active");
+    overlay.style.display = "flex";
+  }
+}
+
+function closeAdminScreenshotModal() {
+  const overlay = document.getElementById("adminScreenshotModalOverlay");
+  if (overlay) {
+    overlay.classList.remove("active");
+    overlay.style.display = "none";
+  }
+}
+
 function renderPaymentsTable(payments) {
   const tbody = document.getElementById("adminPaymentsTableBody");
   if (!tbody) return;
@@ -653,10 +761,13 @@ function renderPaymentsTable(payments) {
   tbody.innerHTML = payments.map(p => {
     const st = (p.status || "PAID").toUpperCase();
     let badgeHtml = `<span class="badge-active">PAID</span>`;
-    let actionHtml = `<span style="color:#64748b; font-size:12px;">Verified</span>`;
+    let actionHtml = `
+      <span style="color:#059669; font-size:11.5px; font-weight:600;">Verified</span>
+      ${p.userEmail ? `<button type="button" class="btn-extend" style="background:#2563eb; color:#ffffff; border:none; border-radius:5px; padding:3px 8px; font-size:11px; font-weight:600; cursor:pointer; margin-left:4px;" onclick="openGmailConfirmForInvoice('${p.invoiceId}')">✉️ Email</button>` : ''}
+    `;
 
     if (st === "PENDING_VERIFICATION") {
-      badgeHtml = `<span style="background:#fef3c7; color:#b45309; padding:4px 8px; border-radius:6px; font-weight:700; font-size:11px;">PENDING UTR</span>`;
+      badgeHtml = `<span style="background:#fef3c7; color:#b45309; padding:4px 8px; border-radius:6px; font-weight:700; font-size:11px;">PENDING VERIFY</span>`;
       actionHtml = `
         <button type="button" class="btn-extend" style="background:#10b981; color:#ffffff; border:none; border-radius:6px; padding:4px 9px; font-size:11px; font-weight:600; cursor:pointer; margin-right:4px;" onclick="approvePaymentRecord('${p.invoiceId}')">✓ Approve</button>
         <button type="button" class="btn-extend" style="background:#ef4444; color:#ffffff; border:none; border-radius:6px; padding:4px 9px; font-size:11px; font-weight:600; cursor:pointer;" onclick="rejectPaymentRecord('${p.invoiceId}')">✕ Reject</button>
@@ -668,6 +779,16 @@ function renderPaymentsTable(payments) {
       `;
     }
 
+    const proofParts = [];
+    if (p.utr && p.utr !== "SCREENSHOT") {
+      proofParts.push(`<code>${p.utr}</code>`);
+    } else {
+      proofParts.push(`<span>${p.method || 'Razorpay UPI'}</span>`);
+    }
+    if (p.screenshot) {
+      proofParts.push(`<button type="button" onclick="openAdminScreenshotModal('${p.invoiceId}')" style="display:inline-block; margin-left:6px; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; border-radius:5px; padding:2px 7px; font-size:11px; font-weight:600; cursor:pointer;">🖼️ View Screenshot</button>`);
+    }
+
     return `
       <tr>
         <td><strong>${p.invoiceId}</strong></td>
@@ -675,7 +796,7 @@ function renderPaymentsTable(payments) {
         <td>${p.userName || 'Member'} (${p.userEmail || '-'})</td>
         <td><strong>${p.planName}</strong></td>
         <td><strong>₹${(p.amount || 0).toLocaleString("en-IN")}</strong></td>
-        <td>${p.utr ? `<code>${p.utr}</code>` : (p.method || 'Razorpay UPI')}</td>
+        <td>${proofParts.join("")}</td>
         <td>${badgeHtml}</td>
         <td>${actionHtml}</td>
       </tr>
@@ -683,45 +804,101 @@ function renderPaymentsTable(payments) {
   }).join("");
 }
 
-function syncUserPaymentStatus(userEmail, invoiceId, newStatus, planObj) {
-  if (!userEmail) return;
+function syncUserPaymentStatus(userEmail, invoiceId, newStatus, planObj, confirmMsg) {
+  if (!userEmail) return "";
+  let updatedExpiry = "";
   try {
     const key = `liveipo_user_${userEmail}`;
     const raw = localStorage.getItem(key);
     let userData = raw ? JSON.parse(raw) : { payments: [] };
-    if (Array.isArray(userData.payments)) {
-      userData.payments = userData.payments.map(item =>
-        item.invoiceId === invoiceId ? { ...item, status: newStatus } : item
-      );
-    }
     if (newStatus === "PAID" && planObj) {
       const now = new Date();
       const base = (userData.expiryDate && new Date(userData.expiryDate) > now)
         ? new Date(userData.expiryDate)
         : now;
       base.setDate(base.getDate() + (planObj.durationDays || 30));
+      updatedExpiry = base.toISOString().split("T")[0];
       userData.plan = planObj.name;
-      userData.expiryDate = base.toISOString().split("T")[0];
+      userData.expiryDate = updatedExpiry;
+      userData.status = "ACTIVE";
+    }
+    if (Array.isArray(userData.payments)) {
+      userData.payments = userData.payments.map(item =>
+        item.invoiceId === invoiceId
+          ? { ...item, status: newStatus, confirmationMessage: confirmMsg || item.confirmationMessage || "", newExpiryDate: updatedExpiry || item.newExpiryDate }
+          : item
+      );
     }
     localStorage.setItem(key, JSON.stringify(userData));
   } catch (e) {}
+  return updatedExpiry;
 }
 
-function approvePaymentRecord(invoiceId) {
+async function dispatchCustomerConfirmationEmail(target, planObj, expiryStr) {
+  const banner = document.getElementById("adminEmailDeliveryBanner");
+  const email = target.userEmail || "";
+  if (!email) return;
+
+  const cfg = getAdminEmailConfig();
+  const gmailUrl = buildGmailComposeUrl(target, planObj, expiryStr);
+  const msgText = `તમારું ₹${(target.amount || 0).toLocaleString("en-IN")} (${planObj.name}) નું પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે! Invoice: ${target.invoiceId} | Valid Till: ${expiryStr}`;
+
+  if (cfg.serviceId && cfg.templateId && cfg.publicKey) {
+    try {
+      const res = await fetch("https://api.emailjs.com/api/v1/email/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          service_id: cfg.serviceId,
+          template_id: cfg.templateId,
+          user_id: cfg.publicKey,
+          template_params: {
+            to_email: email,
+            to_name: target.userName || "Trader",
+            plan_name: planObj.name,
+            amount: `₹${(target.amount || 0).toLocaleString("en-IN")}`,
+            invoice_id: target.invoiceId,
+            utr: target.utr || "Screenshot Verified",
+            expiry_date: expiryStr,
+            reply_to: cfg.replyTo || "mehul2687@gmail.com",
+            message: msgText
+          }
+        })
+      });
+      if (res.ok && banner) {
+        banner.style.display = "flex";
+        banner.style.background = "#ecfdf5";
+        banner.style.borderColor = "#6ee7b7";
+        banner.style.color = "#065f46";
+        banner.innerHTML = `<span>✉️ પેમેન્ટ <strong>${target.invoiceId}</strong> અપ્રૂવ થયું &amp; <strong>${email}</strong> પર ઓટોમેટિક કન્ફર્મેશન મેઈલ મોકલાઈ ગયો!</span>`;
+        return;
+      }
+    } catch (e) {}
+  }
+
+  if (banner) {
+    banner.style.display = "flex";
+    banner.style.background = "#ecfdf5";
+    banner.style.borderColor = "#6ee7b7";
+    banner.style.color = "#065f46";
+    banner.innerHTML = `
+      <span>✓ પેમેન્ટ <strong>${target.invoiceId}</strong> અપ્રૂવ થયું &amp; <strong>${email}</strong> ના પોર્ટલ પર કન્ફર્મેશન મેસેજ ડિસ્પ્લે થઈ ગયો છે.</span>
+      <a href="${gmailUrl}" target="_blank" rel="noopener" style="background:#2563eb; color:#ffffff; text-decoration:none; padding:5px 11px; border-radius:6px; font-size:12px; font-weight:600;">📧 Send Confirmation via Gmail</a>
+    `;
+  }
+}
+
+async function approvePaymentRecord(invoiceId) {
   const payments = getAdminPayments();
   const idx = payments.findIndex(p => p.invoiceId === invoiceId);
   if (idx === -1) return;
 
   const target = payments[idx];
-  target.status = "PAID";
-  localStorage.setItem("liveipo_payments_db", JSON.stringify(payments));
-
   const plans = getAdminPlansConfig();
   const planObj = (target.planId && plans[target.planId]) ? plans[target.planId] : { name: target.planName, durationDays: 30 };
 
+  let newExpiryStr = "";
   if (target.userEmail) {
-    syncUserPaymentStatus(target.userEmail, invoiceId, "PAID", planObj);
-
     const users = getAdminUsers();
     const uIdx = users.findIndex(u => u.email === target.userEmail);
     const now = new Date();
@@ -730,23 +907,42 @@ function approvePaymentRecord(invoiceId) {
         ? new Date(users[uIdx].expiryDate)
         : now;
       base.setDate(base.getDate() + (planObj.durationDays || 30));
+      newExpiryStr = base.toISOString().split("T")[0];
       users[uIdx].plan = planObj.name;
-      users[uIdx].expiryDate = base.toISOString().split("T")[0];
+      users[uIdx].expiryDate = newExpiryStr;
     } else {
       const exp = new Date(now);
       exp.setDate(exp.getDate() + (planObj.durationDays || 30));
+      newExpiryStr = exp.toISOString().split("T")[0];
       users.unshift({
         name: target.userName || "Member",
         email: target.userEmail,
         plan: planObj.name,
-        expiryDate: exp.toISOString().split("T")[0],
+        expiryDate: newExpiryStr,
         joined: now.toISOString().split("T")[0]
       });
     }
     localStorage.setItem("liveipo_users_db", JSON.stringify(users));
   }
 
+  const confirmMsg = `તમારું ₹${(target.amount || 0).toLocaleString("en-IN")} (${planObj.name}) નું પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે! Invoice: ${invoiceId} | Valid Till: ${newExpiryStr || "Active"}`;
+  target.status = "PAID";
+  target.confirmationMessage = confirmMsg;
+  target.newExpiryDate = newExpiryStr;
+  target.confirmedAt = new Date().toISOString();
+  localStorage.setItem("liveipo_payments_db", JSON.stringify(payments));
+
+  if (target.userEmail) {
+    syncUserPaymentStatus(target.userEmail, invoiceId, "PAID", planObj, confirmMsg);
+  }
+
   refreshAdminDashboard();
+  syncPaymentActionToCloudWorker("/payments/approve", {
+    invoiceId,
+    confirmationMessage: confirmMsg,
+    newExpiryDate: newExpiryStr
+  });
+  dispatchCustomerConfirmationEmail(target, planObj, newExpiryStr);
 }
 
 function rejectPaymentRecord(invoiceId) {
@@ -758,9 +954,71 @@ function rejectPaymentRecord(invoiceId) {
   localStorage.setItem("liveipo_payments_db", JSON.stringify(payments));
 
   if (payments[idx].userEmail) {
-    syncUserPaymentStatus(payments[idx].userEmail, invoiceId, "REJECTED", null);
+    syncUserPaymentStatus(payments[idx].userEmail, invoiceId, "REJECTED", null, "");
   }
   refreshAdminDashboard();
+  syncPaymentActionToCloudWorker("/payments/reject", { invoiceId });
+}
+
+function getWorkerCredsForPayments() {
+  try {
+    const raw = localStorage.getItem("liveipo_upstox_config");
+    const cfg = raw ? JSON.parse(raw) : {};
+    const workerUrl = (cfg.proxyUrl || (window.OCEngine && window.OCEngine.getWorkerUrl ? window.OCEngine.getWorkerUrl() : "") || "").trim().replace(/\/+$/, "");
+    const workerAdminKey = (cfg.workerAdminKey || "").trim();
+    return { workerUrl, workerAdminKey };
+  } catch (e) {
+    return { workerUrl: "", workerAdminKey: "" };
+  }
+}
+
+async function syncPaymentActionToCloudWorker(endpoint, payload) {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) return;
+  try {
+    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
+    const stJson = await stRes.json();
+    if (!stJson || stJson.paymentSyncEnabled !== true) return;
+    await fetch(`${workerUrl}${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: JSON.stringify(payload)
+    });
+  } catch (e) {}
+}
+
+async function pullCloudPaymentsIntoAdmin() {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) return;
+  try {
+    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
+    const stJson = await stRes.json();
+    if (!stJson || stJson.paymentSyncEnabled !== true) return;
+    const res = await fetch(`${workerUrl}/payments/list`, {
+      headers: { "x-admin-key": workerAdminKey },
+      cache: "no-store"
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || data.status !== "ok" || !Array.isArray(data.payments) || data.payments.length === 0) return;
+
+    const local = getAdminPayments();
+    let changed = false;
+    data.payments.forEach(cp => {
+      if (!local.some(lp => lp.invoiceId === cp.invoiceId)) {
+        local.unshift(cp);
+        changed = true;
+      }
+    });
+    if (changed) {
+      localStorage.setItem("liveipo_payments_db", JSON.stringify(local));
+      refreshAdminDashboard();
+    }
+  } catch (e) {}
+}
+
+if (typeof window !== "undefined") {
+  setTimeout(pullCloudPaymentsIntoAdmin, 900);
 }
 
 // ==========================================

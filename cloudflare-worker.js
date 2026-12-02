@@ -436,6 +436,7 @@ export default {
         storage: creds.storage,
         kvBound: Boolean(kv),
         authEnabled: Boolean(kv),
+        paymentSyncEnabled: Boolean(kv),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
         userIdMasked: maskId(creds.userId),
@@ -648,6 +649,93 @@ export default {
         status: "ok",
         user: { id: record.id, email: record.email, name: record.name, provider: record.provider }
       });
+    }
+
+    // 6. Payment Proof (UTR + Screenshot) & Approval Sync backed by Worker KV
+    if (request.method === "POST" && path === "/payments/submit") {
+      if (!kv) {
+        return jsonResponse({ status: "error", error: "Payment storage (KV) is not bound." }, 501);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      if (!body || !body.invoiceId || !body.userEmail) {
+        return jsonResponse({ status: "error", error: "invoiceId and userEmail are required." }, 400);
+      }
+      const list = (await kv.get("payments_list", { type: "json" })) || [];
+      const item = {
+        invoiceId: String(body.invoiceId),
+        userEmail: String(body.userEmail).trim().toLowerCase(),
+        userName: String(body.userName || "Member"),
+        planId: String(body.planId || "basic"),
+        planName: String(body.planName || "Plan"),
+        amount: Number(body.amount || 0),
+        date: String(body.date || new Date().toISOString().split("T")[0]),
+        method: String(body.method || "UPI QR"),
+        utr: String(body.utr || ""),
+        screenshot: typeof body.screenshot === "string" && body.screenshot.startsWith("data:image/") ? body.screenshot : "",
+        hasScreenshot: Boolean(body.hasScreenshot || body.screenshot),
+        status: "PENDING_VERIFICATION",
+        confirmationMessage: ""
+      };
+      const filtered = list.filter(x => x && x.invoiceId !== item.invoiceId);
+      filtered.unshift(item);
+      await kv.put("payments_list", JSON.stringify(filtered.slice(0, 100)));
+      return jsonResponse({ status: "ok", invoiceId: item.invoiceId });
+    }
+
+    if (request.method === "GET" && path === "/payments/my") {
+      if (!kv) {
+        return jsonResponse({ status: "error", error: "Payment storage (KV) is not bound." }, 501);
+      }
+      const email = String(url.searchParams.get("email") || "").trim().toLowerCase();
+      if (!email) {
+        return jsonResponse({ status: "error", error: "email query param required." }, 400);
+      }
+      const list = (await kv.get("payments_list", { type: "json" })) || [];
+      const mine = list
+        .filter(p => p && String(p.userEmail || "").toLowerCase() === email)
+        .map(({ screenshot, ...rest }) => rest);
+      return jsonResponse({ status: "ok", payments: mine }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (request.method === "GET" && path === "/payments/list") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      const list = (await kv.get("payments_list", { type: "json" })) || [];
+      return jsonResponse({ status: "ok", payments: list }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (request.method === "POST" && (path === "/payments/approve" || path === "/payments/reject")) {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const invoiceId = String((body && body.invoiceId) || "");
+      const newStatus = path === "/payments/approve" ? "PAID" : "REJECTED";
+      const list = (await kv.get("payments_list", { type: "json" })) || [];
+      const next = list.map(p => {
+        if (!p || p.invoiceId !== invoiceId) return p;
+        return {
+          ...p,
+          status: newStatus,
+          confirmationMessage: body.confirmationMessage || p.confirmationMessage || "",
+          newExpiryDate: body.newExpiryDate || p.newExpiryDate || "",
+          confirmedAt: new Date().toISOString()
+        };
+      });
+      await kv.put("payments_list", JSON.stringify(next));
+      return jsonResponse({ status: "ok", invoiceId, updatedStatus: newStatus });
     }
 
     // Block all other paths cleanly

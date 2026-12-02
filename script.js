@@ -110,6 +110,8 @@ const APPLE_CLIENT_ID = ""; // Optional: Add Apple Developer Services ID (e.g. "
 const AUTH_WORKER_URL = "https://optionselling.mehul26587.workers.dev";
 let currentAuthMode = "login";
 let _workerAuthEnabled = false;
+let _workerPaymentSyncEnabled = false;
+let uploadedPaymentScreenshotDataUrl = "";
 
 // Default Plans
 const PLANS = {
@@ -547,6 +549,48 @@ async function checkWorkerAuthSupport() {
     const data = await res.json();
     if (data && data.authEnabled === true) {
       _workerAuthEnabled = true;
+    }
+    if (data && data.paymentSyncEnabled === true) {
+      _workerPaymentSyncEnabled = true;
+      syncUserPaymentsFromCloud();
+    }
+  } catch (e) {}
+}
+
+async function syncUserPaymentsFromCloud() {
+  const user = getCurrentUser();
+  if (!user || !user.email || !_workerPaymentSyncEnabled) return;
+  try {
+    const res = await fetch(`${AUTH_WORKER_URL}/payments/my?email=${encodeURIComponent(user.email)}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (!json || json.status !== "ok" || !Array.isArray(json.payments)) return;
+
+    const userData = getUserIsolatedData(user.email);
+    let changed = false;
+    json.payments.forEach(cloudP => {
+      const localIdx = (userData.payments || []).findIndex(lp => lp.invoiceId === cloudP.invoiceId);
+      if (localIdx >= 0) {
+        if (userData.payments[localIdx].status !== cloudP.status || cloudP.confirmationMessage !== userData.payments[localIdx].confirmationMessage) {
+          userData.payments[localIdx] = { ...userData.payments[localIdx], ...cloudP };
+          changed = true;
+        }
+      } else {
+        userData.payments.unshift(cloudP);
+        changed = true;
+      }
+      if (cloudP.status === "PAID" && cloudP.newExpiryDate) {
+        if (!userData.expiryDate || cloudP.newExpiryDate > userData.expiryDate) {
+          userData.expiryDate = cloudP.newExpiryDate;
+          userData.plan = cloudP.planName || userData.plan;
+          userData.status = "ACTIVE";
+          changed = true;
+        }
+      }
+    });
+    if (changed) {
+      saveUserIsolatedData(user.email, userData);
+      loadDashboardData();
     }
   } catch (e) {}
 }
@@ -1756,8 +1800,19 @@ function renderSubscriptionTab(userData) {
 
   const diff = Math.ceil((new Date(userData.expiryDate) - new Date()) / 86400000);
   const isExpired = diff <= 0;
+  const approvedConfirmations = (userData.payments || []).filter(p => (p.status || "").toUpperCase() === "PAID" && p.confirmationMessage);
+  const latestConfirm = approvedConfirmations[0];
 
   container.innerHTML = `
+    ${latestConfirm ? `
+      <div style="background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 12px; padding: 14px 18px; margin-bottom: 18px; display: flex; align-items: flex-start; gap: 12px;">
+        <span style="font-size: 20px;">✉️</span>
+        <div style="font-size: 13px; color: #065f46; line-height: 1.5;">
+          <div style="font-weight: 700; margin-bottom: 2px;">Payment Confirmation Notice (${currentUser.email})</div>
+          <div>${latestConfirm.confirmationMessage}</div>
+        </div>
+      </div>
+    ` : ''}
     <div style="background: #fff; border-radius: 14px; border: 1px solid #e2e8f0; padding: 28px; margin-bottom: 24px;">
       <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f1f5f9; padding-bottom: 20px; margin-bottom: 20px;">
         <div>
@@ -1896,9 +1951,67 @@ function startPlanSubscription(planKey) {
 
   const utrInput = document.getElementById("upiUtrInput");
   if (utrInput) utrInput.value = "";
+  clearUpiScreenshot();
 
   const overlay = document.getElementById("razorpayModalOverlay");
   if (overlay) overlay.classList.add("active");
+}
+
+function clearUpiScreenshot() {
+  uploadedPaymentScreenshotDataUrl = "";
+  const input = document.getElementById("upiScreenshotInput");
+  const wrap = document.getElementById("upiScreenshotPreviewWrap");
+  const img = document.getElementById("upiScreenshotPreviewImg");
+  if (input) input.value = "";
+  if (wrap) wrap.style.display = "none";
+  if (img) img.src = "";
+}
+
+function handleUpiScreenshotUpload(event) {
+  const file = event && event.target && event.target.files && event.target.files[0];
+  if (!file) {
+    clearUpiScreenshot();
+    return;
+  }
+  if (!file.type || !file.type.startsWith("image/")) {
+    showToast("⚠️ Please select a valid image file (PNG, JPG, WebP).");
+    clearUpiScreenshot();
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const img = new Image();
+    img.onload = function() {
+      const maxDim = 720;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      uploadedPaymentScreenshotDataUrl = canvas.toDataURL("image/jpeg", 0.72);
+
+      const previewImg = document.getElementById("upiScreenshotPreviewImg");
+      const previewWrap = document.getElementById("upiScreenshotPreviewWrap");
+      const fileNameEl = document.getElementById("upiScreenshotFileName");
+      if (previewImg) previewImg.src = uploadedPaymentScreenshotDataUrl;
+      if (fileNameEl) fileNameEl.textContent = `${file.name.slice(0, 22)} ✓`;
+      if (previewWrap) previewWrap.style.display = "flex";
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
 }
 
 function closeRazorpayModal() {
@@ -1920,27 +2033,35 @@ function copyModalUpiId() {
   }
 }
 
-function submitUpiPaymentUtr() {
+async function submitUpiPaymentUtr() {
   currentUser = getCurrentUser();
   if (!selectedPlanForPayment || !currentUser) return;
   const utrInput = document.getElementById("upiUtrInput");
   const utr = utrInput ? utrInput.value.trim() : "";
-  if (!utr || utr.length < 6) {
-    showToast("⚠️ Please enter a valid 12-digit UPI UTR / Reference number.");
+  const hasShot = Boolean(uploadedPaymentScreenshotDataUrl);
+
+  if ((!utr || utr.length < 6) && !hasShot) {
+    showToast("⚠️ Please enter your 12-digit UTR number or attach a payment screenshot.");
     if (utrInput) utrInput.focus();
     return;
   }
 
   const now = new Date();
   const invoiceId = `INV-${Date.now().toString().slice(-6)}`;
+  const modeParts = [];
+  if (utr) modeParts.push(`UTR: ${utr}`);
+  if (hasShot) modeParts.push("Screenshot Attached");
+
   const paymentRecord = {
     invoiceId: invoiceId,
     planId: selectedPlanForPayment.id,
     planName: selectedPlanForPayment.name,
     amount: selectedPlanForPayment.price,
     date: now.toISOString().split("T")[0],
-    method: `UPI QR (UTR: ${utr})`,
-    utr: utr,
+    method: `UPI QR (${modeParts.join(" + ")})`,
+    utr: utr || "SCREENSHOT",
+    screenshot: uploadedPaymentScreenshotDataUrl || "",
+    hasScreenshot: hasShot,
     status: "PENDING_VERIFICATION"
   };
 
@@ -1954,16 +2075,29 @@ function submitUpiPaymentUtr() {
     const rawP = localStorage.getItem("liveipo_payments_db");
     if (rawP) globalPayments = JSON.parse(rawP);
   } catch (e) {}
-  globalPayments.unshift({
+  const fullRecord = {
     ...paymentRecord,
     userEmail: currentUser.email,
     userName: currentUser.name
-  });
-  localStorage.setItem("liveipo_payments_db", JSON.stringify(globalPayments));
+  };
+  globalPayments.unshift(fullRecord);
+  try {
+    localStorage.setItem("liveipo_payments_db", JSON.stringify(globalPayments));
+  } catch (e) {}
+
+  if (_workerPaymentSyncEnabled) {
+    try {
+      await fetch(`${AUTH_WORKER_URL}/payments/submit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(fullRecord)
+      });
+    } catch (e) {}
+  }
 
   closeRazorpayModal();
   loadDashboardData();
-  showToast(`✓ Payment UTR (${utr}) submitted! Admin will verify & activate your plan shortly.`);
+  showToast(`✓ Payment proof submitted! You will receive confirmation at ${currentUser.email} once approved.`);
 }
 
 function completeSimulatedPayment() {

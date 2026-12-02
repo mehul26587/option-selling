@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261202-1">
-  <link rel="stylesheet" href="style.css?v=20261202-1">
+  <link rel="stylesheet" href="admin.css?v=20261202-2">
+  <link rel="stylesheet" href="style.css?v=20261202-2">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -522,11 +522,44 @@
         </div>
       </div>
 
+      <!-- Automated Email Confirmation Settings (EmailJS / Gmail Direct) -->
+      <div class="admin-card" style="border: 1px solid #cbd5e1; background: #ffffff; margin-top: 14px;">
+        <div class="admin-card-head" style="background: #f8fafc; border-bottom: 1px solid #e2e8f0;">
+          <div>
+            <h2 style="font-size: 15.5px; color: #0f172a; margin: 0;">📧 Customer Email Confirmation Settings (On Approve)</h2>
+            <p style="font-size: 12px; color: #64748b; margin: 2px 0 0 0;">જ્યારે Admin `✓ Approve` દબાવે ત્યારે ગ્રાહકના મેઈલ ID પર કન્ફર્મેશન મેઈલ આપમેળે મોકલવા માટે (ફ્રી EmailJS.com કી ઉમેરો અથવા Gmail બટન વાપરો).</p>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span id="adminEmailConfigBadge" style="background: #fef3c7; color: #92400e; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;">Gmail / Portal Mode</span>
+            <button type="button" class="admin-btn-primary" style="background: #0f172a; font-size: 12px; padding: 7px 14px;" onclick="saveAdminEmailConfig()">💾 Save Email Config</button>
+          </div>
+        </div>
+        <div class="admin-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); padding: 12px 18px;">
+          <div class="admin-form-group">
+            <label>EMAILJS SERVICE ID</label>
+            <input type="text" id="adminEmailJsServiceId" placeholder="e.g. service_xxxxxxx" style="background: #ffffff;">
+          </div>
+          <div class="admin-form-group">
+            <label>EMAILJS TEMPLATE ID</label>
+            <input type="text" id="adminEmailJsTemplateId" placeholder="e.g. template_xxxxxxx" style="background: #ffffff;">
+          </div>
+          <div class="admin-form-group">
+            <label>EMAILJS PUBLIC KEY</label>
+            <input type="text" id="adminEmailJsPublicKey" placeholder="e.g. xxxxxxxxxxxxx" style="background: #ffffff;">
+          </div>
+          <div class="admin-form-group">
+            <label>ADMIN REPLY-TO GMAIL</label>
+            <input type="email" id="adminReplyToEmail" placeholder="mehul2687@gmail.com" style="background: #ffffff;">
+          </div>
+        </div>
+      </div>
+
       <!-- Payments & UTR Approval Table -->
       <div class="admin-card">
         <div class="admin-card-head">
-          <h2>🧾 Subscription Payments, UTR Verification & Revenue</h2>
+          <h2>🧾 Subscription Payments, Screenshot &amp; UTR Verification</h2>
         </div>
+        <div id="adminEmailDeliveryBanner" style="display: none; margin: 12px 18px 0; padding: 11px 14px; border-radius: 8px; background: #ecfdf5; border: 1px solid #6ee7b7; color: #065f46; font-size: 12.5px; font-weight: 600; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;"></div>
         <div class="table-responsive">
           <table class="custom-table">
             <thead>
@@ -565,6 +598,25 @@
       </div>
       <div class="admin-modal-footer">
         <button class="btn-export" onclick="closeAdminQrPreview()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PAYMENT SCREENSHOT VIEWER ==================== -->
+  <div class="admin-modal-overlay" id="adminScreenshotModalOverlay">
+    <div class="admin-modal" style="max-width: 520px;">
+      <div class="admin-modal-header">
+        <h3 style="font-size: 15.5px; font-weight: 600; color: #1e293b;" id="adminShotModalTitle">Payment Screenshot Proof</h3>
+        <button class="modal-close-btn" onclick="closeAdminScreenshotModal()">✕</button>
+      </div>
+      <div class="admin-modal-body" style="text-align: center;">
+        <div id="adminShotMetaInfo" style="background: #f8fafc; padding: 10px 12px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 12px; font-size: 12.5px; color: #334155; text-align: left;"></div>
+        <img id="adminShotPreviewImg" src="" alt="Payment Proof Screenshot" style="max-width: 100%; max-height: 420px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc;">
+      </div>
+      <div class="admin-modal-footer" style="display: flex; justify-content: flex-end; gap: 8px;">
+        <button type="button" class="btn-export" onclick="closeAdminScreenshotModal()">Close</button>
+        <button type="button" id="adminShotRejectBtn" style="background: #ef4444; color: #ffffff; border: none; border-radius: 6px; padding: 7px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;">✕ Reject</button>
+        <button type="button" id="adminShotApproveBtn" style="background: #10b981; color: #ffffff; border: none; border-radius: 6px; padding: 7px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer;">✓ Approve &amp; Notify Email</button>
       </div>
     </div>
   </div>
@@ -902,8 +954,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261202-1"></script>
-  <script src="script.js?v=20261202-1"></script>
-  <script src="admin.js?v=20261202-1"></script>
+  <script src="option-chain-engine.js?v=20261202-2"></script>
+  <script src="script.js?v=20261202-2"></script>
+  <script src="admin.js?v=20261202-2"></script>
 </body>
 </html>
