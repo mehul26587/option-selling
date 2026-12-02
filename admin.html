@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261130-4">
-  <link rel="stylesheet" href="style.css?v=20261130-4">
+  <link rel="stylesheet" href="admin.css?v=20261202-1">
+  <link rel="stylesheet" href="style.css?v=20261202-1">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -236,56 +236,52 @@
     <section class="admin-tab-section" id="adminTab-strategy" style="display: none;">
       
       
-      <!-- DhanHQ Real-Time Market Data API Connector -->
-      <div class="admin-card" style="border: 1px solid #10b981; background: linear-gradient(135deg, #ffffff 0%, #f0fdf4 100%); margin-bottom: 14px;">
-        <div class="admin-card-head" style="background: rgba(240, 253, 244, 0.75); border-bottom: 1px solid #bbf7d0; padding: 12px 18px; display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
+      <!-- Upstox Analytics Real-Time Market Data API Connector -->
+      <div class="admin-card" style="border: 1px solid #7c3aed; background: linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%); margin-bottom: 14px;">
+        <div class="admin-card-head" style="background: rgba(245, 243, 255, 0.85); border-bottom: 1px solid #ddd6fe; padding: 12px 18px; display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
           <div>
-            <h2 style="font-size: 16px; font-weight: 600; color: #065f46; display: flex; align-items: center; gap: 8px; margin: 0;">
-              <span>🔌</span> DhanHQ Real-Time Option Chain Data Connector
+            <h2 style="font-size: 16px; font-weight: 600; color: #4c1d95; display: flex; align-items: center; gap: 8px; margin: 0;">
+              <span>⚡</span> Upstox Analytics Real-Time Option Chain Connector
             </h2>
-            <p style="font-size: 12px; color: #047857; margin: 3px 0 0 0;">
-              ધન (Dhan) ના ડેટા સર્વર સાથે ડાયરેક્ટ કનેક્શન — લાઈવ NSE ઓપ્શન ચેઇન, Greeks (Delta, Theta), IV, અને ઓપન ઇન્ટરેસ્ટ (OI).
+            <p style="font-size: 12px; color: #5b21b6; margin: 3px 0 0 0;">
+              અપસ્ટોક્સ (Upstox) Analytics API સાથે ડાયરેક્ટ કનેક્શન — 1-વર્ષની વેલિડિટી સાથે લાઈવ NSE/BSE ઓપ્શન ચેઇન, Greeks (Delta, Theta, Gamma, Vega), IV અને OI.
             </p>
             <div style="margin-top: 6px;">
               <span style="background: #eff6ff; color: #1e40af; border: 1px solid #93c5fd; padding: 3px 9px; border-radius: 6px; font-size: 11px; font-weight: 500; display: inline-flex; align-items: center; gap: 5px;">
-                🔒 STRICTLY READ-ONLY (DATA ONLY): તમારા ધન ડીમેટ એકાઉન્ટમાં ક્યારેય કોઈ પણ રિયલ ઓર્ડર કે ટ્રેડ એક્ઝિક્યુટ થશે નહીં. આ માત્ર માર્કેટ રેટ જોવા માટે છે.
+                🔒 STRICTLY READ-ONLY (ANALYTICS TOKEN): તમારા અપસ્ટોક્સ એકાઉન્ટમાં ક્યારેય કોઈ પણ રિયલ ઓર્ડર કે ટ્રેડ એક્ઝિક્યુટ થશે નહીં. આ માત્ર માર્કેટ ડેટા અને ઓપ્શન ચેઇન માટે છે.
               </span>
             </div>
           </div>
-          <div id="dhanConnectionBadge" style="background: #dcfce7; color: #166534; border: 1px solid #86efac; padding: 4px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 6px;">
-            <span class="live-pulse-dot"></span> <span id="dhanStatusText">Dhan API Configured</span>
+          <div id="upstoxConnectionBadge" style="background: #ede9fe; color: #5b21b6; border: 1px solid #c4b5fd; padding: 4px 12px; border-radius: 20px; font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 6px;">
+            <span class="live-pulse-dot"></span> <span id="upstoxStatusText">Checking Upstox Worker...</span>
           </div>
         </div>
 
-        <div class="admin-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 10px; padding: 12px 18px 8px 18px;">
+        <div class="admin-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; padding: 12px 18px 8px 18px;">
           <div class="admin-form-group">
-            <label style="font-size: 11px; font-weight: 600; color: #065f46;">CLOUDFLARE WORKER URL</label>
-            <input type="text" id="dhanProxyUrlInput" placeholder="https://liveipo-oc.yourname.workers.dev" style="padding: 7px 9px; font-size: 12.5px; font-weight: 400; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;">
+            <label style="font-size: 11px; font-weight: 600; color: #4c1d95;">CLOUDFLARE WORKER URL</label>
+            <input type="text" id="upstoxProxyUrlInput" placeholder="https://optionselling.mehul26587.workers.dev" style="padding: 7px 9px; font-size: 12.5px; font-weight: 400; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;">
           </div>
           <div class="admin-form-group">
-            <label style="font-size: 11px; font-weight: 600; color: #065f46;">WORKER ADMIN KEY (KV UPDATE)</label>
-            <input type="password" id="dhanWorkerAdminKeyInput" placeholder="Same as Cloudflare ADMIN_UPDATE_KEY" style="padding: 7px 9px; font-size: 12.5px; font-weight: 400; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;">
+            <label style="font-size: 11px; font-weight: 600; color: #4c1d95;">WORKER ADMIN KEY (KV UPDATE)</label>
+            <input type="password" id="upstoxWorkerAdminKeyInput" placeholder="Same as Cloudflare ADMIN_UPDATE_KEY" style="padding: 7px 9px; font-size: 12.5px; font-weight: 400; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;">
           </div>
           <div class="admin-form-group">
-            <label style="font-size: 11px; font-weight: 600; color: #065f46;">DHAN CLIENT ID</label>
-            <input type="text" id="dhanClientIdInput" placeholder="10-digit Dhan Client ID" style="padding: 7px 9px; font-size: 12.5px; font-weight: 400; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;">
-          </div>
-          <div class="admin-form-group">
-            <label style="font-size: 11px; font-weight: 600; color: #065f46;">DHAN ACCESS TOKEN (24H JWT)</label>
-            <input type="password" id="dhanAccessTokenInput" placeholder="Paste Dhan 24h Access Token" style="padding: 7px 9px; font-size: 12.5px; font-weight: 400; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;">
+            <label style="font-size: 11px; font-weight: 600; color: #4c1d95;">UPSTOX ANALYTICS TOKEN (1-YEAR JWT)</label>
+            <input type="password" id="upstoxAccessTokenInput" placeholder="Paste Upstox Analytics Access Token" style="padding: 7px 9px; font-size: 12.5px; font-weight: 400; color: #334155; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;">
           </div>
         </div>
 
         <div style="padding: 6px 18px 12px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-          <div style="font-size: 12px; color: #047857;">
-            💡 <strong>સુરક્ષિત સેટઅપ:</strong> ટોકન ક્યારેય GitHub કોડમાં સેવ ન કરો — <strong>Cloudflare Worker (KV / Secrets)</strong> માં સેવ કરવાથી Admin અને Frontend બંને પર લાઈવ ડેટા સુરક્ષિત ચાલશે.
+          <div style="font-size: 12px; color: #5b21b6;">
+            💡 <strong>સુરક્ષિત સેટઅપ:</strong> ટોકન ક્યારેય GitHub કોડમાં સેવ ન કરો — <strong>Cloudflare Worker (KV / Secrets)</strong> માં સેવ કરવાથી Admin અને Frontend બંને પર લાઈવ ડેટા સુરક્ષિત ચાલશે (વર્ષ સુધી એક્સપાયર નહીં થાય).
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <button type="button" class="btn-export" style="font-size: 12px; padding: 7px 12px;" onclick="renewDhanTokenViaWorker()">
-              🔄 Renew Token (+24h)
+            <button type="button" class="btn-export" style="font-size: 12px; padding: 7px 12px;" onclick="loadUpstoxConfig()">
+              🔄 Refresh Status
             </button>
-            <button type="button" class="admin-btn-primary" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); font-weight: 600; font-size: 12.5px; padding: 7px 16px; border-radius: 6px;" onclick="saveAndTestDhanConnection()">
-              ⚡ Save & Connect Live Worker
+            <button type="button" class="admin-btn-primary" style="background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%); font-weight: 600; font-size: 12.5px; padding: 7px 16px; border-radius: 6px; color: #ffffff;" onclick="saveAndTestUpstoxConnection()">
+              ⚡ Save &amp; Connect Upstox Worker
             </button>
           </div>
         </div>
@@ -906,8 +902,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261130-4"></script>
-  <script src="script.js?v=20261130-4"></script>
-  <script src="admin.js?v=20261130-4"></script>
+  <script src="option-chain-engine.js?v=20261202-1"></script>
+  <script src="script.js?v=20261202-1"></script>
+  <script src="admin.js?v=20261202-1"></script>
 </body>
 </html>

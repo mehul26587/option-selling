@@ -2,7 +2,7 @@
 /**
  * LiveIPO Option Selling Admin Panel Script (admin.js)
  * Standalone client-side admin controller with persistent localStorage backing.
- * DhanHQ credentials are stored ONLY in Cloudflare Worker KV/Secrets or local Admin browser storage.
+ * Upstox Analytics credentials are stored ONLY in Cloudflare Worker KV/Secrets or local Admin browser storage.
  */
 
 // ==========================================
@@ -563,7 +563,7 @@ function loadAdminUpiAndPlans() {
           <input type="number" id="planDays_${key}" value="${p.durationDays}" min="1" style="width: 90px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;" />
         </td>
         <td>
-          <button type="button" class="btn-extend" style="background: #0f172a; padding: 5px 10px; font-size: 12px;" onclick="previewPlanUpiQr('${key}')">
+          <button type="button" class="btn-extend" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;" onclick="previewPlanUpiQr('${key}')">
             📱 Preview QR
           </button>
         </td>
@@ -658,13 +658,13 @@ function renderPaymentsTable(payments) {
     if (st === "PENDING_VERIFICATION") {
       badgeHtml = `<span style="background:#fef3c7; color:#b45309; padding:4px 8px; border-radius:6px; font-weight:700; font-size:11px;">PENDING UTR</span>`;
       actionHtml = `
-        <button type="button" class="btn-extend" style="background:#10b981; padding:4px 8px; font-size:11px; margin-right:4px;" onclick="approvePaymentRecord('${p.invoiceId}')">✓ Approve</button>
-        <button type="button" class="btn-extend" style="background:#ef4444; padding:4px 8px; font-size:11px;" onclick="rejectPaymentRecord('${p.invoiceId}')">✕ Reject</button>
+        <button type="button" class="btn-extend" style="background:#10b981; color:#ffffff; border:none; border-radius:6px; padding:4px 9px; font-size:11px; font-weight:600; cursor:pointer; margin-right:4px;" onclick="approvePaymentRecord('${p.invoiceId}')">✓ Approve</button>
+        <button type="button" class="btn-extend" style="background:#ef4444; color:#ffffff; border:none; border-radius:6px; padding:4px 9px; font-size:11px; font-weight:600; cursor:pointer;" onclick="rejectPaymentRecord('${p.invoiceId}')">✕ Reject</button>
       `;
     } else if (st === "REJECTED") {
       badgeHtml = `<span class="badge-expired">REJECTED</span>`;
       actionHtml = `
-        <button type="button" class="btn-extend" style="background:#10b981; padding:4px 8px; font-size:11px;" onclick="approvePaymentRecord('${p.invoiceId}')">✓ Approve</button>
+        <button type="button" class="btn-extend" style="background:#10b981; color:#ffffff; border:none; border-radius:6px; padding:4px 9px; font-size:11px; font-weight:600; cursor:pointer;" onclick="approvePaymentRecord('${p.invoiceId}')">✓ Approve</button>
       `;
     }
 
@@ -1521,12 +1521,12 @@ window.openPublishBasketTradeModal = function() {
 
 
 // ========================================================
-// DHANHQ REAL-TIME OPTION CHAIN & WORKER INTEGRATION (STRICTLY READ-ONLY)
+// UPSTOX ANALYTICS REAL-TIME OPTION CHAIN & WORKER INTEGRATION (STRICTLY READ-ONLY)
 // ========================================================
-async function loadDhanConfig() {
+async function loadUpstoxConfig() {
   let cfg = {};
   try {
-    const raw = localStorage.getItem("liveipo_dhan_config");
+    const raw = localStorage.getItem("liveipo_upstox_config");
     if (raw) cfg = JSON.parse(raw) || {};
   } catch (e) {}
 
@@ -1535,52 +1535,52 @@ async function loadDhanConfig() {
     : "";
   const effectiveUrl = (cfg.proxyUrl || engineWorkerUrl || "").trim();
 
-  if (document.getElementById("dhanProxyUrlInput")) {
-    document.getElementById("dhanProxyUrlInput").value = effectiveUrl;
+  if (document.getElementById("upstoxProxyUrlInput")) {
+    document.getElementById("upstoxProxyUrlInput").value = effectiveUrl;
   }
-  if (document.getElementById("dhanWorkerAdminKeyInput")) {
-    document.getElementById("dhanWorkerAdminKeyInput").value = cfg.workerAdminKey || "";
+  if (document.getElementById("upstoxWorkerAdminKeyInput")) {
+    document.getElementById("upstoxWorkerAdminKeyInput").value = cfg.workerAdminKey || "";
   }
-  if (document.getElementById("dhanClientIdInput")) {
-    document.getElementById("dhanClientIdInput").value = cfg.clientId || "";
-  }
-  if (document.getElementById("dhanAccessTokenInput")) {
-    document.getElementById("dhanAccessTokenInput").value = cfg.accessToken || "";
+  if (document.getElementById("upstoxAccessTokenInput")) {
+    document.getElementById("upstoxAccessTokenInput").value = cfg.accessToken || "";
   }
 
   if (effectiveUrl && window.OCEngine && typeof window.OCEngine.checkWorkerStatus === "function") {
     const status = await window.OCEngine.checkWorkerStatus(effectiveUrl);
     if (status && status.ok) {
-      if (status.tokenValid) {
-        updateDhanBadge(true, `🟢 Worker Ready (${status.storage.toUpperCase()}) • Token Active`);
+      if (status.tokenValid && status.broker === "Upstox") {
+        const expDate = status.tokenExpiresAt ? new Date(status.tokenExpiresAt).toLocaleDateString("en-IN") : "1 Year";
+        updateUpstoxBadge(true, `🟢 Upstox Worker Live (${status.storage.toUpperCase()}) • Exp: ${expDate}`);
+      } else if (status.broker !== "Upstox") {
+        updateUpstoxBadge(false, "⚠️ Update Cloudflare Worker Code to Upstox");
       } else if (status.hasCredentials) {
-        updateDhanBadge(false, "⚠️ Worker Token Expired • Paste New Token");
+        updateUpstoxBadge(false, "⚠️ Upstox Token Expired • Paste New Token");
       } else {
-        updateDhanBadge(false, "⚠️ Worker Online • Add Dhan Credentials");
+        updateUpstoxBadge(false, "⚠️ Worker Online • Add Upstox Analytics Token");
       }
       return;
     }
   }
 
-  if (cfg.clientId && cfg.accessToken) {
+  if (cfg.accessToken) {
     const jwtCheck = (window.OCEngine && typeof window.OCEngine.inspectJwtExpiry === "function")
       ? window.OCEngine.inspectJwtExpiry(cfg.accessToken)
       : { valid: false, reason: "Unable to verify token" };
     if (!jwtCheck.valid) {
-      updateDhanBadge(false, `⚠️ ${jwtCheck.reason}`);
+      updateUpstoxBadge(false, `⚠️ ${jwtCheck.reason}`);
     } else if (effectiveUrl) {
-      updateDhanBadge(false, "Local Token Valid • Click Save & Connect");
+      updateUpstoxBadge(false, "Local Token Valid • Click Save & Connect");
     } else {
-      updateDhanBadge(false, "Configure Cloudflare Worker URL");
+      updateUpstoxBadge(false, "Configure Cloudflare Worker URL");
     }
   } else {
-    updateDhanBadge(false, "Configure Cloudflare Worker URL");
+    updateUpstoxBadge(false, "Configure Upstox Analytics Worker");
   }
 }
 
-function updateDhanBadge(isConnected, text) {
-  const badge = document.getElementById("dhanConnectionBadge");
-  const txt = document.getElementById("dhanStatusText");
+function updateUpstoxBadge(isConnected, text) {
+  const badge = document.getElementById("upstoxConnectionBadge");
+  const txt = document.getElementById("upstoxStatusText");
   if (badge && txt) {
     txt.textContent = text;
     if (isConnected) {
@@ -1588,60 +1588,53 @@ function updateDhanBadge(isConnected, text) {
       badge.style.color = "#166534";
       badge.style.borderColor = "#86efac";
     } else {
-      badge.style.background = "#fef3c7";
-      badge.style.color = "#92400e";
-      badge.style.borderColor = "#fcd34d";
+      badge.style.background = "#ede9fe";
+      badge.style.color = "#5b21b6";
+      badge.style.borderColor = "#c4b5fd";
     }
   }
 }
 
-async function saveAndTestDhanConnection() {
-  const workerUrlEl = document.getElementById("dhanProxyUrlInput");
-  const adminKeyEl = document.getElementById("dhanWorkerAdminKeyInput");
-  const clientIdEl = document.getElementById("dhanClientIdInput");
-  const accessTokenEl = document.getElementById("dhanAccessTokenInput");
+async function saveAndTestUpstoxConnection() {
+  const workerUrlEl = document.getElementById("upstoxProxyUrlInput");
+  const adminKeyEl = document.getElementById("upstoxWorkerAdminKeyInput");
+  const accessTokenEl = document.getElementById("upstoxAccessTokenInput");
 
   const workerUrl = workerUrlEl ? workerUrlEl.value.trim().replace(/\/+$/, "") : "";
   const workerAdminKey = adminKeyEl ? adminKeyEl.value.trim() : "";
-  let clientId = clientIdEl ? clientIdEl.value.trim() : "";
   const accessToken = accessTokenEl ? accessTokenEl.value.trim() : "";
 
   if (!workerUrl) {
-    alert("⚠️ કૃપા કરીને પહેલા તમારો Cloudflare Worker URL દાખલ કરો (ઉદા. https://liveipo-oc.yourname.workers.dev).");
+    alert("⚠️ કૃપા કરીને પહેલા તમારો Cloudflare Worker URL દાખલ કરો (ઉદા. https://optionselling.mehul26587.workers.dev).");
     return;
   }
 
-  // Auto-extract the exact 10-digit Dhan Client ID from JWT so 16-digit Demat BOID never causes 808 errors
-  if (accessToken && window.OCEngine && typeof window.OCEngine.inspectJwtExpiry === "function") {
-    const jwtInfo = window.OCEngine.inspectJwtExpiry(accessToken);
-    if (jwtInfo && jwtInfo.clientId && jwtInfo.clientId !== clientId) {
-      clientId = jwtInfo.clientId;
-      if (clientIdEl) clientIdEl.value = clientId;
-    }
-  }
-
   const config = {
-    clientId,
     accessToken,
     proxyUrl: workerUrl,
     workerAdminKey,
     updatedAt: new Date().toISOString()
   };
 
-  localStorage.setItem("liveipo_dhan_config", JSON.stringify(config));
+  localStorage.setItem("liveipo_upstox_config", JSON.stringify(config));
+  localStorage.removeItem("liveipo_dhan_config");
   if (window.OCEngine && typeof window.OCEngine.setWorkerUrl === "function") {
     window.OCEngine.setWorkerUrl(workerUrl);
   }
 
-  updateDhanBadge(false, "Connecting Cloudflare Worker...");
+  updateUpstoxBadge(false, "Connecting Upstox Cloudflare Worker...");
 
-  // Check if target is our upgraded Cloudflare Worker (/live/status)
   const workerStatus = (window.OCEngine && typeof window.OCEngine.checkWorkerStatus === "function")
     ? await window.OCEngine.checkWorkerStatus(workerUrl)
     : { ok: false };
 
-  // If Admin entered fresh credentials + Admin Key, securely push them into Cloudflare Worker KV
-  if (workerStatus.ok && workerAdminKey && clientId && accessToken) {
+  if (workerStatus.ok && workerStatus.broker !== "Upstox") {
+    updateUpstoxBadge(false, "⚠️ Deploy New cloudflare-worker.js First");
+    alert("⚠️ તમારું Cloudflare Worker હજુ જૂના Dhan વર્ઝન પર છે.\n\nકૃપા કરીને પ્રોજેક્ટની નવી `cloudflare-worker.js` ફાઇલ Cloudflare Dashboard -> Workers માં પેસ્ટ કરીને Deploy કરો, પછી અહીં Connect દબાવો.");
+    return;
+  }
+
+  if (workerStatus.ok && workerAdminKey && accessToken) {
     try {
       const saveRes = await fetch(`${workerUrl}/live/admin-token`, {
         method: "POST",
@@ -1649,87 +1642,51 @@ async function saveAndTestDhanConnection() {
           "Content-Type": "application/json",
           "x-admin-key": workerAdminKey
         },
-        body: JSON.stringify({ clientId, accessToken })
+        body: JSON.stringify({ accessToken })
       });
       const saveJson = await saveRes.json();
       if (!saveRes.ok) {
-        updateDhanBadge(false, `⚠️ Worker Auth/KV: ${saveJson.reason || saveRes.status}`);
-        alert(`⚠️ Cloudflare Worker માં ટોકન સેવ ન થયો:\n\n${saveJson.error || JSON.stringify(saveJson)}`);
+        updateUpstoxBadge(false, `⚠️ Worker Auth/KV: ${saveJson.reason || saveRes.status}`);
+        alert(`⚠️ Cloudflare Worker માં Upstox ટોકન સેવ ન થયો:\n\n${saveJson.error || JSON.stringify(saveJson)}`);
         return;
       }
     } catch (err) {
-      updateDhanBadge(false, "⚠️ Worker Save Failed");
+      updateUpstoxBadge(false, "⚠️ Worker Save Failed");
       alert(`⚠️ Worker કનેક્શન એરર: ${err.message}`);
       return;
     }
-  } else if (workerStatus.ok && !workerStatus.tokenValid && (!clientId || !accessToken || !workerAdminKey)) {
-    updateDhanBadge(false, "⚠️ Worker Token Expired / Missing");
-    alert("⚠️ Worker માં Dhan ટોકન સેટ નથી અથવા એક્સપાયર થઈ ગયો છે.\n\nકૃપા કરીને Dhan Client ID, આજનો 24h Access Token અને Worker Admin Key નાખીને ફરી ક્લિક કરો (અથવા Cloudflare Dashboard -> Variables માં અપડેટ કરો).");
+  } else if (workerStatus.ok && !workerStatus.tokenValid && (!accessToken || !workerAdminKey)) {
+    updateUpstoxBadge(false, "⚠️ Worker Token Missing / Expired");
+    alert("⚠️ Worker માં Upstox Analytics ટોકન સેટ નથી.\n\nકૃપા કરીને Upstox Analytics Token અને Worker Admin Key નાખીને ફરી ક્લિક કરો (અથવા Cloudflare Dashboard -> Variables માં UPSTOX_ACCESS_TOKEN સેટ કરો).");
     return;
   }
 
-  updateDhanBadge(false, "Testing Live Dhan Option Chain Feed...");
+  updateUpstoxBadge(false, "Testing Live Upstox Option Chain Feed...");
   const activeSym = window.OCEngine ? window.OCEngine.getActiveSymbol() : "NIFTY";
   const activeExp = window.OCEngine ? window.OCEngine.getActiveExpiry() : "";
   const result = window.OCEngine
-    ? await window.OCEngine.fetchDhanOptionChainReadOnly(activeSym, activeExp)
+    ? await window.OCEngine.fetchUpstoxOptionChainReadOnly(activeSym, activeExp)
     : { ok: false, reason: "ENGINE_MISSING" };
 
   if (result.ok) {
-    updateDhanBadge(true, "🟢 DhanHQ Worker Live (Read-Only)");
+    updateUpstoxBadge(true, "🟢 Upstox Analytics Worker Live (Read-Only)");
     window.OCEngine.renderAll();
-    alert("✓ Cloudflare Worker + DhanHQ Live Option Chain Connected (Read-Only)!\n\nહવે Admin અને Frontend બંને પર અસલ લાઈવ માર્કેટ ડેટા ચાલશે.");
+    alert("✓ Cloudflare Worker + Upstox Live Option Chain Connected (Read-Only)!\n\nહવે Admin અને Frontend બંને પર અસલ લાઈવ Upstox માર્કેટ ડેટા ચાલશે.");
   } else if (result.reason === "RATE_LIMIT_COOLDOWN") {
-    updateDhanBadge(true, "🟡 Worker Saved • Cooldown (15s)");
-    alert("✓ તમારો Token Cloudflare Worker માં સુરક્ષિત રીતે સેવ થઈ ગયો છે!\n\nDhan સર્વર પર 3-સેકન્ડની રેટ-લિમિટ (805 Cooldown) ને કારણે 15 સેકન્ડ પછી આપોઆપ લાઈવ ડેટા અપડેટ થઈ જશે. ફરીથી તરત બટન દબાવવાની જરૂર નથી.");
+    updateUpstoxBadge(true, "🟡 Worker Saved • Cooldown (10s)");
+    alert("✓ તમારો Upstox Token Cloudflare Worker માં સુરક્ષિત રીતે સેવ થઈ ગયો છે!");
   } else if (result.reason === "TOKEN_EXPIRED") {
-    updateDhanBadge(false, "⚠️ Dhan Token Expired (24h)");
-    const expStr = result.expDate ? result.expDate.toLocaleString("en-IN") : "24h limit";
-    alert(`⚠️ તમારો Dhan Access Token એક્સપાયર થઈ ગયો છે (${expStr}).\n\nધન પોર્ટલમાંથી આજનો નવો Access Token કોપી કરીને અહીં પેસ્ટ કરો.`);
-  } else if (result.reason === "CORS_BLOCKED") {
-    updateDhanBadge(false, "📡 CORS Proxy Required");
-    alert("⚠️ બ્રાઉઝર CORS બ્લોક થયું છે. કૃપા કરીને માન્ય Cloudflare Worker URL ચકાસો.");
+    updateUpstoxBadge(false, "⚠️ Upstox Token Expired");
+    alert("⚠️ તમારો Upstox Analytics Token માન્ય નથી અથવા એક્સપાયર થઈ ગયો છે.");
   } else {
-    updateDhanBadge(false, `⚠️ Dhan Error: ${result.reason}`);
-    alert(`⚠️ Dhan API Error: ${result.detail || result.reason}`);
-  }
-}
-
-async function renewDhanTokenViaWorker() {
-  const workerUrlEl = document.getElementById("dhanProxyUrlInput");
-  const adminKeyEl = document.getElementById("dhanWorkerAdminKeyInput");
-  const workerUrl = (workerUrlEl ? workerUrlEl.value.trim() : "").replace(/\/+$/, "")
-    || (window.OCEngine && window.OCEngine.getWorkerUrl ? window.OCEngine.getWorkerUrl() : "");
-  const workerAdminKey = adminKeyEl ? adminKeyEl.value.trim() : "";
-
-  if (!workerUrl || !workerAdminKey) {
-    alert("⚠️ Auto-Renew માટે Cloudflare Worker URL અને Worker Admin Key બંને જરૂરી છે.");
-    return;
-  }
-
-  try {
-    updateDhanBadge(false, "Renewing Dhan Token (+24h)...");
-    const res = await fetch(`${workerUrl}/live/renew-now`, {
-      method: "POST",
-      headers: { "x-admin-key": workerAdminKey }
-    });
-    const json = await res.json();
-    if (res.ok && json.ok) {
-      updateDhanBadge(true, "🟢 Token Renewed (+24h)");
-      alert(`✓ Dhan Access Token સફળતાપૂર્વક 24 કલાક માટે રિન્યુ થઈ ગયો!\nExpiry: ${json.expiryTime || "Extended +24h"}`);
-    } else {
-      updateDhanBadge(false, `⚠️ Renew Failed: ${json.reason || res.status}`);
-      alert(`⚠️ ટોકન રિન્યુ ન થઈ શક્યો:\n${json.message || JSON.stringify(json)}\n\n(નોંધ: જો જૂનો ટોકન પહેલેથી જ એક્સપાયર થઈ ગયો હોય, તો Dhan પોર્ટલમાંથી એકવાર નવો ટોકન કોપી કરીને સેવ કરવો પડે છે).`);
-    }
-  } catch (err) {
-    updateDhanBadge(false, "⚠️ Worker Unreachable");
-    alert(`⚠️ Worker કનેક્શન એરર: ${err.message}`);
+    updateUpstoxBadge(false, `⚠️ Upstox Error: ${result.reason}`);
+    alert(`⚠️ Upstox API Error: ${result.detail || result.reason}`);
   }
 }
 
 // Call on admin load
 if (typeof window !== "undefined") {
-  setTimeout(loadDhanConfig, 300);
+  setTimeout(loadUpstoxConfig, 300);
 }
 
 // ========================================================

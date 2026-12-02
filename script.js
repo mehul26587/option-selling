@@ -1,8 +1,8 @@
 
 // ========================================================
-// DHANHQ REAL-TIME OPTION CHAIN FEED (EXACT SCREENSHOT DATA)
+// BASELINE OPTION CHAIN SNAPSHOT (FALLBACK UNTIL LIVE UPSTOX SYNC)
 // ========================================================
-var DHAN_LIVE_DATA_NIFTY = window.DHAN_LIVE_DATA_NIFTY || {
+var BASE_NIFTY_CHAIN_SNAPSHOT = window.BASE_NIFTY_CHAIN_SNAPSHOT || {
   spot: 25607.20,
   change: -277.30,
   changePct: "-1.07%",
@@ -2268,7 +2268,7 @@ function populateStrikePriceDropdown(strikes) {
 
 function generateOptionChainData(symbol, spot) {
   symbol = symbol || "NIFTY";
-  spot = symbol === "NIFTY" ? (window._liveDhanSpot || 25607.20) : spot;
+  spot = symbol === "NIFTY" ? (window._liveUpstoxSpot || 25607.20) : spot;
   const step = INDEX_STRIKE_STEPS[symbol] || 50;
   const atmStrike = Math.round(spot / step) * step;
   const strikes = [];
@@ -2286,20 +2286,20 @@ function generateOptionChainData(symbol, spot) {
     const callIntrinsic = Math.max(0, spot - s);
     const putIntrinsic = Math.max(0, s - spot);
 
-    // Check if exact strike exists in DHAN_LIVE_DATA_NIFTY
-    const dhanStrike = (symbol === "NIFTY" && DHAN_LIVE_DATA_NIFTY.strikes[s]) ? DHAN_LIVE_DATA_NIFTY.strikes[s] : null;
+    // Check if exact strike exists in BASE_NIFTY_CHAIN_SNAPSHOT
+    const snapStrike = (symbol === "NIFTY" && BASE_NIFTY_CHAIN_SNAPSHOT.strikes[s]) ? BASE_NIFTY_CHAIN_SNAPSHOT.strikes[s] : null;
 
     let callLtp, putLtp, callOi, putOi, callChg, putChg, callVol, putVol;
 
-    if (dhanStrike) {
-      callLtp = dhanStrike.ce.ltp;
-      putLtp = dhanStrike.pe.ltp;
-      callOi = +(dhanStrike.ce.oi / 100000).toFixed(2);
-      putOi = +(dhanStrike.pe.oi / 100000).toFixed(2);
-      callChg = +(callLtp * (dhanStrike.ce.chgPct / 100)).toFixed(2);
-      putChg = +(putLtp * (dhanStrike.pe.chgPct / 100)).toFixed(2);
-      callVol = parseFloat(dhanStrike.ce.volume);
-      putVol = parseFloat(dhanStrike.pe.volume);
+    if (snapStrike) {
+      callLtp = snapStrike.ce.ltp;
+      putLtp = snapStrike.pe.ltp;
+      callOi = +(snapStrike.ce.oi / 100000).toFixed(2);
+      putOi = +(snapStrike.pe.oi / 100000).toFixed(2);
+      callChg = +(callLtp * (snapStrike.ce.chgPct / 100)).toFixed(2);
+      putChg = +(putLtp * (snapStrike.pe.chgPct / 100)).toFixed(2);
+      callVol = parseFloat(snapStrike.ce.volume);
+      putVol = parseFloat(snapStrike.pe.volume);
     } else {
       const baseAtmExtrinsic = 138 * timeMultiplier;
       const distanceNorm = Math.pow(s - spot, 2) / (360000 * Math.max(1, timeMultiplier));
@@ -2327,7 +2327,7 @@ function generateOptionChainData(symbol, spot) {
       isAtm: s === atmStrike,
       ce: {
         oi: callOi,
-        chgOi: dhanStrike ? dhanStrike.ce.oiChgPct : +(Math.random() * 5).toFixed(2),
+        chgOi: snapStrike ? snapStrike.ce.oiChgPct : +(Math.random() * 5).toFixed(2),
         volume: callVol,
         iv: 17.3,
         ltp: callLtp,
@@ -2339,7 +2339,7 @@ function generateOptionChainData(symbol, spot) {
       },
       pe: {
         oi: putOi,
-        chgOi: dhanStrike ? dhanStrike.pe.oiChgPct : -(+(Math.random() * 6).toFixed(2)),
+        chgOi: snapStrike ? snapStrike.pe.oiChgPct : -(+(Math.random() * 6).toFixed(2)),
         volume: putVol,
         iv: 17.4,
         ltp: putLtp,
@@ -2388,7 +2388,7 @@ function renderOptionChainTable(data) {
   const now = new Date();
   const timeStr = `${now.getDate().toString().padStart(2, '0')}-Nov-2026 ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')} IST`;
 
-  const spotVal = data.spotPrice ?? data.underlyingPrice ?? window._liveDhanSpot ?? 25607.20;
+  const spotVal = data.spotPrice ?? data.underlyingPrice ?? window._liveUpstoxSpot ?? 25607.20;
   const spotFormatted = typeof spotVal === 'number' ? spotVal.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : spotVal;
   const spotText = `Underlying Index : ${data.symbol || 'NIFTY'} ${spotFormatted} As on ${timeStr}`;
   const spotEl = document.getElementById("ocUnderlyingIndexLine");
@@ -2809,7 +2809,7 @@ setInterval(() => {
 }, 1000);
 
 if (typeof window !== "undefined") {
-  window.addEventListener("oc-dhan-updated", () => {
+  window.addEventListener("oc-upstox-updated", () => {
     syncLiveMultiStrikeTrades();
   });
 }

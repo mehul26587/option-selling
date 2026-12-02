@@ -14,8 +14,7 @@
       symbol: "NIFTY",
       label: "NIFTY 50",
       exchange: "NSE",
-      dhanId: 13,
-      dhanSeg: "IDX_I",
+      upstoxKey: "NSE_INDEX|Nifty 50",
       step: 50,
       lotSize: 65,
       weeklyDay: 2, // Tuesday
@@ -30,8 +29,7 @@
       symbol: "BANKNIFTY",
       label: "BANK NIFTY",
       exchange: "NSE",
-      dhanId: 25,
-      dhanSeg: "IDX_I",
+      upstoxKey: "NSE_INDEX|Nifty Bank",
       step: 100,
       lotSize: 30,
       weeklyDay: 2,
@@ -46,8 +44,7 @@
       symbol: "FINNIFTY",
       label: "FINNIFTY",
       exchange: "NSE",
-      dhanId: 27,
-      dhanSeg: "IDX_I",
+      upstoxKey: "NSE_INDEX|Nifty Fin Service",
       step: 50,
       lotSize: 65,
       weeklyDay: 2,
@@ -62,8 +59,7 @@
       symbol: "MIDCPNIFTY",
       label: "MIDCPNIFTY",
       exchange: "NSE",
-      dhanId: 442,
-      dhanSeg: "IDX_I",
+      upstoxKey: "NSE_INDEX|NIFTY MID SELECT",
       step: 25,
       lotSize: 120,
       weeklyDay: 2,
@@ -78,8 +74,7 @@
       symbol: "SENSEX",
       label: "SENSEX",
       exchange: "BSE",
-      dhanId: 51,
-      dhanSeg: "IDX_I",
+      upstoxKey: "BSE_INDEX|SENSEX",
       step: 100,
       lotSize: 20,
       weeklyDay: 4, // Thursday
@@ -92,7 +87,7 @@
     }
   };
 
-  // Exact NIFTY 50 Reference Strikes from User's Dhan/Sensibull Screenshot (25200..26150)
+  // Fallback NIFTY 50 Snapshot until live Upstox feed connects
   const NIFTY_SCREENSHOT_SNAPSHOT = {
     25200: { ceLtp: 413.20, ceChgPct: -44.40, ceOi: 4.48,   ceOiChgPct: -0.01,  peLtp: 26.65,  peChgPct: 106.59, peOi: 70.54, peOiChgPct: -8.98 },
     25250: { ceLtp: 369.55, ceChgPct: -47.04, ceOi: 1.41,   ceOiChgPct: 3.14,   peLtp: 35.10,  peChgPct: 121.45, peOi: 25.49, peOiChgPct: 6.70 },
@@ -276,7 +271,7 @@
   }
 
   // ========================================================
-  // 4. STATE STORE & MULTI-INDEX SYNTHESIS / DHAN OVERRIDE
+  // 4. STATE STORE & MULTI-INDEX SYNTHESIS / UPSTOX LIVE OVERRIDE
   // ========================================================
   // Cloudflare Worker URL wired for BOTH Admin Panel & Public Frontend (index.html)
   const DEFAULT_PUBLIC_WORKER_URL = "https://optionselling.mehul26587.workers.dev";
@@ -287,7 +282,7 @@
     try {
       const explicit = (localStorage.getItem("liveipo_worker_url") || "").trim();
       if (explicit) return explicit.replace(/\/+$/, "");
-      const raw = localStorage.getItem("liveipo_dhan_config");
+      const raw = localStorage.getItem("liveipo_upstox_config");
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && parsed.proxyUrl) return String(parsed.proxyUrl).trim().replace(/\/+$/, "");
@@ -299,16 +294,17 @@
   const _state = {
     activeSymbol: "NIFTY",
     activeViewMode: "OI", // "OI" | "GREEKS"
-    demoLivePreview: false, // Toggle to simulate ticks outside IST market hours when no Dhan feed active
+    demoLivePreview: false, // Toggle to simulate ticks outside IST market hours when no Upstox feed active
     workerUrl: typeof localStorage !== "undefined" ? getStoredWorkerUrl() : DEFAULT_PUBLIC_WORKER_URL,
     workerOnline: false,
     workerTokenValid: false,
     workerTokenExpiresAt: null,
     workerStorage: "none",
-    dhanLiveActive: false,
-    dhanLastSync: null,
-    dhanError: null,
-    dhanRawChain: {}, // Keyed by `${symbol}|${expiryIso}`
+    upstoxLiveActive: false,
+    upstoxCooldownUntil: 0,
+    upstoxLastSync: null,
+    upstoxError: null,
+    upstoxRawChain: {}, // Keyed by `${symbol}|${expiryIso}`
     officialExpiriesLoaded: {},
     indices: {}
   };
@@ -394,7 +390,7 @@
   Object.keys(OC_INDEX_CATALOG).forEach(initIndexState);
 
   // ========================================================
-  // 5. CORS-FREE READ-ONLY DHANHQ REAL-TIME CONNECTOR
+  // 5. CORS-FREE READ-ONLY UPSTOX REAL-TIME CONNECTOR
   // ========================================================
   function normalizeSymbolKey(sym) {
     const up = String(sym || "").toUpperCase().replace(/\s+/g, "");
@@ -406,9 +402,9 @@
     return "NIFTY";
   }
 
-  function getDhanConfigSafe() {
+  function getUpstoxConfigSafe() {
     try {
-      const raw = localStorage.getItem("liveipo_dhan_config");
+      const raw = localStorage.getItem("liveipo_upstox_config");
       if (raw) return JSON.parse(raw);
     } catch (e) {}
     return null;
@@ -425,8 +421,8 @@
       return {
         valid: !isExpired,
         exp: payload.exp ? new Date(payload.exp * 1000) : null,
-        clientId: payload.dhanClientId || "",
-        reason: isExpired ? "Token Expired (24h validity ended)" : "Token Valid"
+        userId: payload.sub || "",
+        reason: isExpired ? "Token Expired" : "Upstox Analytics Token Valid"
       };
     } catch (e) {
       return { valid: false, reason: "Unable to decode JWT" };
@@ -495,8 +491,8 @@
         _state.workerTokenExpiresAt = json.tokenExpiresAt || null;
         _state.workerStorage = json.storage || "none";
         if (!_state.workerTokenValid) {
-          _state.dhanLiveActive = false;
-          _state.dhanError = json.tokenStatus || "Dhan Token Expired or Not Set in Worker";
+          _state.upstoxLiveActive = false;
+          _state.upstoxError = json.tokenStatus || "Upstox Token Expired or Not Set in Worker";
         }
         return json;
       }
@@ -522,7 +518,7 @@
 
   let _fetchInFlight = false;
 
-  async function fetchDhanOptionChainReadOnly(symbol, expiryIso) {
+  async function fetchUpstoxOptionChainReadOnly(symbol, expiryIso) {
     if (_fetchInFlight) return { ok: false, reason: "BUSY" };
     _fetchInFlight = true;
 
@@ -532,140 +528,95 @@
       const exp = expiryIso || (idxState && idxState.selectedExpiry) || "";
       const workerBase = (_state.workerUrl || getStoredWorkerUrl() || "").trim().replace(/\/+$/, "");
 
-      // MODE 1: Public / Shared Cloudflare Worker Feed (Admin + Frontend Visitors)
-      if (workerBase) {
-        if (Date.now() < (_state.dhanCooldownUntil || 0)) {
-          return { ok: false, reason: "RATE_LIMIT_COOLDOWN", detail: "Dhan rate-limit cooldown active" };
-        }
-        const effectiveExp = (idxState && idxState.selectedExpiry) || exp;
-        try {
-          const workerUrl = `${workerBase}/live/optionchain?symbol=${encodeURIComponent(sym)}&expiry=${encodeURIComponent(effectiveExp)}`;
-          const res = await fetch(workerUrl, { method: "GET" });
-          const json = await res.json();
-
-          if (res.ok && json && json.status === "success" && json.data) {
-            _state.workerOnline = true;
-            _state.workerTokenValid = true;
-            _state.dhanCooldownUntil = 0;
-            ingestDhanResponse(sym, json.expiry || effectiveExp, json.data);
-            _state.dhanLiveActive = true;
-            _state.dhanLastSync = new Date();
-            _state.dhanError = null;
-            renderAllMountedOptionChains();
-            if (typeof global.dispatchEvent === "function" && typeof CustomEvent === "function") {
-              global.dispatchEvent(new CustomEvent("oc-dhan-updated", { detail: { symbol: sym, expiry: json.expiry || effectiveExp } }));
-            }
-            return { ok: true, data: json.data, source: "cloudflare-worker" };
-          }
-
-          const errText = JSON.stringify(json || {});
-          if (res.status === 429 || (json && json.reason === "RATE_LIMIT_COOLDOWN") || errText.includes("805") || errText.includes("RL001")) {
-            const waitMs = ((json && json.retryAfterSec) ? json.retryAfterSec : 15) * 1000;
-            _state.dhanCooldownUntil = Date.now() + waitMs;
-            _state.dhanError = "Dhan Rate Limit Cooldown (auto-resumes shortly)";
-            return { ok: false, reason: "RATE_LIMIT_COOLDOWN", detail: _state.dhanError };
-          }
-          if (res.status === 401 || errText.includes("808")) {
-            _state.dhanCooldownUntil = Date.now() + 30000;
-            _state.dhanLiveActive = false;
-            _state.dhanError = "Client ID / Token Invalid (808)";
-            return { ok: false, reason: "AUTH_FAILED_808", detail: errText };
-          }
-
-          if (json && json.reason === "TOKEN_EXPIRED") {
-            _state.workerOnline = true;
-            _state.workerTokenValid = false;
-            _state.dhanLiveActive = false;
-            _state.dhanError = json.detail || "Token Expired";
-            return { ok: false, reason: "TOKEN_EXPIRED", detail: json.detail, expDate: json.expiresAt ? new Date(json.expiresAt) : null };
-          }
-
-          if (json && json.reason === "MISSING_CREDS") {
-            _state.workerOnline = true;
-            _state.workerTokenValid = false;
-            _state.dhanLiveActive = false;
-            _state.dhanError = json.detail || "Worker credentials not configured";
-            return { ok: false, reason: "MISSING_CREDS", detail: json.detail };
-          }
-        } catch (_) {
-          // Fall through gracefully to local relay if localhost:8787 style proxy is used
-        }
+      if (!workerBase) {
+        return { ok: false, reason: "NO_WORKER_URL", detail: "Configure Cloudflare Worker URL in Admin Panel." };
+      }
+      if (Date.now() < (_state.upstoxCooldownUntil || 0)) {
+        return { ok: false, reason: "RATE_LIMIT_COOLDOWN", detail: "Upstox rate-limit cooldown active" };
       }
 
-      // MODE 2: Legacy Local Relay (node dhan-proxy.mjs) requiring local Admin credentials
-      const cfg = getDhanConfigSafe();
-      if (!cfg || !cfg.clientId || !cfg.accessToken) {
-        return { ok: false, reason: "MISSING_CREDS" };
-      }
-
-      const jwtStatus = inspectJwtExpiry(cfg.accessToken);
-      if (!jwtStatus.valid) {
-        _state.dhanLiveActive = false;
-        _state.dhanError = jwtStatus.reason;
-        return { ok: false, reason: "TOKEN_EXPIRED", detail: jwtStatus.reason, expDate: jwtStatus.exp };
-      }
-
-      const idxCfg = OC_INDEX_CATALOG[sym] || OC_INDEX_CATALOG.NIFTY;
-      const proxyBase = (cfg.proxyUrl || workerBase || "").trim().replace(/\/+$/, "");
-      const targetUrl = proxyBase
-        ? `${proxyBase}/v2/optionchain`
-        : "https://api.dhan.co/v2/optionchain";
-
+      const effectiveExp = (idxState && idxState.selectedExpiry) || exp;
       try {
-        const res = await fetch(targetUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "client-id": cfg.clientId.trim(),
-            "access-token": cfg.accessToken.trim()
-          },
-          body: JSON.stringify({
-            UnderlyingScrip: idxCfg.dhanId,
-            UnderlyingSeg: idxCfg.dhanSeg,
-            Expiry: exp
-          })
-        });
-
+        const workerUrl = `${workerBase}/live/optionchain?symbol=${encodeURIComponent(sym)}&expiry=${encodeURIComponent(effectiveExp)}`;
+        const res = await fetch(workerUrl, { method: "GET" });
         const json = await res.json();
+
         if (res.ok && json && json.status === "success" && json.data) {
-          ingestDhanResponse(sym, exp, json.data);
-          _state.dhanLiveActive = true;
-          _state.dhanLastSync = new Date();
-          _state.dhanError = null;
-          return { ok: true, data: json.data };
+          _state.workerOnline = true;
+          _state.workerTokenValid = true;
+          _state.upstoxCooldownUntil = 0;
+
+          if (Array.isArray(json.availableExpiries) && json.availableExpiries.length > 0 && !_state.officialExpiriesLoaded[sym]) {
+            applyOfficialExpiries(sym, json.availableExpiries);
+            _state.officialExpiriesLoaded[sym] = true;
+          }
+
+          ingestUpstoxResponse(sym, json.expiry || effectiveExp, json.data);
+          _state.upstoxLiveActive = true;
+          _state.upstoxLastSync = new Date();
+          _state.upstoxError = null;
+          renderAllMountedOptionChains();
+          if (typeof global.dispatchEvent === "function" && typeof CustomEvent === "function") {
+            global.dispatchEvent(new CustomEvent("oc-upstox-updated", { detail: { symbol: sym, expiry: json.expiry || effectiveExp } }));
+          }
+          return { ok: true, data: json.data, source: "upstox-worker" };
         }
-        const msg = (json && json.data) ? JSON.stringify(json.data) : `HTTP ${res.status}`;
-        _state.dhanLiveActive = false;
-        _state.dhanError = msg;
-        return { ok: false, reason: "API_ERROR", detail: msg };
+
+        const errText = JSON.stringify(json || {});
+        if (res.status === 429 || (json && json.reason === "RATE_LIMIT_COOLDOWN")) {
+          const waitMs = ((json && json.retryAfterSec) ? json.retryAfterSec : 10) * 1000;
+          _state.upstoxCooldownUntil = Date.now() + waitMs;
+          _state.upstoxError = "Upstox Rate Limit Cooldown (auto-resumes shortly)";
+          return { ok: false, reason: "RATE_LIMIT_COOLDOWN", detail: _state.upstoxError };
+        }
+        if (res.status === 401 || (json && json.reason === "TOKEN_EXPIRED")) {
+          _state.workerOnline = true;
+          _state.workerTokenValid = false;
+          _state.upstoxLiveActive = false;
+          _state.upstoxError = (json && json.detail) || "Upstox Token Invalid / Expired";
+          return { ok: false, reason: "TOKEN_EXPIRED", detail: _state.upstoxError, expDate: json && json.expiresAt ? new Date(json.expiresAt) : null };
+        }
+        if (json && json.reason === "MISSING_CREDS") {
+          _state.workerOnline = true;
+          _state.workerTokenValid = false;
+          _state.upstoxLiveActive = false;
+          _state.upstoxError = json.detail || "Upstox Token not configured in Worker";
+          return { ok: false, reason: "MISSING_CREDS", detail: json.detail };
+        }
+
+        _state.upstoxLiveActive = false;
+        _state.upstoxError = (json && json.detail) || `Worker HTTP ${res.status}`;
+        return { ok: false, reason: (json && json.reason) || "API_ERROR", detail: _state.upstoxError };
       } catch (err) {
-        _state.dhanLiveActive = false;
-        _state.dhanError = proxyBase
-          ? `Proxy unreachable (${err.message})`
-          : "Browser CORS blocked direct api.dhan.co call (Configure Cloudflare Worker URL)";
-        return { ok: false, reason: proxyBase ? "PROXY_ERROR" : "CORS_BLOCKED", detail: _state.dhanError };
+        _state.upstoxLiveActive = false;
+        _state.upstoxError = `Worker unreachable (${err.message})`;
+        return { ok: false, reason: "WORKER_UNREACHABLE", detail: _state.upstoxError };
       }
     } finally {
       _fetchInFlight = false;
     }
   }
 
-  function ingestDhanResponse(symbol, expiryIso, dhanData) {
+  function ingestUpstoxResponse(symbol, expiryIso, upstoxData) {
     const idxState = _state.indices[symbol];
-    if (!idxState || !dhanData) return;
+    if (!idxState || !upstoxData) return;
 
-    if (typeof dhanData.last_price === "number" && dhanData.last_price > 0) {
-      idxState.spot = +dhanData.last_price.toFixed(2);
+    if (typeof upstoxData.last_price === "number" && upstoxData.last_price > 0) {
+      idxState.spot = +upstoxData.last_price.toFixed(2);
+      global._liveUpstoxSpot = idxState.spot;
+    }
+    if (typeof upstoxData.spotPrevClose === "number" && upstoxData.spotPrevClose > 0) {
+      idxState.prevClose = +upstoxData.spotPrevClose.toFixed(2);
     }
 
-    if (dhanData.oc && typeof dhanData.oc === "object") {
+    if (upstoxData.oc && typeof upstoxData.oc === "object") {
       const chainKey = `${symbol}|${expiryIso}`;
-      const existingRaw = _state.dhanRawChain[chainKey] || {};
+      const existingRaw = _state.upstoxRawChain[chainKey] || {};
       const parsedMap = {};
 
-      Object.keys(dhanData.oc).forEach(k => {
+      Object.keys(upstoxData.oc).forEach(k => {
         const strike = Math.round(parseFloat(k));
-        const node = dhanData.oc[k];
+        const node = upstoxData.oc[k];
         const ce = node.ce || {};
         const pe = node.pe || {};
 
@@ -680,7 +631,6 @@
         const ceOiL = typeof ce.oi === "number" ? +(ce.oi / 100000).toFixed(2) : (prevBaseNode.ceOi || 0);
         const peOiL = typeof pe.oi === "number" ? +(pe.oi / 100000).toFixed(2) : (prevBaseNode.peOi || 0);
 
-        // Compute real Chg% from previous_close_price returned by Dhan v2
         const ceChgPct = (typeof ce.previous_close_price === "number" && ce.previous_close_price > 0)
           ? +(((newCe - ce.previous_close_price) / ce.previous_close_price) * 100).toFixed(2)
           : (prevBaseNode.ceChgPct || 0);
@@ -688,7 +638,6 @@
           ? +(((newPe - pe.previous_close_price) / pe.previous_close_price) * 100).toFixed(2)
           : (prevBaseNode.peChgPct || 0);
 
-        // Compute real OI Chg% from previous_oi returned by Dhan v2
         const cePrevOi = typeof ce.previous_oi === "number" && ce.previous_oi > 0 ? ce.previous_oi : 0;
         const pePrevOi = typeof pe.previous_oi === "number" && pe.previous_oi > 0 ? pe.previous_oi : 0;
         const ceOiChgPct = (cePrevOi > 0 && typeof ce.oi === "number")
@@ -718,18 +667,17 @@
           peOi: peOiL,
           peOiChgPct,
           iv: ivVal,
-          dhanGreeksCe: ce.greeks || null,
-          dhanGreeksPe: pe.greeks || null,
+          upstoxGreeksCe: ce.greeks || null,
+          upstoxGreeksPe: pe.greeks || null,
           lastCeMove: moveCe,
           lastPeMove: movePe
         };
 
-        // Keep idxState.strikes synced too so legacy consumers & default lookups stay accurate
         if (expiryIso === idxState.selectedExpiry) {
           idxState.strikes[strike] = { ...parsedMap[strike] };
         }
       });
-      _state.dhanRawChain[chainKey] = parsedMap;
+      _state.upstoxRawChain[chainKey] = parsedMap;
     }
   }
 
@@ -750,7 +698,7 @@
     const tMult = Math.sqrt(Math.max(1, dte) / Math.max(1, idxState.baseDte));
     const oiMult = dte <= idxState.baseDte ? 1.0 : (dte <= 11 ? 0.45 : (dte <= 18 ? 0.30 : 0.72));
 
-    const liveOverride = _state.dhanRawChain[`${sym}|${expObj ? expObj.iso : expIso}`];
+    const liveOverride = _state.upstoxRawChain[`${sym}|${expObj ? expObj.iso : expIso}`];
     const isBaseExpiry = !liveOverride && (expObj && expObj.iso === idxState.expiries[0].iso);
 
     const rows = [];
@@ -784,8 +732,8 @@
         peChgPct = d.peChgPct;
         ceOiChgPct = d.ceOiChgPct;
         peOiChgPct = d.peOiChgPct;
-        if (d.dhanGreeksCe) ceGreeks = { delta: +d.dhanGreeksCe.delta.toFixed(2), gamma: +d.dhanGreeksCe.gamma.toFixed(4), theta: +d.dhanGreeksCe.theta.toFixed(2), vega: +d.dhanGreeksCe.vega.toFixed(2) };
-        if (d.dhanGreeksPe) peGreeks = { delta: +d.dhanGreeksPe.delta.toFixed(2), gamma: +d.dhanGreeksPe.gamma.toFixed(4), theta: +d.dhanGreeksPe.theta.toFixed(2), vega: +d.dhanGreeksPe.vega.toFixed(2) };
+        if (d.upstoxGreeksCe) ceGreeks = { delta: +d.upstoxGreeksCe.delta.toFixed(2), gamma: +d.upstoxGreeksCe.gamma.toFixed(4), theta: +d.upstoxGreeksCe.theta.toFixed(2), vega: +d.upstoxGreeksCe.vega.toFixed(2) };
+        if (d.upstoxGreeksPe) peGreeks = { delta: +d.upstoxGreeksPe.delta.toFixed(2), gamma: +d.upstoxGreeksPe.gamma.toFixed(4), theta: +d.upstoxGreeksPe.theta.toFixed(2), vega: +d.upstoxGreeksPe.vega.toFixed(2) };
       } else if (base) {
         if (isBaseExpiry) {
           callLtp = base.ceBaseLtp;
@@ -884,26 +832,25 @@
   // ========================================================
   // 7. MARKET TICK ENGINE (IST MARKET HOURS + LIVE PREVIEW)
   // ========================================================
-  let _lastDhanPollMs = 0;
+  let _lastUpstoxPollMs = 0;
 
   function tickMarketLoop() {
     const istNow = getISTNow();
     const marketOpen = isIndianMarketOpen(istNow);
-    const hasActiveDhan = _state.dhanLiveActive || (_state.workerOnline && _state.workerTokenValid);
+    const hasActiveUpstox = _state.upstoxLiveActive || (_state.workerOnline && _state.workerTokenValid);
 
-    // 1. Poll real DhanHQ API every 5s strictly during IST market hours (avoiding weekend/805 spam)
+    // 1. Poll real Upstox API every 4s strictly during IST market hours
     const nowMs = Date.now();
-    if (hasActiveDhan && marketOpen && nowMs >= (_state.dhanCooldownUntil || 0) && (nowMs - _lastDhanPollMs >= 5000)) {
-      _lastDhanPollMs = nowMs;
+    if (hasActiveUpstox && marketOpen && nowMs >= (_state.upstoxCooldownUntil || 0) && (nowMs - _lastUpstoxPollMs >= 4000)) {
+      _lastUpstoxPollMs = nowMs;
       const idxState = _state.indices[_state.activeSymbol];
       if (idxState) {
-        fetchDhanOptionChainReadOnly(_state.activeSymbol, idxState.selectedExpiry);
+        fetchUpstoxOptionChainReadOnly(_state.activeSymbol, idxState.selectedExpiry);
       }
     }
 
-    // 2. Delta-coherent simulated fluctuations ONLY when NO live Dhan feed is active
-    //    (Never inject synthetic Math.random() noise over live Dhan prices!)
-    const shouldSimulate = (marketOpen || _state.demoLivePreview) && !_state.dhanLiveActive;
+    // 2. Delta-coherent simulated fluctuations ONLY when NO live Upstox feed is active
+    const shouldSimulate = (marketOpen || _state.demoLivePreview) && !_state.upstoxLiveActive;
     if (shouldSimulate) {
       Object.keys(_state.indices).forEach(sym => {
         const idxState = _state.indices[sym];
@@ -930,7 +877,7 @@
       // Keep legacy global vars synced cleanly
       const activeIdx = _state.indices[_state.activeSymbol];
       if (activeIdx) {
-        global._liveDhanSpot = activeIdx.spot;
+        global._liveUpstoxSpot = activeIdx.spot;
         global._liveMarketState = {
           spot: activeIdx.spot,
           basePrevClose: activeIdx.prevClose,
@@ -1001,7 +948,7 @@
               <button type="button" id="${hostId}_btnViewOI" class="sensibull-view-btn active" onclick="window.OCEngine.setViewMode('OI')">OI</button>
               <button type="button" id="${hostId}_btnViewGreeks" class="sensibull-view-btn" onclick="window.OCEngine.setViewMode('GREEKS')">Greeks</button>
             </div>
-            <span id="${hostId}_dhanSourcePill" style="font-size: 11px; font-weight: 500; color: #475569; background: #f1f5f9; padding: 4px 9px; border-radius: 6px; border: 1px solid #cbd5e1;">
+            <span id="${hostId}_upstoxSourcePill" style="font-size: 11px; font-weight: 500; color: #475569; background: #f1f5f9; padding: 4px 9px; border-radius: 6px; border: 1px solid #cbd5e1;">
               Market Sync
             </span>
           </div>
@@ -1093,26 +1040,26 @@
       demoBtn.style.display = marketOpen ? "none" : "inline-flex";
     }
 
-    // Dhan source pill
-    const srcPill = document.getElementById(`${hostId}_dhanSourcePill`);
+    // Upstox source pill
+    const srcPill = document.getElementById(`${hostId}_upstoxSourcePill`);
     if (srcPill) {
-      if (_state.dhanLiveActive) {
-        const syncTime = _state.dhanLastSync
-          ? _state.dhanLastSync.toLocaleTimeString("en-IN", { hour12: false })
+      if (_state.upstoxLiveActive) {
+        const syncTime = _state.upstoxLastSync
+          ? _state.upstoxLastSync.toLocaleTimeString("en-IN", { hour12: false })
           : "";
         srcPill.textContent = marketOpen
-          ? `🟢 DhanHQ Live (${syncTime})`
-          : `🟢 DhanHQ Closing (${syncTime})`;
+          ? `🟢 Upstox Live (${syncTime})`
+          : `🟢 Upstox Closing (${syncTime})`;
         srcPill.style.background = "#dcfce7";
         srcPill.style.color = "#166534";
         srcPill.style.borderColor = "#86efac";
       } else if (_state.workerOnline && !_state.workerTokenValid) {
-        srcPill.textContent = "⚠️ Worker Token Expired";
+        srcPill.textContent = "⚠️ Upstox Token Missing/Expired";
         srcPill.style.background = "#fef3c7";
         srcPill.style.color = "#92400e";
         srcPill.style.borderColor = "#fcd34d";
       } else if (_state.workerOnline && _state.workerTokenValid) {
-        srcPill.textContent = "🟡 Syncing Dhan Worker...";
+        srcPill.textContent = "🟡 Syncing Upstox Worker...";
         srcPill.style.background = "#eff6ff";
         srcPill.style.color = "#1d4ed8";
         srcPill.style.borderColor = "#93c5fd";
@@ -1315,15 +1262,18 @@
       _hosts.add(hostId);
       renderAllMountedOptionChains();
     },
-    selectIndex(symbol) {
+    async selectIndex(symbol) {
       const sym = normalizeSymbolKey(symbol);
       if (!OC_INDEX_CATALOG[sym]) return;
       _state.activeSymbol = sym;
       const basketIdx = document.getElementById("basketIndex");
       if (basketIdx) basketIdx.value = sym;
-      if (_state.dhanLiveActive || (_state.workerOnline && _state.workerTokenValid)) {
+      if (_state.upstoxLiveActive || (_state.workerOnline && _state.workerTokenValid)) {
+        if (!_state.officialExpiriesLoaded[sym]) {
+          await fetchWorkerExpiries(sym);
+        }
         const idxState = _state.indices[sym];
-        fetchDhanOptionChainReadOnly(sym, idxState.selectedExpiry);
+        fetchUpstoxOptionChainReadOnly(sym, idxState.selectedExpiry);
       }
       renderAllMountedOptionChains();
     },
@@ -1335,8 +1285,8 @@
         idxState.selectedExpiry = match.iso;
         const basketExp = document.getElementById("basketExpiry");
         if (basketExp) basketExp.value = match.key;
-        if (_state.dhanLiveActive || (_state.workerOnline && _state.workerTokenValid)) {
-          fetchDhanOptionChainReadOnly(_state.activeSymbol, match.iso);
+        if (_state.upstoxLiveActive || (_state.workerOnline && _state.workerTokenValid)) {
+          fetchUpstoxOptionChainReadOnly(_state.activeSymbol, match.iso);
         }
         renderAllMountedOptionChains();
       }
@@ -1349,7 +1299,7 @@
       _state.demoLivePreview = !_state.demoLivePreview;
       if (_state.demoLivePreview && _state.workerOnline && _state.workerTokenValid) {
         const idxState = _state.indices[_state.activeSymbol];
-        if (idxState) fetchDhanOptionChainReadOnly(_state.activeSymbol, idxState.selectedExpiry);
+        if (idxState) fetchUpstoxOptionChainReadOnly(_state.activeSymbol, idxState.selectedExpiry);
       }
       renderAllMountedOptionChains();
     },
@@ -1417,10 +1367,10 @@
     },
     inspectJwtExpiry,
     checkWorkerStatus,
-    fetchDhanOptionChainReadOnly,
+    fetchUpstoxOptionChainReadOnly,
     renderAll: () => renderAllMountedOptionChains(),
     isMarketOpen: () => isIndianMarketOpen(),
-    isDhanLiveActive: () => _state.dhanLiveActive,
+    isUpstoxLiveActive: () => _state.upstoxLiveActive,
     isLiveActive: () => isIndianMarketOpen() || _state.demoLivePreview
   };
 
@@ -1434,7 +1384,7 @@
     if (status && status.ok && status.tokenValid) {
       await fetchWorkerExpiries(_state.activeSymbol);
       const idxState = _state.indices[_state.activeSymbol];
-      await fetchDhanOptionChainReadOnly(_state.activeSymbol, idxState ? idxState.selectedExpiry : "");
+      await fetchUpstoxOptionChainReadOnly(_state.activeSymbol, idxState ? idxState.selectedExpiry : "");
       renderAllMountedOptionChains();
     } else {
       renderAllMountedOptionChains();
