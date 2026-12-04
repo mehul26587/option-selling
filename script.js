@@ -2197,13 +2197,12 @@ function switchTab(tabId) {
   }
 
   const titles = {
-    dashboard: { title: "Dashboard & Live Signals", sub: "Live options selling positions, hedging & intraday spreads" },
-    optionchain: { title: "NSE Live Option Chain Terminal", sub: "Real-time NSE derivative chain feeds synced directly with live strategy execution" },
-    analytics: { title: "P&L Analytics", sub: "Historical performance, win-rate breakdown & monthly stats" },
-    trades: { title: "Trade History & Strategy Terminal", sub: "Multi-strike strategy analysis, payoff curves & verified trades" },
-    subscription: { title: "My Subscription", sub: "Manage active membership, expiry date & invoices" },
-    pricing: { title: "Plans & Pricing", sub: "Choose your professional option selling membership" },
-    support: { title: "Help & Support", sub: "Direct support desk for options strategy queries" }
+    dashboard: { title: "Dashboard", sub: "Overview workspace and portfolio layout" },
+    optionchain: { title: "Live Option Chain", sub: "Real-time NSE & BSE derivative chain synced with Admin Terminal" },
+    analytics: { title: "PNL Analysis", sub: "Monthly, Quarterly, Yearly & Custom Date Range analysis structure" },
+    trades: { title: "Trade History", sub: "Trade summary metrics & detailed historical trade log" },
+    subscription: { title: "My Subscription", sub: "Current plan, dates, payment details & subscription status" },
+    pricing: { title: "Plan & Pricing", sub: "Compare membership plans, validity & pricing options" }
   };
 
   const info = titles[tabId] || titles.dashboard;
@@ -2212,6 +2211,26 @@ function switchTab(tabId) {
 
   const sidebar = document.getElementById("mainSidebar");
   if (sidebar) sidebar.classList.remove("open");
+}
+
+function setPnlPeriodShell(period) {
+  const labels = {
+    monthly: "Period: Monthly PNL",
+    quarterly: "Period: Quarterly PNL",
+    yearly: "Period: Yearly PNL",
+    custom: "Period: Custom Date Range"
+  };
+  document.querySelectorAll(".pnl-period-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.getAttribute("data-period") === period);
+  });
+  const customWrap = document.getElementById("pnlCustomDateWrap");
+  if (customWrap) {
+    customWrap.style.display = period === "custom" ? "flex" : "none";
+  }
+  const periodLabel = document.getElementById("pnlSelectedPeriodLabel");
+  if (periodLabel) {
+    periodLabel.textContent = labels[period] || labels.monthly;
+  }
 }
 
 function openAuthModal() {

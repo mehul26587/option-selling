@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261202-3">
+  <link rel="stylesheet" href="style.css?v=20261204-1">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -28,31 +28,24 @@
     </div>
 
     <ul class="sidebar-menu">
-      <li class="menu-category">TRADING DESK</li>
+      <li class="menu-category">NAVIGATION</li>
       <li class="active" data-tab="dashboard">
-        <a onclick="switchTab('dashboard')"><span class="icon">📊</span> Dashboard & Signals</a>
+        <a onclick="switchTab('dashboard')"><span class="icon">📊</span> Dashboard</a>
       </li>
       <li data-tab="optionchain">
-        <a onclick="switchTab('optionchain')"><span class="icon">⚡</span> Live Option Chain (NSE)</a>
+        <a onclick="switchTab('optionchain')"><span class="icon">⚡</span> Live Option Chain</a>
       </li>
       <li data-tab="analytics">
-        <a onclick="switchTab('analytics')"><span class="icon">📈</span> P&L Analytics</a>
+        <a onclick="switchTab('analytics')"><span class="icon">📈</span> PNL Analysis</a>
       </li>
       <li data-tab="trades">
         <a onclick="switchTab('trades')"><span class="icon">📑</span> Trade History</a>
       </li>
-
-      <li class="menu-category">MEMBERSHIP & BILLING</li>
       <li data-tab="subscription">
         <a onclick="switchTab('subscription')"><span class="icon">👑</span> My Subscription</a>
       </li>
       <li data-tab="pricing">
-        <a onclick="switchTab('pricing')"><span class="icon">💳</span> Plans & Pricing</a>
-      </li>
-
-      <li class="menu-category">ASSISTANCE</li>
-      <li data-tab="support">
-        <a onclick="switchTab('support')"><span class="icon">🎧</span> Support & Desk</a>
+        <a onclick="switchTab('pricing')"><span class="icon">💳</span> Plan &amp; Pricing</a>
       </li>
     </ul>
 
@@ -78,8 +71,8 @@
       <div class="nav-left">
         <button class="mobile-toggle" onclick="toggleMobileSidebar()">☰</button>
         <div class="page-headline">
-          <h1 id="mainPageTitle">Dashboard & Live Signals</h1>
-          <p id="mainPageSubtitle">Live options selling positions, hedging & intraday spreads</p>
+          <h1 id="mainPageTitle">Dashboard</h1>
+          <p id="mainPageSubtitle">Overview workspace and portfolio layout</p>
         </div>
       </div>
 
@@ -114,221 +107,323 @@
     <!-- Main Container -->
     <main class="content-container">
 
-      <!-- Welcome Banner -->
-      
-      <!-- Role / Demo Simulator Bar (Public vs Subscriber View) -->
-      <div class="role-simulator-bar">
-        <div class="role-sim-left">
-          <span class="role-sim-badge">⚡ LIVE VIEW SWITCHER</span>
-          <span class="role-sim-text">ડેશબોર્ડ મોડ ટેસ્ટ કરો (તમારા યુઝર્સને કેવું દેખાશે):</span>
-        </div>
-        <div class="role-sim-buttons">
-          <button class="btn-role-tab" id="btnRoleGuest" onclick="setSimulatedRole('guest')">
-            <span>👁️ પબ્લિક / ફ્રી યુઝર (Guest View)</span>
-          </button>
-          <button class="btn-role-tab" id="btnRoleUnsubscribed" onclick="setSimulatedRole('unsubscribed')">
-            <span>🔒 લોગિન (સબ્સ્ક્રિપ્શન વગર)</span>
-          </button>
-          <button class="btn-role-tab active" id="btnRoleSubscriber" onclick="setSimulatedRole('subscriber')">
-            <span>👑 પ્રીમિયમ સબ્સ્ક્રાઇબર (Active Paid)</span>
-          </button>
-        </div>
-      </div>
-  
-      <div class="welcome-banner">
-        <div class="banner-text">
-          <h2>Option Selling Premium Terminal ⚡</h2>
-          <p>Systematic non-directional theta decay strategies with verified stop loss & hedging rules.</p>
-        </div>
-        <div class="banner-badge">
-          <div class="title" id="bannerPlanName">Loading Plan...</div>
-          <div class="expiry" id="bannerDaysLeft">-- Days Left</div>
-          <div style="font-size: 11px; color: #cbd5e1; margin-top: 3px;" id="bannerExpiryDate">Valid until --</div>
-        </div>
-      </div>
-
-      <!-- Quick Stats Grid -->
-      <div class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Total Realized P&L</span>
-            <div class="stat-icon icon-green">₹</div>
-          </div>
-          <div class="stat-value profit" id="statTotalPnl">₹0</div>
-          <span class="stat-subtext">Cumulative Theta Gain</span>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Accuracy / Win Rate</span>
-            <div class="stat-icon icon-blue">🎯</div>
-          </div>
-          <div class="stat-value" id="statWinRate">0%</div>
-          <span class="stat-subtext">Verified Target vs SL</span>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Total Calls</span>
-            <div class="stat-icon icon-purple">📊</div>
-          </div>
-          <div class="stat-value" id="statTotalTrades">0</div>
-          <span class="stat-subtext">Option Spreads & Straddles</span>
-        </div>
-
-        <div class="stat-card">
-          <div class="stat-header">
-            <span class="stat-label">Open Market Positions</span>
-            <div class="stat-icon icon-amber">⚡</div>
-          </div>
-          <div class="stat-value" id="statOpenTrades">0</div>
-          <span class="stat-subtext">Live Execution Active</span>
-        </div>
-      </div>
-
-      <!-- ==================== TAB 1: DASHBOARD ==================== -->
+      <!-- ==================== PAGE 1: DASHBOARD (PHASE 1 CLEAN LAYOUT) ==================== -->
       <section class="tab-content active" id="tab-dashboard">
-        
-        <!-- Live Multi-Strike Basket Strategy (Sensibull Style) -->
-        <div class="section-head">
+        <div class="phase-shell-header">
           <div>
-            <h2>Live Multi-Leg Strategy Position (3-Strike Basket)</h2>
-            <p style="font-size: 12.5px; color: #64748b; margin-top: 3px;">Unified strategy execution with real-time Day-by-Day Theta decay & interactive Payoff Graph</p>
+            <h2>Dashboard Overview</h2>
+            <p>Clean workspace layout ready for trading statistics, live market summaries, and active portfolio metrics.</p>
           </div>
-          <span class="live-badge"><span class="pulse-dot"></span> LIVE SPREAD</span>
-        </div>
-        <div id="sensibullDashboardContainer"></div>
-
-        <div class="section-head" style="margin-top: 24px;">
-          <h2>Single-Leg Intraday Signals</h2>
-          <button class="btn-export" onclick="switchTab('pricing')">⚡ Upgrade Plan</button>
+          <span class="phase-stage-badge">Phase 1 Structure</span>
         </div>
 
-        <div class="signals-grid" id="signalsContainer">
-          <!-- Dynamic signal cards rendered by script.js -->
+        <!-- Structural KPI Summary Row (Empty Placeholders - Data added in Phase 2) -->
+        <div class="stats-grid phase-kpi-grid" id="dashboardMetricsSlot">
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Portfolio P&amp;L</span>
+              <div class="stat-icon icon-green">₹</div>
+            </div>
+            <div class="stat-value shell-placeholder-val">--</div>
+            <span class="stat-subtext">Scheduled for Phase 2</span>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Active Positions</span>
+              <div class="stat-icon icon-blue">⚡</div>
+            </div>
+            <div class="stat-value shell-placeholder-val">--</div>
+            <span class="stat-subtext">Scheduled for Phase 2</span>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Trading Accuracy</span>
+              <div class="stat-icon icon-purple">🎯</div>
+            </div>
+            <div class="stat-value shell-placeholder-val">--</div>
+            <span class="stat-subtext">Scheduled for Phase 2</span>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Subscription Status</span>
+              <div class="stat-icon icon-amber">👑</div>
+            </div>
+            <div class="stat-value shell-placeholder-val" id="dashPlanSlot">--</div>
+            <span class="stat-subtext">Membership overview</span>
+          </div>
         </div>
 
-        <div class="section-head" style="margin-top: 10px;">
-          <h2>Recent Closed Calls</h2>
-          <button class="btn-export" onclick="switchTab('trades')">View Full History</button>
-        </div>
+        <!-- Modular Two-Column Dashboard Layout Shell -->
+        <div class="dashboard-layout-grid">
+          <div class="phase-empty-card" id="dashboardMainSlot">
+            <div class="phase-card-head">
+              <h3>Market &amp; Strategy Workspace</h3>
+              <span class="phase-slot-tag">Module Container</span>
+            </div>
+            <div class="phase-empty-body">
+              <div class="phase-empty-icon">📊</div>
+              <h4>Dashboard Trading Overview Container</h4>
+              <p>Live index snapshots, active positions, and strategy modules will be populated here in Phase 2 without disturbing existing functions.</p>
+            </div>
+          </div>
 
-        <div class="table-card">
-          <div class="table-responsive">
-            <table class="custom-table">
-              <thead>
-                <tr>
-                  <th>Trade ID</th>
-                  <th>Date</th>
-                  <th>Index</th>
-                  <th>Strategy</th>
-                  <th>Strikes</th>
-                  <th>Action</th>
-                  <th>Entry</th>
-                  <th>Exit / LTP</th>
-                  <th>Net P&L</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="tradeTableBody">
-                <!-- Dynamic rows -->
-              </tbody>
-            </table>
+          <div class="phase-empty-card" id="dashboardSideSlot">
+            <div class="phase-card-head">
+              <h3>Quick Summary Panel</h3>
+              <span class="phase-slot-tag">Sidebar Module</span>
+            </div>
+            <div class="phase-empty-body">
+              <div class="phase-empty-icon">📋</div>
+              <h4>Account &amp; Signal Feed</h4>
+              <p>Quick statistics, market status alerts, and shortcuts will appear here.</p>
+              <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 14px;">
+                <button type="button" class="btn-export" onclick="switchTab('optionchain')">Open Live Option Chain</button>
+                <button type="button" class="btn-export" onclick="switchTab('pricing')">View Plan &amp; Pricing</button>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- ==================== TAB: NSE LIVE OPTION CHAIN ==================== -->
+      <!-- ==================== PAGE 2: LIVE OPTION CHAIN ==================== -->
       <section class="tab-content" id="tab-optionchain">
-        <div style="margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+        <div class="phase-shell-header" style="margin-bottom: 16px;">
           <div>
-            <h2 style="font-size: 18px; font-weight: 600; color: #1e293b; margin: 0 0 2px 0;">⚡ Live Option Chain (NSE & BSE Indices)</h2>
-            <p style="font-size: 13px; color: #64748b; margin: 0;">Sensibull Pure White Interface • Multi-Index Dropdown • IST Market-Time Engine</p>
+            <h2>⚡ Live Option Chain (NSE &amp; BSE Indices)</h2>
+            <p>Uniform view synced directly with Admin Panel Live Option Chain engine</p>
           </div>
         </div>
         <div id="ocHost-frontPage" data-allow-actions="false"></div>
       </section>
 
-      <!-- ==================== TAB 3: TRADES ==================== -->
-      <section class="tab-content" id="tab-trades">
-        
-        <!-- Multi-Leg Option Strategy Terminal (Sensibull Style) -->
-        <div class="section-head">
+      <!-- ==================== PAGE 3: PNL ANALYSIS ==================== -->
+      <section class="tab-content" id="tab-analytics">
+        <div class="phase-shell-header">
           <div>
-            <h2>Multi-Leg Option Strategy Terminal</h2>
-            <p style="font-size: 12.5px; color: #64748b; margin-top: 3px;">3 Strikes combined into 1 single trade with Day-by-Day P&L and live market price simulation</p>
+            <h2>PNL Analysis</h2>
+            <p>Structured profit &amp; loss analytics layout for monthly, quarterly, yearly, and custom date reports.</p>
           </div>
-          <button class="btn-export" onclick="exportTradesCSV()">
-            📥 Export to CSV / Excel
-          </button>
+          <span class="phase-stage-badge">Phase 1 Layout</span>
         </div>
-        
-        <div id="sensibullTradeHistoryContainer"></div>
 
-        <!-- Exact Multi-Strike Basket Trade History Table matching user's image -->
-        <div class="trade-history-basket-card" style="margin-top: 24px;">
-          <div class="table-toolbar" style="background: #f8fafc; border-bottom: 2px solid #cbd5e1; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between;">
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <h2 style="font-size: 17px; font-weight: 800; color: #0f172a;">📊 Trade History (3 Strikes Single Basket Execution)</h2>
-              <span class="badge-status-live"><span class="live-pulse-dot"></span> REAL-TIME SYNC</span>
+        <!-- Period Filter Toolbar Shell -->
+        <div class="pnl-toolbar-card">
+          <div class="pnl-period-bar" role="tablist" aria-label="PNL Period Filter">
+            <button type="button" class="pnl-period-btn active" data-period="monthly" onclick="setPnlPeriodShell('monthly')">Monthly PNL</button>
+            <button type="button" class="pnl-period-btn" data-period="quarterly" onclick="setPnlPeriodShell('quarterly')">Quarterly PNL</button>
+            <button type="button" class="pnl-period-btn" data-period="yearly" onclick="setPnlPeriodShell('yearly')">Yearly PNL</button>
+            <button type="button" class="pnl-period-btn" data-period="custom" onclick="setPnlPeriodShell('custom')">Custom Date Range</button>
+          </div>
+
+          <div class="pnl-custom-range" id="pnlCustomDateWrap" style="display: none;">
+            <label>From <input type="date" id="pnlDateFrom"></label>
+            <label>To <input type="date" id="pnlDateTo"></label>
+            <button type="button" class="btn-export" disabled title="Data analysis activates in Phase 3">Apply Range</button>
+          </div>
+        </div>
+
+        <!-- PNL 3-Card Metric Summary Structure -->
+        <div class="pnl-summary-grid">
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Total Profit</span>
+              <div class="stat-icon icon-green">+</div>
             </div>
-            <div style="display: flex; gap: 8px;">
-              <button class="btn-export" style="font-size: 12px; padding: 5px 12px;" onclick="exportMultiStrikeTradesCSV()">
-                📥 Export Table (.csv)
-              </button>
+            <div class="stat-value shell-placeholder-val">₹ --</div>
+            <span class="stat-subtext" id="pnlSelectedPeriodLabel">Period: Monthly PNL</span>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Total Loss</span>
+              <div class="stat-icon icon-amber">-</div>
+            </div>
+            <div class="stat-value shell-placeholder-val">₹ --</div>
+            <span class="stat-subtext">Selected timeframe loss</span>
+          </div>
+
+          <div class="stat-card">
+            <div class="stat-header">
+              <span class="stat-label">Net PNL</span>
+              <div class="stat-icon icon-blue">∑</div>
+            </div>
+            <div class="stat-value shell-placeholder-val">₹ --</div>
+            <span class="stat-subtext">Net realized outcome</span>
+          </div>
+        </div>
+
+        <!-- PNL Charts & Detailed Breakdown Structure -->
+        <div class="dashboard-layout-grid">
+          <div class="phase-empty-card" id="pnlChartContainer">
+            <div class="phase-card-head">
+              <h3>PNL Chart &amp; Visual Curve</h3>
+              <span class="phase-slot-tag">Graph Area</span>
+            </div>
+            <div class="phase-empty-body">
+              <div class="phase-empty-icon">📈</div>
+              <h4>Interactive PNL Graph Workspace</h4>
+              <p>Monthly, Quarterly, Yearly, and Custom Date Range visualizations will be rendered inside this container in Phase 3.</p>
+            </div>
+          </div>
+
+          <div class="phase-empty-card" id="pnlBreakdownContainer">
+            <div class="phase-card-head">
+              <h3>Period Breakdown</h3>
+              <span class="phase-slot-tag">Summary Slot</span>
+            </div>
+            <div class="phase-empty-body">
+              <div class="phase-empty-icon">🗓️</div>
+              <h4>Date-Wise Summary</h4>
+              <p>Period-by-period breakdown rows will be connected cleanly here.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 4: TRADE HISTORY ==================== -->
+      <section class="tab-content" id="tab-trades">
+        <div class="phase-shell-header">
+          <div>
+            <h2>Trade History</h2>
+            <p>Two-part structured layout: Trade Summary metrics above and complete Trade History Table below.</p>
+          </div>
+          <span class="phase-stage-badge">Phase 1 Layout</span>
+        </div>
+
+        <!-- Section A: Trade Summary Cards (6 Required Metrics) -->
+        <div class="section-head" style="margin-bottom: 12px;">
+          <h3 style="font-size: 15px; font-weight: 700; color: #1e293b;">A. Trade Summary</h3>
+        </div>
+        <div class="trade-summary-grid-6" id="tradeSummaryGrid">
+          <div class="stat-card">
+            <div class="stat-label">Total Trades Taken</div>
+            <div class="stat-value shell-placeholder-val" style="margin-top: 8px;">--</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Total Profit</div>
+            <div class="stat-value shell-placeholder-val" style="margin-top: 8px; color: #059669;">₹ --</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Total Loss</div>
+            <div class="stat-value shell-placeholder-val" style="margin-top: 8px; color: #dc2626;">₹ --</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Net Profit/Loss</div>
+            <div class="stat-value shell-placeholder-val" style="margin-top: 8px;">₹ --</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Successful Trades</div>
+            <div class="stat-value shell-placeholder-val" style="margin-top: 8px;">--</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Failed Trades</div>
+            <div class="stat-value shell-placeholder-val" style="margin-top: 8px;">--</div>
+          </div>
+        </div>
+
+        <!-- Section B: Trade History Table (Exact 10 Required Columns) -->
+        <div class="table-card" style="margin-top: 20px;">
+          <div class="trade-filter-bar">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">B. Trade History Table</h3>
+            </div>
+            <div class="trade-filter-controls">
+              <input type="date" class="filter-control-input" aria-label="Filter by date" title="Filter by Date (Phase 4)">
+              <select class="filter-control-input" aria-label="Filter Profit or Loss">
+                <option value="all">Filter: All (Profit &amp; Loss)</option>
+                <option value="profit">Profit Only</option>
+                <option value="loss">Loss Only</option>
+              </select>
+              <select class="filter-control-input" aria-label="Sort trades">
+                <option value="date_desc">Sort: Latest First</option>
+                <option value="pnl_desc">Highest Profit</option>
+                <option value="pnl_asc">Highest Loss</option>
+              </select>
             </div>
           </div>
 
           <div class="table-responsive">
-            <table class="trade-history-table">
+            <table class="custom-table">
               <thead>
                 <tr>
-                  <th style="width: 50px;">Sr.No</th>
-                  <th style="width: 70px;">Trade No</th>
                   <th>Trade ID</th>
-                  <th>Date</th>
-                  <th>Index</th>
-                  <th>Strategy</th>
-                  <th>Strikes</th>
-                  <th>CE/PE</th>
-                  <th>Action</th>
-                  <th>Entry</th>
-                  <th>LTP</th>
-                  <th>Net P&L</th>
-                  <th style="width: 110px;">Total Profit</th>
-                  <th style="width: 90px;">Status</th>
+                  <th>Trading Symbol</th>
+                  <th>Trade Type</th>
+                  <th>Entry Price</th>
+                  <th>Exit Price</th>
+                  <th>Quantity</th>
+                  <th>Entry Date &amp; Time</th>
+                  <th>Exit Date &amp; Time</th>
+                  <th>Profit/Loss</th>
+                  <th>Trade Status</th>
                 </tr>
               </thead>
-              <tbody id="multiStrikeTradeTableBody">
-                <!-- Dynamically populated and ticked in real-time -->
+              <tbody id="tradeHistoryBodyShell">
+                <tr>
+                  <td colspan="10" style="text-align: center; padding: 40px 16px; color: #64748b;">
+                    Clean Trade History Table structure ready &mdash; trade records, date search, P&amp;L filtering, and sorting will be connected in Phase 4.
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
         </div>
       </section>
 
-      <!-- ==================== TAB 4: MY SUBSCRIPTION ==================== -->
+      <!-- ==================== PAGE 5: MY SUBSCRIPTION ==================== -->
       <section class="tab-content" id="tab-subscription">
-        <div class="section-head">
-          <h2>My Active Subscription & Expiry</h2>
+        <div class="phase-shell-header">
+          <div>
+            <h2>My Subscription</h2>
+            <p>Structured membership layout displaying active plan, dates, payment details, and verification status.</p>
+          </div>
+          <span class="phase-stage-badge">Phase 1 Structure</span>
         </div>
-        <div id="subTabContainer">
-          <!-- Dynamically populated based on isolated Google user -->
+
+        <!-- 5 Structured Subscription Fields -->
+        <div class="sub-fields-grid-5">
+          <div class="stat-card">
+            <div class="stat-label">Current Subscription Plan</div>
+            <div class="stat-value shell-placeholder-val" style="font-size: 18px; margin-top: 8px;">--</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Subscription Start Date</div>
+            <div class="stat-value shell-placeholder-val" style="font-size: 18px; margin-top: 8px;">--</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Subscription Expiry Date</div>
+            <div class="stat-value shell-placeholder-val" style="font-size: 18px; margin-top: 8px;">--</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Payment Details</div>
+            <div class="stat-value shell-placeholder-val" style="font-size: 18px; margin-top: 8px;">--</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Subscription Status</div>
+            <div class="stat-value shell-placeholder-val" style="font-size: 18px; margin-top: 8px;">--</div>
+          </div>
+        </div>
+
+        <div id="subTabContainer" style="margin-top: 18px;">
+          <!-- Existing dynamic user subscription & confirmation notice renders here when signed in -->
         </div>
 
         <div class="section-head" style="margin-top: 24px;">
-          <h2>Invoices & Payment Receipts</h2>
+          <h2>Invoices &amp; Payment Receipts</h2>
         </div>
         <div class="table-card" id="paymentsTableContainer">
           <!-- Dynamically populated -->
         </div>
       </section>
 
-      <!-- ==================== TAB 5: PRICING ==================== -->
+      <!-- ==================== PAGE 6: PLAN & PRICING ==================== -->
       <section class="tab-content" id="tab-pricing">
-        <div class="section-head" style="text-align: center; display: block; margin-bottom: 30px;">
-          <h2 style="font-size: 24px; font-weight: 800;">Transparent Options Selling Plans</h2>
-          <p style="color: #64748b; font-size: 14px; margin-top: 6px;">Select the best plan for high-probability monthly income with defined risk.</p>
+        <div class="section-head" style="text-align: center; display: block; margin-bottom: 28px;">
+          <h2 style="font-size: 24px; font-weight: 800; color: #0f172a;">Plan &amp; Pricing</h2>
+          <p style="color: #64748b; font-size: 14px; margin-top: 6px;">Select a membership plan to view pricing, validity duration, and included features.</p>
         </div>
 
         <div class="plans-grid">
@@ -399,26 +494,6 @@
               <li><span class="check-icon">✓</span> Highest Margin Benefit Strategies</li>
             </ul>
             <button class="btn-select-plan" onclick="startPlanSubscription('premium')">Choose Premium</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 6: SUPPORT ==================== -->
-      <section class="tab-content" id="tab-support">
-        <div style="background: #fff; border-radius: 14px; border: 1px solid #e2e8f0; padding: 28px; max-width: 680px; margin: 0 auto;">
-          <h2 style="font-size: 20px; font-weight: 700; margin-bottom: 8px;">Options Desk Support & Assistance</h2>
-          <p style="color: #64748b; font-size: 13.5px; margin-bottom: 24px;">Need help with strike selection, margin calculation, or subscription? Reach out directly.</p>
-
-          <div style="display: flex; flex-direction: column; gap: 16px;">
-            <div style="background: #f8fafc; padding: 16px; border-radius: 10px; border: 1px solid #e2e8f0;">
-              <strong>📧 Email Support:</strong> support@liveipo.in
-            </div>
-            <div style="background: #f8fafc; padding: 16px; border-radius: 10px; border: 1px solid #e2e8f0;">
-              <strong>💬 Telegram Official Desk:</strong> @LiveIPO_Options_Desk
-            </div>
-            <div style="background: #f8fafc; padding: 16px; border-radius: 10px; border: 1px solid #e2e8f0;">
-              <strong>⏰ Desk Hours:</strong> Monday – Friday, 09:00 AM – 06:00 PM IST
-            </div>
           </div>
         </div>
       </section>
@@ -588,7 +663,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261202-3"></script>
-  <script src="script.js?v=20261202-3"></script>
+  <script src="option-chain-engine.js?v=20261204-1"></script>
+  <script src="script.js?v=20261204-1"></script>
 </body>
 </html>
