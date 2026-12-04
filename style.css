@@ -1426,6 +1426,62 @@ body {
   }
 }
 
+/* Mobile Header & Drawer Polish (<= 768px) */
+@media (max-width: 768px) {
+  .top-navbar {
+    height: auto;
+    min-height: 58px;
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .nav-left {
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+  .page-headline {
+    min-width: 0;
+  }
+  .page-headline h1 {
+    font-size: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .page-headline p {
+    display: none;
+  }
+  .nav-right {
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .live-badge {
+    padding: 4px 8px;
+    font-size: 10.5px;
+  }
+  .btn-gsi {
+    padding: 6px 10px;
+    font-size: 12px;
+    gap: 6px;
+  }
+  .btn-logout {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .content-container {
+    padding: 16px 14px;
+  }
+}
+
+@media (max-width: 520px) {
+  .live-badge {
+    display: none;
+  }
+  #userNameText {
+    display: none;
+  }
+}
+
 /* Toast Notifications */
 .toast-msg {
   position: fixed;
