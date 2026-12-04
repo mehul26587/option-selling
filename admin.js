@@ -1083,7 +1083,7 @@ function loadMultiLegStrategyAdmin() {
         },
         legs: [
           { id: "leg-1", action: "BUY", actionBadge: "B", instrument: "23rd Nov 25600 PE", lots: 1, avgPrice: 236.85, ltp: 203.20, booked: 0, unbooked: -2187, pnl: -2187 },
-          { id: "leg-2", action: "SELL", actionBadge: "S", instrument: "23rd Nov 25350 PE", lots: 2, avgPrice: 120.75, ltp: 81.00, booked: 0, unbooked: 5168, pnl: 5168 },
+          { id: "leg-2", action: "SELL", actionBadge: "S", instrument: "23rd Nov 25350 PE", lots: 1, avgPrice: 120.75, ltp: 81.00, booked: 0, unbooked: 2584, pnl: 2584 },
           { id: "leg-3", action: "SELL", actionBadge: "S", instrument: "23rd Nov 25000 PE", lots: 3, avgPrice: 46.35, ltp: 20.15, booked: 0, unbooked: 5109, pnl: 5109 }
         ],
         dayByDayHistory: [
@@ -1336,7 +1336,7 @@ function handlePublishBasketTradeSubmit(e) {
       strike: document.getElementById("leg2Strike").value,
       type: document.getElementById("leg2Type").value,
       action: document.getElementById("leg2Action").value,
-      lots: parseInt(document.getElementById("leg2Lots").value, 10) || 2,
+      lots: parseInt(document.getElementById("leg2Lots").value, 10) || 1,
       entry: parseFloat(document.getElementById("leg2Entry").value) || 0,
       ltp: parseFloat(document.getElementById("leg2LtpVal").value) || 0
     },
@@ -1706,8 +1706,11 @@ function selectSensibullStrike(strike, type, action, ltp) {
   if (aEl) aEl.value = action;
   if (eEl) eEl.value = ltp.toFixed(2);
   if (lEl) lEl.value = ltp.toFixed(2);
-  if (lotsEl && (!lotsEl.value || lotsEl.value == 0)) {
-    lotsEl.value = targetLeg === 1 ? 1 : (targetLeg === 2 ? 2 : 3);
+  if (lotsEl) {
+    const defaultLotsForSlot = targetLeg === 3 ? 3 : 1; // Leg 1 = 1 Lot, Leg 2 = 1 Lot, Leg 3 = 3 Lots
+    if (!lotsEl.value || lotsEl.value == 0 || !sEl.dataset.lotsUserEdited) {
+      lotsEl.value = defaultLotsForSlot;
+    }
   }
 
   // Re-render table to show active button highlights
@@ -1730,12 +1733,15 @@ function clearLeg(legNum) {
   const sEl = document.getElementById(`leg${legNum}Strike`);
   const eEl = document.getElementById(`leg${legNum}Entry`);
   const lEl = document.getElementById(`leg${legNum}LtpVal`);
+  const lotsEl = document.getElementById(`leg${legNum}Lots`);
   if (sEl) {
     sEl.value = "";
     delete sEl.dataset.userModified;
+    delete sEl.dataset.lotsUserEdited;
   }
   if (eEl) eEl.value = "";
   if (lEl) lEl.value = "";
+  if (lotsEl) lotsEl.value = legNum === 3 ? 3 : 1;
   renderSensibullOptionChainTable();
 }
 
@@ -1771,12 +1777,23 @@ window.openPublishBasketTradeModal = function() {
     const yyyy = today.getFullYear();
     const dateInput = document.getElementById("basketTradeDate");
     if (dateInput) dateInput.value = `${dd}-${mm}-${yyyy}`;
+    // Enforce default slot lots 1, 1, 3 when modal opens freshly (without user manual lot edit)
+    [1, 2, 3].forEach(n => {
+      const lEl = document.getElementById(`leg${n}Lots`);
+      const sEl = document.getElementById(`leg${n}Strike`);
+      if (lEl && (!sEl || !sEl.dataset.lotsUserEdited)) {
+        lEl.value = n === 3 ? 3 : 1;
+      }
+    });
     if (window.OCEngine) {
       const idxInput = document.getElementById("basketIndex");
       const expInput = document.getElementById("basketExpiry");
       if (idxInput) idxInput.value = window.OCEngine.getActiveSymbol();
       if (expInput) expInput.value = window.OCEngine.getActiveExpiry();
       window.OCEngine.renderAll();
+      if (typeof window.OCEngine.scrollToAtm === "function") {
+        setTimeout(() => window.OCEngine.scrollToAtm("ocHost-modal"), 60);
+      }
     }
   }
 };

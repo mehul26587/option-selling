@@ -707,11 +707,27 @@
     let totalCallOi = 0;
     let totalPutOi = 0;
 
-    // Show ATM - 10 to ATM + 10 strikes (20 strikes matching Sensibull density)
-    const minStrike = atm - (8 * step);
-    const maxStrike = atm + (11 * step);
+    // Include ALL strikes returned by live Upstox API (or +/-30 strikes fallback) so Admin/Users can scroll every deep ITM & OTM strike
+    let strikeList = [];
+    if (liveOverride && Object.keys(liveOverride).length > 0) {
+      strikeList = Object.keys(liveOverride)
+        .map(k => Math.round(parseFloat(k)))
+        .filter(s => !isNaN(s) && s > 0)
+        .sort((a, b) => a - b);
+    }
+    if (strikeList.length === 0) {
+      const fallbackSpan = 30;
+      for (let i = -fallbackSpan; i <= fallbackSpan; i++) {
+        strikeList.push(atm + i * step);
+      }
+    }
 
-    for (let s = minStrike; s <= maxStrike; s += step) {
+    const closestAtm = strikeList.reduce((best, s) =>
+      Math.abs(s - spot) < Math.abs(best - spot) ? s : best
+    , strikeList[0] || atm);
+
+    for (let si = 0; si < strikeList.length; si++) {
+      const s = strikeList[si];
       const base = (liveOverride && liveOverride[s]) || idxState.strikes[s];
       const iv = base ? base.iv : cfg.baseIv;
 
@@ -770,7 +786,7 @@
 
       rows.push({
         strike: s,
-        isAtm: s === atm,
+        isAtm: s === closestAtm,
         isCallItm: s < spot,
         isPutItm: s > spot,
         iv,
@@ -948,6 +964,9 @@
               <button type="button" id="${hostId}_btnViewOI" class="sensibull-view-btn active" onclick="window.OCEngine.setViewMode('OI')">OI</button>
               <button type="button" id="${hostId}_btnViewGreeks" class="sensibull-view-btn" onclick="window.OCEngine.setViewMode('GREEKS')">Greeks</button>
             </div>
+            <button type="button" class="sensibull-view-btn" style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 8px; background: #ffffff;" onclick="window.OCEngine.scrollToAtm('${hostId}')" title="Center Option Chain on ATM strike">
+              📍 ATM (<span id="${hostId}_strikeCount">--</span>)
+            </button>
             <span id="${hostId}_upstoxSourcePill" style="font-size: 11px; font-weight: 500; color: #475569; background: #f1f5f9; padding: 4px 9px; border-radius: 6px; border: 1px solid #cbd5e1;">
               Market Sync
             </span>
@@ -955,7 +974,7 @@
         </div>
 
         <!-- OPTION CHAIN DATA TABLE -->
-        <div class="sensibull-table-wrapper" style="max-height: 540px;">
+        <div class="sensibull-table-wrapper" id="${hostId}_tableWrap" style="max-height: 480px;">
           <table class="sensibull-pure-table sb-clone-table">
             <thead id="${hostId}_thead"></thead>
             <tbody id="${hostId}_tbody" data-allow-actions="${allowTradeActions}"></tbody>
@@ -1101,27 +1120,38 @@
     if (btnOi) btnOi.classList.toggle("active", _state.activeViewMode === "OI");
     if (btnGr) btnGr.classList.toggle("active", _state.activeViewMode === "GREEKS");
 
-    // Table THEAD & TBODY
+    // Table THEAD & TBODY (preserve user scroll while updating live ticks, center ATM on new chain/load)
     const thead = document.getElementById(`${hostId}_thead`);
     const tbody = document.getElementById(`${hostId}_tbody`);
+    const wrap = document.getElementById(`${hostId}_tableWrap`);
+    const strikeCountEl = document.getElementById(`${hostId}_strikeCount`);
+    if (strikeCountEl) strikeCountEl.textContent = `${data.rows.length} Strikes`;
     if (!thead || !tbody) return;
 
+    const prevScrollTop = wrap ? wrap.scrollTop : 0;
+    const prevViewSig = hostEl.dataset.ocViewSig || "";
+    const nextViewSig = `${data.symbol}|${activeExpIso}|${_state.activeViewMode}|${data.rows.length}`;
+    const shouldRenderHeader = hostEl.dataset.ocHeaderMode !== _state.activeViewMode;
+    hostEl.dataset.ocHeaderMode = _state.activeViewMode;
+
     if (_state.activeViewMode === "OI") {
-      thead.innerHTML = `
-        <tr>
-          <th style="text-align:right;">OI Chg%</th>
-          <th style="text-align:right;">OI (in lakhs)</th>
-          ${allowActions ? `<th style="width:68px;">Action</th>` : ""}
-          <th style="text-align:right;">Chg%</th>
-          <th style="text-align:right; padding-right:10px;">Call LTP</th>
-          <th style="width:94px; background:#f1f5f9; color:#1e293b;">Strike</th>
-          <th style="text-align:left; padding-left:10px;">Put LTP</th>
-          <th style="text-align:left;">Chg%</th>
-          ${allowActions ? `<th style="width:68px;">Action</th>` : ""}
-          <th style="text-align:left;">OI (in lakhs)</th>
-          <th style="text-align:left;">OI Chg%</th>
-        </tr>
-      `;
+      if (shouldRenderHeader) {
+        thead.innerHTML = `
+          <tr>
+            <th style="text-align:right;">OI Chg%</th>
+            <th style="text-align:right;">OI (in lakhs)</th>
+            ${allowActions ? `<th style="width:68px;">Action</th>` : ""}
+            <th style="text-align:right;">Chg%</th>
+            <th style="text-align:right; padding-right:10px;">Call LTP</th>
+            <th style="width:94px; background:#f1f5f9; color:#1e293b;">Strike</th>
+            <th style="text-align:left; padding-left:10px;">Put LTP</th>
+            <th style="text-align:left;">Chg%</th>
+            ${allowActions ? `<th style="width:68px;">Action</th>` : ""}
+            <th style="text-align:left;">OI (in lakhs)</th>
+            <th style="text-align:left;">OI Chg%</th>
+          </tr>
+        `;
+      }
 
       tbody.innerHTML = data.rows.map(r => {
         const callBarPct = Math.min(220, Math.round((r.ceOi / data.maxCallOi) * 210));
@@ -1172,24 +1202,26 @@
       }).join("");
     } else {
       // GREEKS VIEW
-      thead.innerHTML = `
-        <tr>
-          <th>Theta</th>
-          <th>Vega</th>
-          <th>Gamma</th>
-          <th>Delta</th>
-          <th>Call LTP</th>
-          ${allowActions ? `<th style="width:68px;">Action</th>` : ""}
-          <th style="width:94px; background:#f1f5f9; color:#1e293b;">Strike</th>
-          <th>IV</th>
-          ${allowActions ? `<th style="width:68px;">Action</th>` : ""}
-          <th>Put LTP</th>
-          <th>Delta</th>
-          <th>Gamma</th>
-          <th>Vega</th>
-          <th>Theta</th>
-        </tr>
-      `;
+      if (shouldRenderHeader) {
+        thead.innerHTML = `
+          <tr>
+            <th>Theta</th>
+            <th>Vega</th>
+            <th>Gamma</th>
+            <th>Delta</th>
+            <th>Call LTP</th>
+            ${allowActions ? `<th style="width:68px;">Action</th>` : ""}
+            <th style="width:94px; background:#f1f5f9; color:#1e293b;">Strike</th>
+            <th>IV</th>
+            ${allowActions ? `<th style="width:68px;">Action</th>` : ""}
+            <th>Put LTP</th>
+            <th>Delta</th>
+            <th>Gamma</th>
+            <th>Vega</th>
+            <th>Theta</th>
+          </tr>
+        `;
+      }
 
       tbody.innerHTML = data.rows.map(r => {
         const ceMoveCls = r.ceLastMove > 0 ? "up" : (r.ceLastMove < 0 ? "down" : "");
@@ -1231,6 +1263,16 @@
       }).join("");
     }
 
+    // Restore user's scroll position across 1s ticks, or center ATM on fresh index/expiry/strike count load
+    if (wrap) {
+      if (prevViewSig !== nextViewSig) {
+        hostEl.dataset.ocViewSig = nextViewSig;
+        scrollHostToAtm(hostId);
+      } else {
+        wrap.scrollTop = prevScrollTop;
+      }
+    }
+
     // Bottom Metrics
     const pcrEl = document.getElementById(`${hostId}_pcr`);
     const maxPainEl = document.getElementById(`${hostId}_maxPain`);
@@ -1240,6 +1282,16 @@
     if (maxPainEl) maxPainEl.textContent = data.maxPain;
     if (atmIvEl) atmIvEl.textContent = data.atmIv;
     if (ivPctEl) ivPctEl.textContent = data.ivPercentile;
+  }
+
+  function scrollHostToAtm(hostId) {
+    const wrap = document.getElementById(`${hostId}_tableWrap`);
+    if (!wrap || wrap.clientHeight === 0) return;
+    const atmRow = wrap.querySelector("tr.atm-row");
+    if (atmRow) {
+      const targetTop = Math.max(0, atmRow.offsetTop - Math.floor(wrap.clientHeight / 2) + Math.floor(atmRow.offsetHeight / 2));
+      wrap.scrollTop = targetTop;
+    }
   }
 
   function renderAllMountedOptionChains(istDate, marketOpenFlag) {
@@ -1369,6 +1421,7 @@
     checkWorkerStatus,
     fetchUpstoxOptionChainReadOnly,
     renderAll: () => renderAllMountedOptionChains(),
+    scrollToAtm: (hostId) => scrollHostToAtm(hostId),
     isMarketOpen: () => isIndianMarketOpen(),
     isUpstoxLiveActive: () => _state.upstoxLiveActive,
     isLiveActive: () => isIndianMarketOpen() || _state.demoLivePreview

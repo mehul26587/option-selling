@@ -239,12 +239,12 @@ const DEFAULT_MULTILEG_STRATEGIES = [
         action: "SELL",
         actionBadge: "S",
         instrument: "23rd Nov 25350 PE",
-        lots: 2,
+        lots: 1,
         avgPrice: 120.75,
         ltp: 81.00,
         booked: 0,
-        unbooked: 5168,
-        pnl: 5168
+        unbooked: 2584,
+        pnl: 2584
       },
       {
         id: "leg-3",
@@ -1192,7 +1192,7 @@ function renderSensibullInterface(containerId) {
                     <th>Date</th>
                     <th>NIFTY Spot</th>
                     <th>25600 PE (1L B)</th>
-                    <th>25350 PE (2L S)</th>
+                    <th>25350 PE (1L S)</th>
                     <th>25000 PE (3L S)</th>
                     <th>Day P&L</th>
                     <th>Total P&L</th>
@@ -1557,7 +1557,7 @@ const DEFAULT_MULTI_STRIKE_TRADES = [
     index: "Nifty",
     strategy: "LiveIPO Pro",
     status: "LIVE", // LIVE while active, CLOSED when exited
-    totalProfit: 8090,
+    totalProfit: 5506,
     legs: [
       {
         srNo: 1,
@@ -1579,8 +1579,8 @@ const DEFAULT_MULTI_STRIKE_TRADES = [
         action: "S",
         entry: 120.75,
         ltp: 81.00,
-        lots: 2,
-        netPnl: 5168,
+        lots: 1,
+        netPnl: 2584,
         status: "LIVE"
       },
       {
@@ -1703,20 +1703,20 @@ function getMultiStrikeTrades() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        if (!localStorage.getItem("liveipo_seed_order_v3")) {
-          const t1Idx = parsed.findIndex(t => t.tradeNo === 1 && t.status === "LIVE" && t.legs && t.legs[0] && String(t.legs[0].strike) === "25050");
+        if (!localStorage.getItem("liveipo_seed_order_v4")) {
+          const t1Idx = parsed.findIndex(t => t.tradeNo === 1 && t.status === "LIVE" && t.legs && t.legs[0] && (String(t.legs[0].strike) === "25050" || (String(t.legs[0].strike) === "25600" && t.legs[1] && t.legs[1].lots === 2)));
           if (t1Idx >= 0) {
             parsed[t1Idx] = JSON.parse(JSON.stringify(DEFAULT_MULTI_STRIKE_TRADES[0]));
             localStorage.setItem("liveipo_multistrike_trades", JSON.stringify(parsed));
           }
-          localStorage.setItem("liveipo_seed_order_v3", "1");
+          localStorage.setItem("liveipo_seed_order_v4", "1");
         }
         return parsed;
       }
     }
   } catch (e) {}
   localStorage.setItem("liveipo_multistrike_trades", JSON.stringify(DEFAULT_MULTI_STRIKE_TRADES));
-  localStorage.setItem("liveipo_seed_order_v3", "1");
+  localStorage.setItem("liveipo_seed_order_v4", "1");
   return DEFAULT_MULTI_STRIKE_TRADES;
 }
 
