@@ -1021,6 +1021,23 @@ if (typeof window !== "undefined") {
   setTimeout(pullCloudPaymentsIntoAdmin, 900);
 }
 
+async function syncTradesToCloudWorker(trades) {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey || !Array.isArray(trades)) return;
+  try {
+    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
+    const stJson = await stRes.json();
+    if (!stJson || stJson.tradesSyncEnabled !== true) return;
+    await fetch(`${workerUrl}/trades/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: JSON.stringify({ trades })
+    });
+  } catch (e) {}
+}
+
+window.syncTradesToCloudWorker = syncTradesToCloudWorker;
+
 // ==========================================
 // 7. MULTI-LEG STRATEGY (3-STRIKE BASKET) DESK
 // ==========================================
@@ -1362,9 +1379,15 @@ function handlePublishBasketTradeSubmit(e) {
   const pnl3 = calcPnl(index, leg3);
   const totalPnl = pnl1 + pnl2 + pnl3;
 
+  const nowIst = (typeof getISTNowParts === "function")
+    ? getISTNowParts()
+    : { dateTime: `${tradeDate} ${new Date().toTimeString().slice(0, 5)}` };
+
   const newTrade = {
     tradeNo: nextTradeNo,
     date: tradeDate,
+    entryDateTime: nowIst.dateTime,
+    createdAt: new Date().toISOString(),
     index: index,
     expiry: expiry,
     strategy: strategyName,
@@ -1414,6 +1437,9 @@ function handlePublishBasketTradeSubmit(e) {
   // Prepend as top active trade
   trades.unshift(newTrade);
   localStorage.setItem("liveipo_multistrike_trades", JSON.stringify(trades));
+  if (typeof syncTradesToCloudWorker === "function") {
+    syncTradesToCloudWorker(trades);
+  }
 
   // Also update live multi-leg strategy (Sensibull) so frontend matches
   try {
@@ -1559,12 +1585,13 @@ function startLiveTradeTickEngine() {
         trade.legs.forEach(leg => {
           // ENTRY PRICE IS NEVER CHANGED! IT STAYS 100% FIXED!
           if (window.OCEngine) {
-            leg.ltp = window.OCEngine.getLiveLtp(sym, null, leg.strike, leg.type);
+            leg.ltp = window.OCEngine.getLiveLtp(sym, trade.expiry || null, leg.strike, leg.type);
+            leg.netPnl = window.OCEngine.calcLegPnl(sym, leg.entry, leg.ltp, leg.lots, leg.action);
+          } else {
+            const isSell = leg.action === "S" || leg.action === "SELL";
+            const pnlPerShare = isSell ? (leg.entry - leg.ltp) : (leg.ltp - leg.entry);
+            leg.netPnl = Math.round(pnlPerShare * (leg.lots || 1) * 65);
           }
-          const isSell = leg.action === "S" || leg.action === "SELL";
-          const multiplier = 25 * (leg.lots || 1);
-          const pnlPerShare = isSell ? (leg.entry - leg.ltp) : (leg.ltp - leg.entry);
-          leg.netPnl = Math.round(pnlPerShare * multiplier * 2.4);
           basketTotal += leg.netPnl;
         });
         trade.totalProfit = basketTotal;

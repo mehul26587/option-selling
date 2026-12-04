@@ -437,6 +437,7 @@ export default {
         kvBound: Boolean(kv),
         authEnabled: Boolean(kv),
         paymentSyncEnabled: Boolean(kv),
+        tradesSyncEnabled: Boolean(kv),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
         userIdMasked: maskId(creds.userId),
@@ -736,6 +737,30 @@ export default {
       });
       await kv.put("payments_list", JSON.stringify(next));
       return jsonResponse({ status: "ok", invoiceId, updatedStatus: newStatus });
+    }
+
+    // 7. Published Multi-Strike Trades Sync (Admin Publish / Exit -> Live Frontend Trade History & PNL)
+    if (request.method === "GET" && path === "/trades/list") {
+      if (!kv) {
+        return jsonResponse({ status: "error", error: "Trades storage (KV) is not bound." }, 501);
+      }
+      const list = (await kv.get("published_trades", { type: "json" })) || [];
+      return jsonResponse({ status: "ok", trades: list }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (request.method === "POST" && path === "/trades/sync") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const trades = Array.isArray(body && body.trades) ? body.trades.slice(0, 100) : [];
+      await kv.put("published_trades", JSON.stringify(trades));
+      return jsonResponse({ status: "ok", count: trades.length });
     }
 
     // Block all other paths cleanly

@@ -111,6 +111,7 @@ const AUTH_WORKER_URL = "https://optionselling.mehul26587.workers.dev";
 let currentAuthMode = "login";
 let _workerAuthEnabled = false;
 let _workerPaymentSyncEnabled = false;
+let _workerTradesSyncEnabled = false;
 let uploadedPaymentScreenshotDataUrl = "";
 
 // Default Plans
@@ -553,6 +554,29 @@ async function checkWorkerAuthSupport() {
     if (data && data.paymentSyncEnabled === true) {
       _workerPaymentSyncEnabled = true;
       syncUserPaymentsFromCloud();
+    }
+    if (data && data.tradesSyncEnabled === true) {
+      _workerTradesSyncEnabled = true;
+      syncPublishedTradesFromCloud();
+    }
+  } catch (e) {}
+}
+
+async function syncPublishedTradesFromCloud() {
+  if (!_workerTradesSyncEnabled) return;
+  try {
+    const res = await fetch(`${AUTH_WORKER_URL}/trades/list`, { cache: "no-store" });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (!json || json.status !== "ok" || !Array.isArray(json.trades) || json.trades.length === 0) return;
+
+    const currentRaw = localStorage.getItem("liveipo_multistrike_trades") || "";
+    const nextRaw = JSON.stringify(json.trades);
+    if (currentRaw !== nextRaw) {
+      localStorage.setItem("liveipo_multistrike_trades", nextRaw);
+      if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
+      if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
+      if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
     }
   } catch (e) {}
 }
@@ -1734,17 +1758,46 @@ function renderMultiStrikeTradeHistoryTable() {
   if (adminOverviewTbody) adminOverviewTbody.innerHTML = html;
 }
 
+function getISTNowParts() {
+  const now = new Date();
+  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+  const ist = new Date(utc + 5.5 * 3600000);
+  const dd = String(ist.getDate()).padStart(2, "0");
+  const mm = String(ist.getMonth() + 1).padStart(2, "0");
+  const yyyy = ist.getFullYear();
+  const hh = String(ist.getHours()).padStart(2, "0");
+  const min = String(ist.getMinutes()).padStart(2, "0");
+  return {
+    isoDate: `${yyyy}-${mm}-${dd}`,
+    dmyDate: `${dd}-${mm}-${yyyy}`,
+    dateTime: `${dd}-${mm}-${yyyy} ${hh}:${min}`
+  };
+}
+
 function exitMultiStrikeTrade(tradeNo) {
   const trades = getMultiStrikeTrades();
   const trade = trades.find(t => t.tradeNo === tradeNo);
   if (!trade) return;
 
-  if (confirm(`Are you sure you want to EXIT Trade #${tradeNo}? Status will be automatically marked as CLOSED and final P&L locked.`)) {
+  if (confirm(`Are you sure you want to EXIT Trade #${tradeNo}? Status will be automatically marked as CLOSED and moved to Trade History & PNL Analysis.`)) {
+    const nowParts = getISTNowParts();
     trade.status = "CLOSED";
-    trade.legs.forEach(l => l.status = "CLOSED");
+    trade.exitDateIso = nowParts.isoDate;
+    trade.exitDateTime = nowParts.dateTime;
+    if (Array.isArray(trade.legs)) {
+      trade.legs.forEach(l => {
+        l.exitPrice = l.ltp;
+        l.status = "CLOSED";
+      });
+    }
     saveMultiStrikeTrades(trades);
+    if (typeof syncTradesToCloudWorker === "function") {
+      syncTradesToCloudWorker(trades);
+    }
     renderMultiStrikeTradeHistoryTable();
-    showToast(`✓ Trade #${tradeNo} EXITED! Status is now CLOSED with Total Profit: ₹${trade.totalProfit.toLocaleString("en-IN")}`);
+    if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
+    if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+    showToast(`✓ Trade #${tradeNo} CLOSED! Moved to Trade History & updated in PNL Analysis (₹${(trade.totalProfit || 0).toLocaleString("en-IN")}).`);
   }
 }
 
@@ -1754,10 +1807,22 @@ function reopenMultiStrikeTrade(tradeNo) {
   if (!trade) return;
 
   trade.status = "LIVE";
-  trade.legs.forEach(l => l.status = "LIVE");
+  delete trade.exitDateIso;
+  delete trade.exitDateTime;
+  if (Array.isArray(trade.legs)) {
+    trade.legs.forEach(l => {
+      delete l.exitPrice;
+      l.status = "LIVE";
+    });
+  }
   saveMultiStrikeTrades(trades);
+  if (typeof syncTradesToCloudWorker === "function") {
+    syncTradesToCloudWorker(trades);
+  }
   renderMultiStrikeTradeHistoryTable();
-  showToast(`⚡ Trade #${tradeNo} reopened to LIVE mode! Real-time price tracking active.`);
+  if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
+  if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+  showToast(`⚡ Trade #${tradeNo} reopened to LIVE mode!`);
 }
 
 function exportMultiStrikeTradesCSV() {
@@ -2196,6 +2261,8 @@ function switchTab(tabId) {
     syncFrontendPlanCards();
   } else if (tabId === "analytics") {
     renderPnlAnalysisPage();
+  } else if (tabId === "trades") {
+    renderFrontendTradeHistoryPage();
   }
 
   const titles = {
@@ -2242,7 +2309,11 @@ function getNormalizedPnlTrades() {
   if (!Array.isArray(basketTrades)) return [];
   return basketTrades
     .map(t => {
-      const isoDate = normalizeTradeIsoDate(t.date);
+      const status = String(t.status || "CLOSED").toUpperCase();
+      const rawDateField = (status !== "LIVE" && status !== "OPEN")
+        ? (t.exitDateIso || t.exitDateTime || t.date)
+        : (t.date || t.entryDateTime);
+      const isoDate = normalizeTradeIsoDate(String(rawDateField || "").split(" ")[0]);
       const rawProfit = typeof t.totalProfit === "number"
         ? t.totalProfit
         : (Array.isArray(t.legs) ? t.legs.reduce((sum, l) => sum + (Number(l.netPnl) || 0), 0) : 0);
@@ -2252,11 +2323,194 @@ function getNormalizedPnlTrades() {
         tradeLabel: `Trade #${t.tradeNo}`,
         symbol: t.index || "NIFTY",
         strategy: t.strategy || "3-Strike Basket",
-        status: String(t.status || "CLOSED").toUpperCase(),
+        status,
         pnl: Math.round(rawProfit)
       };
     })
     .filter(item => Boolean(item.isoDate));
+}
+
+function resetTradeHistoryFilters() {
+  const dateEl = document.getElementById("thFilterDate");
+  const outEl = document.getElementById("thFilterOutcome");
+  const sortEl = document.getElementById("thSortBy");
+  if (dateEl) dateEl.value = "";
+  if (outEl) outEl.value = "all";
+  if (sortEl) sortEl.value = "date_desc";
+  renderFrontendTradeHistoryPage();
+}
+
+function formatLegsCompactPrice(legs, field) {
+  if (!Array.isArray(legs) || legs.length === 0) return "--";
+  return legs.map(l => `₹${Number(l[field] !== undefined ? l[field] : (l.ltp || 0)).toFixed(1)}`).join(" / ");
+}
+
+function formatLegsStrikesBadge(legs) {
+  if (!Array.isArray(legs) || legs.length === 0) return "--";
+  return legs.map(l => `${l.strike}${l.type}(${l.action})`).join(" · ");
+}
+
+function calcBasketTotalLots(legs) {
+  if (!Array.isArray(legs) || legs.length === 0) return 0;
+  return legs.reduce((sum, l) => sum + (Number(l.lots) || 0), 0);
+}
+
+function renderFrontendTradeHistoryPage() {
+  const liveBody = document.getElementById("liveNewTradeTableBody");
+  const liveBadge = document.getElementById("liveNewTradeCountBadge");
+  const histBody = document.getElementById("tradeHistoryBodyShell");
+  if (!liveBody && !histBody) return;
+
+  const allTrades = getMultiStrikeTrades();
+  const liveTrades = allTrades.filter(t => String(t.status || "").toUpperCase() === "LIVE");
+  const closedTrades = allTrades.filter(t => String(t.status || "").toUpperCase() !== "LIVE");
+
+  // 1. Render "Live Trade / New Trade" section (most recently added LIVE trades appear first)
+  if (liveBadge) {
+    liveBadge.textContent = `${liveTrades.length} Active Trade${liveTrades.length === 1 ? "" : "s"}`;
+  }
+  if (liveBody) {
+    if (liveTrades.length === 0) {
+      liveBody.innerHTML = `
+        <tr>
+          <td colspan="9" style="text-align: center; padding: 26px 14px; color: #64748b;">
+            No active LIVE trade right now &mdash; any new trade published from Admin Panel will appear here automatically.
+          </td>
+        </tr>
+      `;
+    } else {
+      liveBody.innerHTML = liveTrades.map((t, idx) => {
+        const pnl = Math.round(t.totalProfit || 0);
+        const pnlColor = pnl >= 0 ? "#16a34a" : "#dc2626";
+        const legsIds = Array.isArray(t.legs) && t.legs.length > 0 ? `${t.legs[0].tradeId}..${t.legs[t.legs.length - 1].tradeId}` : `#${t.tradeNo}`;
+        const totalLots = calcBasketTotalLots(t.legs);
+        const newTag = idx === 0
+          ? `<span style="background:#dcfce7; color:#15803d; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:800; margin-left:4px;">NEW</span>`
+          : "";
+        return `
+          <tr>
+            <td><strong>Basket #${t.tradeNo}</strong>${newTag}<div style="font-size:11px; color:#64748b;">${legsIds}</div></td>
+            <td><strong>${(t.index || "NIFTY").toUpperCase()}</strong>${t.expiry ? `<div style="font-size:11px; color:#64748b;">Exp: ${t.expiry}</div>` : ""}</td>
+            <td>
+              <div style="font-weight:600; color:#1e293b;">${t.strategy || "3-Leg Basket"}</div>
+              <div style="font-size:11.5px; color:#475569;">${formatLegsStrikesBadge(t.legs)}</div>
+            </td>
+            <td style="font-size:12px;">${formatLegsCompactPrice(t.legs, "entry")}</td>
+            <td style="font-size:12px; font-weight:600; color:#2563eb;">${formatLegsCompactPrice(t.legs, "ltp")}</td>
+            <td><strong>${totalLots} Lots</strong></td>
+            <td style="font-size:12px;">${t.entryDateTime || t.date || "--"}</td>
+            <td style="font-weight:700; color:${pnlColor};">${formatSignedInr(pnl)}</td>
+            <td><span class="badge-status-live"><span class="live-pulse-dot"></span> LIVE</span></td>
+          </tr>
+        `;
+      }).join("");
+    }
+  }
+
+  // 2. Compute A. Trade Summary from Closed Trades
+  let sumProfit = 0;
+  let sumLoss = 0;
+  let wins = 0;
+  let losses = 0;
+  closedTrades.forEach(t => {
+    const p = Math.round(t.totalProfit || 0);
+    if (p > 0) {
+      sumProfit += p;
+      wins += 1;
+    } else if (p < 0) {
+      sumLoss += p;
+      losses += 1;
+    }
+  });
+  const sumNet = sumProfit + sumLoss;
+
+  const setSum = (id, text, color) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    if (color) el.style.color = color;
+  };
+  setSum("thSumTotalTrades", String(closedTrades.length));
+  setSum("thSumTotalProfit", `+₹${sumProfit.toLocaleString("en-IN")}`, "#059669");
+  setSum("thSumTotalLoss", sumLoss < 0 ? `-₹${Math.abs(sumLoss).toLocaleString("en-IN")}` : "₹0", "#dc2626");
+  setSum("thSumNetPnl", formatSignedInr(sumNet), sumNet > 0 ? "#059669" : (sumNet < 0 ? "#dc2626" : "#0f172a"));
+  setSum("thSumWins", String(wins), "#059669");
+  setSum("thSumLosses", String(losses), "#dc2626");
+
+  // 3. Apply Filters & Sort to B. Trade History Table (Closed Trades)
+  if (!histBody) return;
+  const filterDate = (document.getElementById("thFilterDate")?.value || "").trim();
+  const filterOutcome = document.getElementById("thFilterOutcome")?.value || "all";
+  const sortBy = document.getElementById("thSortBy")?.value || "date_desc";
+
+  let filtered = closedTrades.map(t => {
+    const closeIso = normalizeTradeIsoDate(String(t.exitDateIso || t.exitDateTime || t.date || "").split(" ")[0]);
+    return {
+      raw: t,
+      closeIso,
+      pnl: Math.round(t.totalProfit || 0)
+    };
+  });
+
+  if (filterDate) {
+    filtered = filtered.filter(item => {
+      const entryIso = normalizeTradeIsoDate(String(item.raw.date || "").split(" ")[0]);
+      return item.closeIso === filterDate || entryIso === filterDate;
+    });
+  }
+  if (filterOutcome === "profit") {
+    filtered = filtered.filter(item => item.pnl > 0);
+  } else if (filterOutcome === "loss") {
+    filtered = filtered.filter(item => item.pnl < 0);
+  }
+
+  filtered.sort((a, b) => {
+    if (sortBy === "pnl_desc") return b.pnl - a.pnl;
+    if (sortBy === "pnl_asc") return a.pnl - b.pnl;
+    if (a.closeIso !== b.closeIso) return b.closeIso.localeCompare(a.closeIso);
+    return (b.raw.tradeNo || 0) - (a.raw.tradeNo || 0);
+  });
+
+  if (filtered.length === 0) {
+    histBody.innerHTML = `
+      <tr>
+        <td colspan="10" style="text-align: center; padding: 36px 16px; color: #64748b;">
+          ${closedTrades.length === 0
+            ? "No closed trades yet &mdash; once Admin closes a LIVE trade, it moves here automatically."
+            : "No closed trades match your selected Date / Profit-Loss filter."}
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  histBody.innerHTML = filtered.map(({ raw: t, closeIso, pnl }) => {
+    const legs = t.legs || [];
+    const legIds = legs.length > 0 ? `${legs[0].tradeId}..${legs[legs.length - 1].tradeId}` : `#${t.tradeNo}`;
+    const totalLots = calcBasketTotalLots(legs);
+    const isWin = pnl >= 0;
+    const pnlColor = isWin ? "#16a34a" : "#dc2626";
+    const statusBadge = isWin
+      ? `<span style="background:#dcfce7; color:#166534; padding:3px 8px; border-radius:5px; font-size:11px; font-weight:700;">CLOSED &bull; PROFIT</span>`
+      : `<span style="background:#fee2e2; color:#dc2626; padding:3px 8px; border-radius:5px; font-size:11px; font-weight:700;">CLOSED &bull; LOSS</span>`;
+    return `
+      <tr>
+        <td><strong>#${t.tradeNo}</strong><div style="font-size:11px; color:#64748b;">${legIds}</div></td>
+        <td><strong>${(t.index || "NIFTY").toUpperCase()}</strong>${t.expiry ? `<div style="font-size:11px; color:#64748b;">${t.expiry}</div>` : ""}</td>
+        <td>
+          <div style="font-weight:600; color:#1e293b;">${t.strategy || "3-Leg Basket"}</div>
+          <div style="font-size:11px; color:#64748b;">${formatLegsStrikesBadge(legs)}</div>
+        </td>
+        <td style="font-size:12px;">${formatLegsCompactPrice(legs, "entry")}</td>
+        <td style="font-size:12px;">${formatLegsCompactPrice(legs, "exitPrice")}</td>
+        <td><strong>${totalLots} Lots</strong></td>
+        <td style="font-size:12px;">${t.entryDateTime || t.date || "--"}</td>
+        <td style="font-size:12px;">${t.exitDateTime || closeIso || "--"}</td>
+        <td style="font-weight:700; color:${pnlColor}; white-space:nowrap;">${formatSignedInr(pnl)}</td>
+        <td style="white-space:nowrap;">${statusBadge}</td>
+      </tr>
+    `;
+  }).join("");
 }
 
 function computePnlDateBounds() {
@@ -2428,16 +2682,26 @@ function renderPnlAnalysisPage() {
   if (periodLabel) periodLabel.textContent = bounds.label;
 
   const allTrades = getNormalizedPnlTrades();
-  const rangeTrades = allTrades
+  const closedPnlTrades = allTrades.filter(t => t.status !== "LIVE" && t.status !== "OPEN");
+  const liveOpenTrades = allTrades.filter(t => t.status === "LIVE" || t.status === "OPEN");
+
+  // Heatmap squares & Realised Breakdown reflect CLOSED trades from Trade History in range
+  const rangeTrades = closedPnlTrades
     .filter(t => t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso)
     .sort((a, b) => (a.isoDate < b.isoDate ? 1 : -1));
 
-  // Aggregate daily P&L inside selected range
+  // Aggregate daily Realised P&L inside selected range
   const dailyMap = {};
   let totalProfit = 0;
   let totalLoss = 0;
   let realisedPnl = 0;
   let unrealisedPnl = 0;
+
+  liveOpenTrades.forEach(t => {
+    if (t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso) {
+      unrealisedPnl += t.pnl;
+    }
+  });
 
   rangeTrades.forEach(t => {
     if (!dailyMap[t.isoDate]) {
@@ -2448,12 +2712,7 @@ function renderPnlAnalysisPage() {
 
     if (t.pnl > 0) totalProfit += t.pnl;
     else if (t.pnl < 0) totalLoss += t.pnl;
-
-    if (t.status === "LIVE" || t.status === "OPEN") {
-      unrealisedPnl += t.pnl;
-    } else {
-      realisedPnl += t.pnl;
-    }
+    realisedPnl += t.pnl;
   });
 
   const netPnl = totalProfit + totalLoss;
@@ -3243,6 +3502,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderAuthUI();
   syncFrontendPlanCards();
   loadDashboardData();
+  renderFrontendTradeHistoryPage();
   renderPnlAnalysisPage();
   populateExpiryDropdown(currentOcSymbol);
   fetchNSEOptionChain();
@@ -3327,7 +3587,29 @@ function syncLiveMultiStrikeTrades() {
     if (typeof renderMultiStrikeTradeHistoryTable === "function") {
       renderMultiStrikeTradeHistoryTable();
     }
+    if (typeof renderFrontendTradeHistoryPage === "function" && currentTab === "trades") {
+      renderFrontendTradeHistoryPage();
+    }
+    if (typeof renderPnlAnalysisPage === "function" && currentTab === "analytics") {
+      renderPnlAnalysisPage();
+    }
   }
+}
+
+setInterval(() => {
+  if (_workerTradesSyncEnabled) {
+    syncPublishedTradesFromCloud();
+  }
+}, 6000);
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (ev) => {
+    if (ev && ev.key === "liveipo_multistrike_trades") {
+      if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
+      if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
+      if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+    }
+  });
 }
 
 setInterval(() => {

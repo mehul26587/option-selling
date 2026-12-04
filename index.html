@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261204-3">
+  <link rel="stylesheet" href="style.css?v=20261204-4">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -349,56 +349,88 @@
         <div class="phase-shell-header">
           <div>
             <h2>Trade History</h2>
-            <p>Two-part structured layout: Trade Summary metrics above and complete Trade History Table below.</p>
+            <p>Live / New Trades pushed from Admin Terminal automatically move to Trade History &amp; PNL Analysis upon closing.</p>
           </div>
-          <span class="phase-stage-badge">Phase 1 Layout</span>
+          <span class="phase-stage-badge" id="liveTradeStatusPill">Live Sync Active</span>
         </div>
 
-        <!-- Section A: Trade Summary Cards (6 Required Metrics) -->
+        <!-- Live Trade / New Trade Section (Newest Admin Active Trades) -->
+        <div class="table-card" id="liveNewTradeSection" style="margin-bottom: 22px; border: 1.5px solid #86efac;">
+          <div class="trade-filter-bar" style="background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%); border-bottom: 1px solid #bbf7d0;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <h3 style="font-size: 15.5px; font-weight: 700; color: #065f46; margin: 0;">🟢 Live Trade / New Trade</h3>
+              <span class="badge-status-live"><span class="live-pulse-dot"></span> ACTIVE ADMIN SIGNALS</span>
+            </div>
+            <span id="liveNewTradeCountBadge" style="font-size: 12px; font-weight: 700; color: #047857;">0 Active Trades</span>
+          </div>
+          <div class="table-responsive">
+            <table class="custom-table">
+              <thead>
+                <tr>
+                  <th>Trade ID</th>
+                  <th>Trading Symbol</th>
+                  <th>Trade Type &amp; Strikes</th>
+                  <th>Entry Price(s)</th>
+                  <th>Live LTP(s)</th>
+                  <th>Quantity (Lots)</th>
+                  <th>Entry Date &amp; Time</th>
+                  <th>Live P&amp;L</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="liveNewTradeTableBody">
+                <!-- Populated dynamically from Admin LIVE trades -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Section A: Trade Summary Cards (6 Required Metrics from Closed Trades) -->
         <div class="section-head" style="margin-bottom: 12px;">
-          <h3 style="font-size: 15px; font-weight: 700; color: #1e293b;">A. Trade Summary</h3>
+          <h3 style="font-size: 15px; font-weight: 700; color: #1e293b;">A. Trade Summary (Closed / Exited Trades)</h3>
         </div>
         <div class="trade-summary-grid-6" id="tradeSummaryGrid">
           <div class="stat-card">
             <div class="stat-label">Total Trades Taken</div>
-            <div class="stat-value shell-placeholder-val" style="margin-top: 8px;">--</div>
+            <div class="stat-value" id="thSumTotalTrades" style="margin-top: 8px;">0</div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Total Profit</div>
-            <div class="stat-value shell-placeholder-val" style="margin-top: 8px; color: #059669;">₹ --</div>
+            <div class="stat-value" id="thSumTotalProfit" style="margin-top: 8px; color: #059669;">₹0</div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Total Loss</div>
-            <div class="stat-value shell-placeholder-val" style="margin-top: 8px; color: #dc2626;">₹ --</div>
+            <div class="stat-value" id="thSumTotalLoss" style="margin-top: 8px; color: #dc2626;">₹0</div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Net Profit/Loss</div>
-            <div class="stat-value shell-placeholder-val" style="margin-top: 8px;">₹ --</div>
+            <div class="stat-value" id="thSumNetPnl" style="margin-top: 8px;">₹0</div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Successful Trades</div>
-            <div class="stat-value shell-placeholder-val" style="margin-top: 8px;">--</div>
+            <div class="stat-value" id="thSumWins" style="margin-top: 8px; color: #059669;">0</div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Failed Trades</div>
-            <div class="stat-value shell-placeholder-val" style="margin-top: 8px;">--</div>
+            <div class="stat-value" id="thSumLosses" style="margin-top: 8px; color: #dc2626;">0</div>
           </div>
         </div>
 
-        <!-- Section B: Trade History Table (Exact 10 Required Columns) -->
+        <!-- Section B: Trade History Table (Exact 10 Required Columns for Closed Trades) -->
         <div class="table-card" style="margin-top: 20px;">
           <div class="trade-filter-bar">
             <div style="display: flex; align-items: center; gap: 10px;">
               <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">B. Trade History Table</h3>
             </div>
             <div class="trade-filter-controls">
-              <input type="date" class="filter-control-input" aria-label="Filter by date" title="Filter by Date (Phase 4)">
-              <select class="filter-control-input" aria-label="Filter Profit or Loss">
+              <input type="date" id="thFilterDate" class="filter-control-input" aria-label="Filter by date" onchange="renderFrontendTradeHistoryPage()">
+              <button type="button" class="btn-export" style="padding: 5px 10px; font-size: 11.5px;" onclick="resetTradeHistoryFilters()">Clear Date</button>
+              <select id="thFilterOutcome" class="filter-control-input" aria-label="Filter Profit or Loss" onchange="renderFrontendTradeHistoryPage()">
                 <option value="all">Filter: All (Profit &amp; Loss)</option>
                 <option value="profit">Profit Only</option>
                 <option value="loss">Loss Only</option>
               </select>
-              <select class="filter-control-input" aria-label="Sort trades">
+              <select id="thSortBy" class="filter-control-input" aria-label="Sort trades" onchange="renderFrontendTradeHistoryPage()">
                 <option value="date_desc">Sort: Latest First</option>
                 <option value="pnl_desc">Highest Profit</option>
                 <option value="pnl_asc">Highest Loss</option>
@@ -423,11 +455,7 @@
                 </tr>
               </thead>
               <tbody id="tradeHistoryBodyShell">
-                <tr>
-                  <td colspan="10" style="text-align: center; padding: 40px 16px; color: #64748b;">
-                    Clean Trade History Table structure ready &mdash; trade records, date search, P&amp;L filtering, and sorting will be connected in Phase 4.
-                  </td>
-                </tr>
+                <!-- Populated dynamically when trades close in Admin Panel -->
               </tbody>
             </table>
           </div>
@@ -724,7 +752,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261204-3"></script>
-  <script src="script.js?v=20261204-3"></script>
+  <script src="option-chain-engine.js?v=20261204-4"></script>
+  <script src="script.js?v=20261204-4"></script>
 </body>
 </html>
