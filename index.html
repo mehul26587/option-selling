@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261204-2">
+  <link rel="stylesheet" href="style.css?v=20261204-3">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -204,36 +204,44 @@
         <div class="phase-shell-header">
           <div>
             <h2>PNL Analysis</h2>
-            <p>Structured profit &amp; loss analytics layout for monthly, quarterly, yearly, and custom date reports.</p>
+            <p>Interactive calendar P&amp;L heatmap, period summary, and range-filtered breakdown table.</p>
           </div>
-          <span class="phase-stage-badge">Phase 1 Layout</span>
+          <span class="pnl-range-pill" id="pnlActiveRangeBadge">🕒 2026-01-01 to 2026-12-31</span>
         </div>
 
-        <!-- Period Filter Toolbar Shell -->
+        <!-- Period Filter Toolbar -->
         <div class="pnl-toolbar-card">
           <div class="pnl-period-bar" role="tablist" aria-label="PNL Period Filter">
-            <button type="button" class="pnl-period-btn active" data-period="monthly" onclick="setPnlPeriodShell('monthly')">Monthly PNL</button>
+            <button type="button" class="pnl-period-btn active" data-period="yearly" onclick="setPnlPeriodShell('yearly')">Yearly PNL</button>
             <button type="button" class="pnl-period-btn" data-period="quarterly" onclick="setPnlPeriodShell('quarterly')">Quarterly PNL</button>
-            <button type="button" class="pnl-period-btn" data-period="yearly" onclick="setPnlPeriodShell('yearly')">Yearly PNL</button>
+            <button type="button" class="pnl-period-btn" data-period="monthly" onclick="setPnlPeriodShell('monthly')">Monthly PNL</button>
             <button type="button" class="pnl-period-btn" data-period="custom" onclick="setPnlPeriodShell('custom')">Custom Date Range</button>
           </div>
 
-          <div class="pnl-custom-range" id="pnlCustomDateWrap" style="display: none;">
-            <label>From <input type="date" id="pnlDateFrom"></label>
-            <label>To <input type="date" id="pnlDateTo"></label>
-            <button type="button" class="btn-export" disabled title="Data analysis activates in Phase 3">Apply Range</button>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <div class="pnl-step-controls" id="pnlStepControls">
+              <button type="button" class="btn-export" style="padding: 5px 10px; font-size: 12px;" onclick="shiftPnlPeriod(-1)" title="Previous Period">&larr;</button>
+              <span id="pnlSelectedPeriodLabel" style="font-size: 12.5px; font-weight: 700; color: #1e293b; min-width: 110px; text-align: center;">Year 2026</span>
+              <button type="button" class="btn-export" style="padding: 5px 10px; font-size: 12px;" onclick="shiftPnlPeriod(1)" title="Next Period">&rarr;</button>
+            </div>
+
+            <div class="pnl-custom-range" id="pnlCustomDateWrap" style="display: none;">
+              <label>From <input type="date" id="pnlDateFrom" value="2026-04-01"></label>
+              <label>To <input type="date" id="pnlDateTo" value="2026-12-04"></label>
+              <button type="button" class="pnl-apply-btn" onclick="applyCustomPnlRange()">Apply Range</button>
+            </div>
           </div>
         </div>
 
-        <!-- PNL 3-Card Metric Summary Structure -->
+        <!-- PNL 3-Card Top Summary -->
         <div class="pnl-summary-grid">
           <div class="stat-card">
             <div class="stat-header">
               <span class="stat-label">Total Profit</span>
               <div class="stat-icon icon-green">+</div>
             </div>
-            <div class="stat-value shell-placeholder-val">₹ --</div>
-            <span class="stat-subtext" id="pnlSelectedPeriodLabel">Period: Monthly PNL</span>
+            <div class="stat-value profit" id="pnlCardTotalProfit">₹0</div>
+            <span class="stat-subtext">Gross profitable trades in range</span>
           </div>
 
           <div class="stat-card">
@@ -241,8 +249,8 @@
               <span class="stat-label">Total Loss</span>
               <div class="stat-icon icon-amber">-</div>
             </div>
-            <div class="stat-value shell-placeholder-val">₹ --</div>
-            <span class="stat-subtext">Selected timeframe loss</span>
+            <div class="stat-value" id="pnlCardTotalLoss" style="color: #dc2626;">₹0</div>
+            <span class="stat-subtext">Gross losing trades in range</span>
           </div>
 
           <div class="stat-card">
@@ -250,35 +258,88 @@
               <span class="stat-label">Net PNL</span>
               <div class="stat-icon icon-blue">∑</div>
             </div>
-            <div class="stat-value shell-placeholder-val">₹ --</div>
-            <span class="stat-subtext">Net realized outcome</span>
+            <div class="stat-value" id="pnlCardNetPnl">₹0</div>
+            <span class="stat-subtext" id="pnlCardNetSubtext">Selected timeframe net outcome</span>
           </div>
         </div>
 
-        <!-- PNL Charts & Detailed Breakdown Structure -->
-        <div class="dashboard-layout-grid">
-          <div class="phase-empty-card" id="pnlChartContainer">
-            <div class="phase-card-head">
-              <h3>PNL Chart &amp; Visual Curve</h3>
-              <span class="phase-slot-tag">Graph Area</span>
+        <!-- Zerodha-Style P&L Calendar Heatmap Card + Bottom Summary Strip -->
+        <div class="pnl-heatmap-card" id="pnlChartContainer">
+          <div class="pnl-heatmap-header">
+            <div>
+              <h3>Calendar P&amp;L Heatmap</h3>
+              <span class="pnl-heatmap-sub">Green = Profit &bull; Red = Loss &bull; Gray = No Trade Data (hover any day)</span>
             </div>
-            <div class="phase-empty-body">
-              <div class="phase-empty-icon">📈</div>
-              <h4>Interactive PNL Graph Workspace</h4>
-              <p>Monthly, Quarterly, Yearly, and Custom Date Range visualizations will be rendered inside this container in Phase 3.</p>
+            <div class="pnl-legend">
+              <span class="pnl-legend-label">Loss</span>
+              <span class="pnl-cell lvl-loss-high"></span>
+              <span class="pnl-cell lvl-loss-low"></span>
+              <span class="pnl-cell lvl-empty" title="No data"></span>
+              <span class="pnl-cell lvl-profit-low"></span>
+              <span class="pnl-cell lvl-profit-high"></span>
+              <span class="pnl-legend-label">Profit</span>
             </div>
           </div>
 
-          <div class="phase-empty-card" id="pnlBreakdownContainer">
-            <div class="phase-card-head">
-              <h3>Period Breakdown</h3>
-              <span class="phase-slot-tag">Summary Slot</span>
+          <div class="pnl-heatmap-scroll">
+            <div class="pnl-heatmap-months" id="pnlHeatmapGrid">
+              <!-- Populated dynamically by script.js -->
             </div>
-            <div class="phase-empty-body">
-              <div class="phase-empty-icon">🗓️</div>
-              <h4>Date-Wise Summary</h4>
-              <p>Period-by-period breakdown rows will be connected cleanly here.</p>
+          </div>
+
+          <!-- Bottom P&L Metrics Strip (Matches Screenshot Strip) -->
+          <div class="pnl-bottom-strip" id="pnlBottomSummaryStrip">
+            <div class="pnl-strip-item">
+              <span class="pnl-strip-label">Realised P&amp;L</span>
+              <span class="pnl-strip-val" id="stripRealisedPnl">₹0</span>
             </div>
+            <div class="pnl-strip-item">
+              <span class="pnl-strip-label">Profit Days / Trades</span>
+              <span class="pnl-strip-val" id="stripProfitCount" style="color: #0f172a;">0</span>
+            </div>
+            <div class="pnl-strip-item">
+              <span class="pnl-strip-label">Loss Days / Trades</span>
+              <span class="pnl-strip-val" id="stripLossCount" style="color: #0f172a;">0</span>
+            </div>
+            <div class="pnl-strip-item">
+              <span class="pnl-strip-label">Net Realised P&amp;L</span>
+              <span class="pnl-strip-val" id="stripNetRealisedPnl">₹0</span>
+            </div>
+            <div class="pnl-strip-item">
+              <span class="pnl-strip-label">Unrealised / Live P&amp;L</span>
+              <span class="pnl-strip-val" id="stripUnrealisedPnl">₹0</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Heatmap Tooltip -->
+        <div id="pnlHeatmapTooltip" class="pnl-heatmap-tooltip" style="display: none;"></div>
+
+        <!-- Selected Range Trades Breakdown Table -->
+        <div class="table-card" id="pnlBreakdownContainer" style="margin-top: 18px;">
+          <div class="trade-filter-bar">
+            <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">Selected Range P&amp;L Breakdown Table</h3>
+            <span id="pnlTableCountBadge" style="font-size: 12px; font-weight: 600; color: #64748b;">0 Trades in Range</span>
+          </div>
+          <div class="table-responsive">
+            <table class="custom-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Trade ID / Basket</th>
+                  <th>Index / Symbol</th>
+                  <th>Strategy</th>
+                  <th>Status</th>
+                  <th>Net P&amp;L (₹)</th>
+                </tr>
+              </thead>
+              <tbody id="pnlRangeTableBody">
+                <!-- Populated dynamically by script.js -->
+              </tbody>
+              <tfoot id="pnlRangeTableFoot">
+                <!-- Total Range P&L footer row -->
+              </tfoot>
+            </table>
           </div>
         </div>
       </section>
@@ -663,7 +724,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261204-2"></script>
-  <script src="script.js?v=20261204-2"></script>
+  <script src="option-chain-engine.js?v=20261204-3"></script>
+  <script src="script.js?v=20261204-3"></script>
 </body>
 </html>

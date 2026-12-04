@@ -2194,6 +2194,8 @@ function switchTab(tabId) {
 
   if (tabId === "pricing") {
     syncFrontendPlanCards();
+  } else if (tabId === "analytics") {
+    renderPnlAnalysisPage();
   }
 
   const titles = {
@@ -2213,23 +2215,396 @@ function switchTab(tabId) {
   if (sidebar) sidebar.classList.remove("open");
 }
 
-function setPnlPeriodShell(period) {
-  const labels = {
-    monthly: "Period: Monthly PNL",
-    quarterly: "Period: Quarterly PNL",
-    yearly: "Period: Yearly PNL",
-    custom: "Period: Custom Date Range"
-  };
-  document.querySelectorAll(".pnl-period-btn").forEach(btn => {
-    btn.classList.toggle("active", btn.getAttribute("data-period") === period);
-  });
-  const customWrap = document.getElementById("pnlCustomDateWrap");
-  if (customWrap) {
-    customWrap.style.display = period === "custom" ? "flex" : "none";
+const pnlAnalysisState = {
+  period: "yearly",
+  anchorYear: 2026,
+  anchorMonth: 11, // 0-indexed (11 = Dec)
+  customFrom: "2026-04-01",
+  customTo: "2026-12-04"
+};
+
+function normalizeTradeIsoDate(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmy = s.match(/^(\d{1,2})-(\d{1,2})-(\d{2,4})$/);
+  if (dmy) {
+    const dd = dmy[1].padStart(2, "0");
+    const mm = dmy[2].padStart(2, "0");
+    const yy = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+    return `${yy}-${mm}-${dd}`;
   }
+  return "";
+}
+
+function getNormalizedPnlTrades() {
+  const basketTrades = getMultiStrikeTrades();
+  if (!Array.isArray(basketTrades)) return [];
+  return basketTrades
+    .map(t => {
+      const isoDate = normalizeTradeIsoDate(t.date);
+      const rawProfit = typeof t.totalProfit === "number"
+        ? t.totalProfit
+        : (Array.isArray(t.legs) ? t.legs.reduce((sum, l) => sum + (Number(l.netPnl) || 0), 0) : 0);
+      return {
+        isoDate,
+        rawDate: t.date || isoDate,
+        tradeLabel: `Trade #${t.tradeNo}`,
+        symbol: t.index || "NIFTY",
+        strategy: t.strategy || "3-Strike Basket",
+        status: String(t.status || "CLOSED").toUpperCase(),
+        pnl: Math.round(rawProfit)
+      };
+    })
+    .filter(item => Boolean(item.isoDate));
+}
+
+function computePnlDateBounds() {
+  const { period, anchorYear, anchorMonth, customFrom, customTo } = pnlAnalysisState;
+  const monthNamesShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const pad = n => String(n).padStart(2, "0");
+
+  if (period === "monthly") {
+    const lastDay = new Date(anchorYear, anchorMonth + 1, 0).getDate();
+    return {
+      startIso: `${anchorYear}-${pad(anchorMonth + 1)}-01`,
+      endIso: `${anchorYear}-${pad(anchorMonth + 1)}-${pad(lastDay)}`,
+      label: `${monthNamesShort[anchorMonth]} ${anchorYear}`,
+      months: [{ year: anchorYear, month: anchorMonth }]
+    };
+  }
+
+  if (period === "quarterly") {
+    const qIndex = Math.floor(anchorMonth / 3);
+    const startM = qIndex * 3;
+    const endM = startM + 2;
+    const lastDay = new Date(anchorYear, endM + 1, 0).getDate();
+    return {
+      startIso: `${anchorYear}-${pad(startM + 1)}-01`,
+      endIso: `${anchorYear}-${pad(endM + 1)}-${pad(lastDay)}`,
+      label: `Q${qIndex + 1} ${anchorYear} (${monthNamesShort[startM]}–${monthNamesShort[endM]})`,
+      months: [
+        { year: anchorYear, month: startM },
+        { year: anchorYear, month: startM + 1 },
+        { year: anchorYear, month: startM + 2 }
+      ]
+    };
+  }
+
+  if (period === "custom") {
+    let from = customFrom || "2026-04-01";
+    let to = customTo || "2026-12-04";
+    if (from > to) {
+      const tmp = from;
+      from = to;
+      to = tmp;
+    }
+    const [sy, sm] = from.split("-").map(Number);
+    const [ey, em] = to.split("-").map(Number);
+    const months = [];
+    let cy = sy;
+    let cm = sm - 1;
+    let guard = 0;
+    while ((cy < ey || (cy === ey && cm <= em - 1)) && guard < 36) {
+      months.push({ year: cy, month: cm });
+      cm += 1;
+      if (cm > 11) {
+        cm = 0;
+        cy += 1;
+      }
+      guard++;
+    }
+    return {
+      startIso: from,
+      endIso: to,
+      label: "Custom Date Range",
+      months
+    };
+  }
+
+  // Default: Yearly PNL (JAN .. DEC)
+  const months = [];
+  for (let m = 0; m < 12; m++) {
+    months.push({ year: anchorYear, month: m });
+  }
+  return {
+    startIso: `${anchorYear}-01-01`,
+    endIso: `${anchorYear}-12-31`,
+    label: `Year ${anchorYear}`,
+    months
+  };
+}
+
+function setPnlPeriodShell(period) {
+  pnlAnalysisState.period = ["monthly", "quarterly", "yearly", "custom"].includes(period) ? period : "yearly";
+
+  document.querySelectorAll(".pnl-period-btn").forEach(btn => {
+    btn.classList.toggle("active", btn.getAttribute("data-period") === pnlAnalysisState.period);
+  });
+
+  const customWrap = document.getElementById("pnlCustomDateWrap");
+  const stepWrap = document.getElementById("pnlStepControls");
+  if (customWrap) {
+    customWrap.style.display = pnlAnalysisState.period === "custom" ? "flex" : "none";
+  }
+  if (stepWrap) {
+    stepWrap.style.display = pnlAnalysisState.period === "custom" ? "none" : "inline-flex";
+  }
+  renderPnlAnalysisPage();
+}
+
+function shiftPnlPeriod(delta) {
+  const step = delta >= 0 ? 1 : -1;
+  if (pnlAnalysisState.period === "yearly") {
+    pnlAnalysisState.anchorYear += step;
+  } else if (pnlAnalysisState.period === "quarterly") {
+    let totalM = pnlAnalysisState.anchorYear * 12 + pnlAnalysisState.anchorMonth + step * 3;
+    pnlAnalysisState.anchorYear = Math.floor(totalM / 12);
+    pnlAnalysisState.anchorMonth = ((totalM % 12) + 12) % 12;
+  } else if (pnlAnalysisState.period === "monthly") {
+    let totalM = pnlAnalysisState.anchorYear * 12 + pnlAnalysisState.anchorMonth + step;
+    pnlAnalysisState.anchorYear = Math.floor(totalM / 12);
+    pnlAnalysisState.anchorMonth = ((totalM % 12) + 12) % 12;
+  }
+  renderPnlAnalysisPage();
+}
+
+function applyCustomPnlRange() {
+  const fromEl = document.getElementById("pnlDateFrom");
+  const toEl = document.getElementById("pnlDateTo");
+  const fromVal = fromEl ? fromEl.value : "";
+  const toVal = toEl ? toEl.value : "";
+  if (!fromVal || !toVal) {
+    showToast("⚠️ Please select both From and To dates.");
+    return;
+  }
+  if (fromVal > toVal) {
+    pnlAnalysisState.customFrom = toVal;
+    pnlAnalysisState.customTo = fromVal;
+    if (fromEl) fromEl.value = pnlAnalysisState.customFrom;
+    if (toEl) toEl.value = pnlAnalysisState.customTo;
+  } else {
+    pnlAnalysisState.customFrom = fromVal;
+    pnlAnalysisState.customTo = toVal;
+  }
+  pnlAnalysisState.period = "custom";
+  renderPnlAnalysisPage();
+}
+
+function formatSignedInr(val) {
+  const rounded = Math.round(val || 0);
+  if (rounded > 0) return `+₹${rounded.toLocaleString("en-IN")}`;
+  if (rounded < 0) return `-₹${Math.abs(rounded).toLocaleString("en-IN")}`;
+  return "₹0";
+}
+
+function showPnlHeatmapTooltip(cell, event) {
+  const tip = document.getElementById("pnlHeatmapTooltip");
+  if (!tip || !cell) return;
+  const text = cell.getAttribute("data-tooltip");
+  if (!text) return;
+  tip.textContent = text;
+  tip.style.display = "block";
+  const rect = cell.getBoundingClientRect();
+  const left = Math.min(window.innerWidth - tip.offsetWidth - 12, Math.max(12, rect.left + rect.width / 2 - tip.offsetWidth / 2));
+  const top = Math.max(8, rect.top - tip.offsetHeight - 8);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function hidePnlHeatmapTooltip() {
+  const tip = document.getElementById("pnlHeatmapTooltip");
+  if (tip) tip.style.display = "none";
+}
+
+function renderPnlAnalysisPage() {
+  const gridEl = document.getElementById("pnlHeatmapGrid");
+  if (!gridEl) return;
+
+  const bounds = computePnlDateBounds();
+  const rangeBadge = document.getElementById("pnlActiveRangeBadge");
   const periodLabel = document.getElementById("pnlSelectedPeriodLabel");
-  if (periodLabel) {
-    periodLabel.textContent = labels[period] || labels.monthly;
+  if (rangeBadge) rangeBadge.textContent = `🕒 ${bounds.startIso} to ${bounds.endIso}`;
+  if (periodLabel) periodLabel.textContent = bounds.label;
+
+  const allTrades = getNormalizedPnlTrades();
+  const rangeTrades = allTrades
+    .filter(t => t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso)
+    .sort((a, b) => (a.isoDate < b.isoDate ? 1 : -1));
+
+  // Aggregate daily P&L inside selected range
+  const dailyMap = {};
+  let totalProfit = 0;
+  let totalLoss = 0;
+  let realisedPnl = 0;
+  let unrealisedPnl = 0;
+
+  rangeTrades.forEach(t => {
+    if (!dailyMap[t.isoDate]) {
+      dailyMap[t.isoDate] = { pnl: 0, count: 0 };
+    }
+    dailyMap[t.isoDate].pnl += t.pnl;
+    dailyMap[t.isoDate].count += 1;
+
+    if (t.pnl > 0) totalProfit += t.pnl;
+    else if (t.pnl < 0) totalLoss += t.pnl;
+
+    if (t.status === "LIVE" || t.status === "OPEN") {
+      unrealisedPnl += t.pnl;
+    } else {
+      realisedPnl += t.pnl;
+    }
+  });
+
+  const netPnl = totalProfit + totalLoss;
+  let profitDays = 0;
+  let lossDays = 0;
+  let maxAbsDaily = 1;
+  Object.keys(dailyMap).forEach(k => {
+    const val = dailyMap[k].pnl;
+    if (val > 0) profitDays++;
+    else if (val < 0) lossDays++;
+    if (Math.abs(val) > maxAbsDaily) maxAbsDaily = Math.abs(val);
+  });
+
+  // Update 3 Top Metric Cards
+  const cardProfit = document.getElementById("pnlCardTotalProfit");
+  const cardLoss = document.getElementById("pnlCardTotalLoss");
+  const cardNet = document.getElementById("pnlCardNetPnl");
+  const cardNetSub = document.getElementById("pnlCardNetSubtext");
+
+  if (cardProfit) cardProfit.textContent = `+₹${Math.round(totalProfit).toLocaleString("en-IN")}`;
+  if (cardLoss) cardLoss.textContent = totalLoss < 0 ? `-₹${Math.abs(Math.round(totalLoss)).toLocaleString("en-IN")}` : "₹0";
+  if (cardNet) {
+    cardNet.textContent = formatSignedInr(netPnl);
+    cardNet.style.color = netPnl > 0 ? "#16a34a" : (netPnl < 0 ? "#dc2626" : "#0f172a");
+  }
+  if (cardNetSub) cardNetSub.textContent = `${bounds.label} (${rangeTrades.length} trades)`;
+
+  // Update Bottom Summary Strip (Zerodha-style bar)
+  const setStrip = (id, val, colorBySign) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = formatSignedInr(val);
+    el.className = "pnl-strip-val";
+    if (colorBySign) {
+      if (val > 0) el.classList.add("profit");
+      else if (val < 0) el.classList.add("loss");
+    }
+  };
+  setStrip("stripRealisedPnl", realisedPnl, true);
+  setStrip("stripNetRealisedPnl", realisedPnl, true);
+  setStrip("stripUnrealisedPnl", unrealisedPnl, true);
+  const pCntEl = document.getElementById("stripProfitCount");
+  const lCntEl = document.getElementById("stripLossCount");
+  if (pCntEl) pCntEl.textContent = `${profitDays} Days`;
+  if (lCntEl) lCntEl.textContent = `${lossDays} Days`;
+
+  // Render Monthly Calendar Blocks
+  const monthLabels = ["JAN", "FEB", "MAR", "APR", "MAY", "JUNE", "JULY", "AUG", "SEPT", "OCT", "NOV", "DEC"];
+  const monthNamesShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const pad = n => String(n).padStart(2, "0");
+
+  gridEl.innerHTML = bounds.months.map(({ year, month }) => {
+    const firstDay = new Date(year, month, 1);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const startOffset = (firstDay.getDay() + 6) % 7; // Monday = 0 .. Sunday = 6
+
+    let cellsHtml = "";
+    for (let s = 0; s < startOffset; s++) {
+      cellsHtml += `<span class="pnl-cell spacer"></span>`;
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${pad(month + 1)}-${pad(d)}`;
+      const inRange = iso >= bounds.startIso && iso <= bounds.endIso;
+      const prettyDate = `${monthNamesShort[month]} ${d}, ${year}`;
+
+      if (!inRange) {
+        cellsHtml += `<span class="pnl-cell lvl-outside"></span>`;
+        continue;
+      }
+
+      const dayInfo = dailyMap[iso];
+      let cls = "lvl-empty";
+      let tip = `No data on ${prettyDate}`;
+
+      if (dayInfo) {
+        const ratio = Math.abs(dayInfo.pnl) / maxAbsDaily;
+        if (dayInfo.pnl > 0) {
+          cls = ratio >= 0.66 ? "lvl-profit-high" : (ratio >= 0.3 ? "lvl-profit-med" : "lvl-profit-low");
+          tip = `${prettyDate}: ${formatSignedInr(dayInfo.pnl)} (${dayInfo.count} trade${dayInfo.count > 1 ? "s" : ""})`;
+        } else if (dayInfo.pnl < 0) {
+          cls = ratio >= 0.66 ? "lvl-loss-high" : (ratio >= 0.3 ? "lvl-loss-med" : "lvl-loss-low");
+          tip = `${prettyDate}: ${formatSignedInr(dayInfo.pnl)} (${dayInfo.count} trade${dayInfo.count > 1 ? "s" : ""})`;
+        } else {
+          cls = "lvl-even";
+          tip = `${prettyDate}: ₹0 (Breakeven)`;
+        }
+      }
+
+      cellsHtml += `<span class="pnl-cell interactive ${cls}" data-date="${iso}" data-tooltip="${tip}" onmouseenter="showPnlHeatmapTooltip(this, event)" onmouseleave="hidePnlHeatmapTooltip()"></span>`;
+    }
+
+    const mTitle = bounds.months.length > 12 ? `${monthLabels[month]} '${String(year).slice(-2)}` : monthLabels[month];
+    return `
+      <div class="pnl-month-block">
+        <div class="pnl-month-grid">${cellsHtml}</div>
+        <div class="pnl-month-label">${mTitle}</div>
+      </div>
+    `;
+  }).join("");
+
+  // Render Range Breakdown Table & Footer PNL
+  const tbody = document.getElementById("pnlRangeTableBody");
+  const tfoot = document.getElementById("pnlRangeTableFoot");
+  const countBadge = document.getElementById("pnlTableCountBadge");
+  if (countBadge) {
+    countBadge.textContent = `${rangeTrades.length} Trade${rangeTrades.length === 1 ? "" : "s"} in Range`;
+  }
+
+  if (tbody) {
+    if (rangeTrades.length === 0) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="6" style="text-align: center; padding: 32px 16px; color: #64748b;">
+            No trades recorded between <strong>${bounds.startIso}</strong> and <strong>${bounds.endIso}</strong>.
+          </td>
+        </tr>
+      `;
+    } else {
+      tbody.innerHTML = rangeTrades.map(t => {
+        const isPos = t.pnl > 0;
+        const isNeg = t.pnl < 0;
+        const pnlColor = isPos ? "#16a34a" : (isNeg ? "#dc2626" : "#475569");
+        const statusCls = (t.status === "LIVE" || t.status === "OPEN")
+          ? "background:#dcfce7; color:#166534;"
+          : "background:#f1f5f9; color:#475569;";
+        return `
+          <tr>
+            <td><strong>${t.isoDate}</strong></td>
+            <td>${t.tradeLabel}</td>
+            <td><strong>${t.symbol}</strong></td>
+            <td>${t.strategy}</td>
+            <td><span style="${statusCls} padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700;">${t.status}</span></td>
+            <td style="font-weight: 700; color: ${pnlColor};">${formatSignedInr(t.pnl)}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+  }
+
+  if (tfoot) {
+    const netColor = netPnl > 0 ? "#16a34a" : (netPnl < 0 ? "#dc2626" : "#0f172a");
+    tfoot.innerHTML = `
+      <tr style="background: #f8fafc; border-top: 2px solid #cbd5e1;">
+        <td colspan="5" style="text-align: right; font-weight: 700; color: #0f172a; padding: 12px 16px;">
+          Selected Range Total P&amp;L (${bounds.startIso} to ${bounds.endIso}):
+        </td>
+        <td style="font-size: 15px; font-weight: 800; color: ${netColor}; padding: 12px 16px;">
+          ${formatSignedInr(netPnl)}
+        </td>
+      </tr>
+    `;
   }
 }
 
@@ -2868,6 +3243,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderAuthUI();
   syncFrontendPlanCards();
   loadDashboardData();
+  renderPnlAnalysisPage();
   populateExpiryDropdown(currentOcSymbol);
   fetchNSEOptionChain();
   startRealtimeOptionChainTicks();
