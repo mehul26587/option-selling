@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261204-4">
-  <link rel="stylesheet" href="style.css?v=20261204-4">
+  <link rel="stylesheet" href="admin.css?v=20261204-5">
+  <link rel="stylesheet" href="style.css?v=20261204-5">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -302,16 +302,16 @@
             <input type="number" step="0.05" id="adminStrategySpot" value="25607.20" required>
           </div>
           <div class="admin-form-group">
-            <label>Leg 1: 25050 PE (SELL 6x) LTP</label>
-            <input type="number" step="0.05" id="adminLeg1Ltp" value="24.30" required>
+            <label>Leg 1 (Top): 25600 PE (BUY 1x) LTP</label>
+            <input type="number" step="0.05" id="adminLeg1Ltp" value="203.20" required>
           </div>
           <div class="admin-form-group">
             <label>Leg 2: 25350 PE (SELL 2x) LTP</label>
             <input type="number" step="0.05" id="adminLeg2Ltp" value="81.00" required>
           </div>
           <div class="admin-form-group">
-            <label>Leg 3: 25600 PE (BUY 2x) LTP</label>
-            <input type="number" step="0.05" id="adminLeg3Ltp" value="203.20" required>
+            <label>Leg 3: 25000 PE (SELL 3x) LTP</label>
+            <input type="number" step="0.05" id="adminLeg3Ltp" value="20.15" required>
           </div>
         </div>
       </div>
@@ -363,9 +363,9 @@
               <tr>
                 <th>Date / Stage</th>
                 <th>NIFTY Spot</th>
-                <th>25050 PE LTP</th>
-                <th>25350 PE LTP</th>
-                <th>25600 PE LTP</th>
+                <th>25600 PE (1L B)</th>
+                <th>25350 PE (2L S)</th>
+                <th>25000 PE (3L S)</th>
                 <th>Theta Gain</th>
                 <th>Cumulative P&L</th>
                 <th>Remark</th>
@@ -394,16 +394,16 @@
               <input type="number" step="0.05" id="newDaySpot" placeholder="25450.00" required>
             </div>
             <div class="admin-form-group">
-              <label>25050 PE LTP</label>
-              <input type="number" step="0.05" id="newDayLeg1" placeholder="12.00" required>
+              <label>25600 PE LTP (BUY 1L)</label>
+              <input type="number" step="0.05" id="newDayLeg1" placeholder="160.00" required>
             </div>
             <div class="admin-form-group">
-              <label>25350 PE LTP</label>
+              <label>25350 PE LTP (SELL 2L)</label>
               <input type="number" step="0.05" id="newDayLeg2" placeholder="45.00" required>
             </div>
             <div class="admin-form-group">
-              <label>25600 PE LTP</label>
-              <input type="number" step="0.05" id="newDayLeg3" placeholder="160.00" required>
+              <label>25000 PE LTP (SELL 3L)</label>
+              <input type="number" step="0.05" id="newDayLeg3" placeholder="12.00" required>
             </div>
             <div class="admin-form-group">
               <label>Theta Gain (₹)</label>
@@ -781,12 +781,12 @@
             <!-- 3 Strike Leg Items (Single Horizontal Lines) -->
             <div style="display: flex; flex-direction: column; gap: 8px;">
               
-              <!-- LEG 1 -->
-              <div id="legCard1" style="background: #fff; border: 1.5px solid #fca5a5; border-radius: 8px; padding: 8px 12px; display: grid; grid-template-columns: 64px 1.1fr 0.95fr 0.95fr 0.8fr 1fr 1fr 28px; gap: 8px; align-items: center;">
-                <span style="background: #fee2e2; color: #dc2626; font-size: 11px; font-weight: 600; padding: 4px 6px; border-radius: 4px; text-align: center;">LEG 1</span>
+              <!-- LEG 1 (TOP: BUY 1 LOT HIGHEST STRIKE) -->
+              <div id="legCard1" style="background: #fff; border: 1.5px solid #93c5fd; border-radius: 8px; padding: 8px 12px; display: grid; grid-template-columns: 74px 1.1fr 0.95fr 0.95fr 0.8fr 1fr 1fr 28px; gap: 8px; align-items: center;">
+                <span style="background: #dbeafe; color: #2563eb; font-size: 10.5px; font-weight: 700; padding: 4px 5px; border-radius: 4px; text-align: center;">LEG 1 (B)</span>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">STRIKE</label>
-                  <input type="number" id="leg1Strike" value="25050" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" id="leg1Strike" value="25600" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">TYPE</label>
@@ -797,29 +797,29 @@
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">ACTION</label>
-                  <select id="leg1Action" style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #dc2626; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
-                    <option value="S" selected>SELL (S)</option>
-                    <option value="B">BUY (B)</option>
+                  <select id="leg1Action" style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 600; color: #2563eb; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
+                    <option value="B" selected>BUY (B)</option>
+                    <option value="S">SELL (S)</option>
                   </select>
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">LOTS</label>
-                  <input type="number" id="leg1Lots" value="6" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 400; color: #334155; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" id="leg1Lots" value="1" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 400; color: #334155; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">ENTRY PRICE (₹)</label>
-                  <input type="number" step="0.05" id="leg1Entry" value="24.30" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; background: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" step="0.05" id="leg1Entry" value="236.85" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; background: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">CURRENT LTP (₹)</label>
-                  <input type="number" step="0.05" id="leg1LtpVal" value="24.30" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #2563eb; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" step="0.05" id="leg1LtpVal" value="203.20" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #2563eb; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <button type="button" onclick="clearLeg(1)" title="Clear Leg 1" style="border: none; background: none; color: #94a3b8; font-size: 15px; cursor: pointer;">✕</button>
               </div>
 
-              <!-- LEG 2 -->
-              <div id="legCard2" style="background: #fff; border: 1.5px solid #fed7aa; border-radius: 8px; padding: 8px 12px; display: grid; grid-template-columns: 64px 1.1fr 0.95fr 0.95fr 0.8fr 1fr 1fr 28px; gap: 8px; align-items: center;">
-                <span style="background: #ffedd5; color: #ea580c; font-size: 11px; font-weight: 600; padding: 4px 6px; border-radius: 4px; text-align: center;">LEG 2</span>
+              <!-- LEG 2 (MIDDLE: SELL 2 LOTS) -->
+              <div id="legCard2" style="background: #fff; border: 1.5px solid #fed7aa; border-radius: 8px; padding: 8px 12px; display: grid; grid-template-columns: 74px 1.1fr 0.95fr 0.95fr 0.8fr 1fr 1fr 28px; gap: 8px; align-items: center;">
+                <span style="background: #ffedd5; color: #ea580c; font-size: 10.5px; font-weight: 700; padding: 4px 5px; border-radius: 4px; text-align: center;">LEG 2 (S)</span>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">STRIKE</label>
                   <input type="number" id="leg2Strike" value="25350" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
@@ -833,7 +833,7 @@
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">ACTION</label>
-                  <select id="leg2Action" style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #dc2626; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
+                  <select id="leg2Action" style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 600; color: #dc2626; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
                     <option value="S" selected>SELL (S)</option>
                     <option value="B">BUY (B)</option>
                   </select>
@@ -844,7 +844,7 @@
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">ENTRY PRICE (₹)</label>
-                  <input type="number" step="0.05" id="leg2Entry" value="81.00" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; background: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" step="0.05" id="leg2Entry" value="120.75" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; background: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">CURRENT LTP (₹)</label>
@@ -853,12 +853,12 @@
                 <button type="button" onclick="clearLeg(2)" title="Clear Leg 2" style="border: none; background: none; color: #94a3b8; font-size: 15px; cursor: pointer;">✕</button>
               </div>
 
-              <!-- LEG 3 -->
-              <div id="legCard3" style="background: #fff; border: 1.5px solid #93c5fd; border-radius: 8px; padding: 8px 12px; display: grid; grid-template-columns: 64px 1.1fr 0.95fr 0.95fr 0.8fr 1fr 1fr 28px; gap: 8px; align-items: center;">
-                <span style="background: #dbeafe; color: #2563eb; font-size: 11px; font-weight: 600; padding: 4px 6px; border-radius: 4px; text-align: center;">LEG 3</span>
+              <!-- LEG 3 (BOTTOM: SELL 3 LOTS LOWEST STRIKE) -->
+              <div id="legCard3" style="background: #fff; border: 1.5px solid #fca5a5; border-radius: 8px; padding: 8px 12px; display: grid; grid-template-columns: 74px 1.1fr 0.95fr 0.95fr 0.8fr 1fr 1fr 28px; gap: 8px; align-items: center;">
+                <span style="background: #fee2e2; color: #dc2626; font-size: 10.5px; font-weight: 700; padding: 4px 5px; border-radius: 4px; text-align: center;">LEG 3 (S)</span>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">STRIKE</label>
-                  <input type="number" id="leg3Strike" value="25600" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" id="leg3Strike" value="25000" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">TYPE</label>
@@ -869,22 +869,22 @@
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">ACTION</label>
-                  <select id="leg3Action" style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #2563eb; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
-                    <option value="B" selected>BUY (B)</option>
-                    <option value="S">SELL (S)</option>
+                  <select id="leg3Action" style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 600; color: #dc2626; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
+                    <option value="S" selected>SELL (S)</option>
+                    <option value="B">BUY (B)</option>
                   </select>
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">LOTS</label>
-                  <input type="number" id="leg3Lots" value="2" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 400; color: #334155; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" id="leg3Lots" value="3" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 400; color: #334155; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">ENTRY PRICE (₹)</label>
-                  <input type="number" step="0.05" id="leg3Entry" value="203.20" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; background: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" step="0.05" id="leg3Entry" value="46.35" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #1e293b; background: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <div>
                   <label style="display: block; font-size: 10px; font-weight: 600; color: #64748b; margin-bottom: 2px;">CURRENT LTP (₹)</label>
-                  <input type="number" step="0.05" id="leg3LtpVal" value="203.20" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #2563eb; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; box-sizing: border-box;">
+                  <input type="number" step="0.05" id="leg3LtpVal" value="20.15" required style="width: 100%; padding: 5px 7px; font-size: 12.5px; font-weight: 500; color: #2563eb; background: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; box-sizing: border-box;">
                 </div>
                 <button type="button" onclick="clearLeg(3)" title="Clear Leg 3" style="border: none; background: none; color: #94a3b8; font-size: 15px; cursor: pointer;">✕</button>
               </div>
@@ -914,8 +914,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261204-4"></script>
-  <script src="script.js?v=20261204-4"></script>
-  <script src="admin.js?v=20261204-4"></script>
+  <script src="option-chain-engine.js?v=20261204-5"></script>
+  <script src="script.js?v=20261204-5"></script>
+  <script src="admin.js?v=20261204-5"></script>
 </body>
 </html>

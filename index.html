@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261204-4">
+  <link rel="stylesheet" href="style.css?v=20261204-5">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -354,8 +354,8 @@
           <span class="phase-stage-badge" id="liveTradeStatusPill">Live Sync Active</span>
         </div>
 
-        <!-- Live Trade / New Trade Section (Newest Admin Active Trades) -->
-        <div class="table-card" id="liveNewTradeSection" style="margin-bottom: 22px; border: 1.5px solid #86efac;">
+        <!-- Live Trade / New Trade Section (Newest Admin Active Trades - Screenshot 3-Row Basket Layout) -->
+        <div class="trade-history-basket-card" id="liveNewTradeSection" style="margin-top: 0; margin-bottom: 22px; border: 1.5px solid #86efac;">
           <div class="trade-filter-bar" style="background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%); border-bottom: 1px solid #bbf7d0;">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               <h3 style="font-size: 15.5px; font-weight: 700; color: #065f46; margin: 0;">🟢 Live Trade / New Trade</h3>
@@ -364,22 +364,27 @@
             <span id="liveNewTradeCountBadge" style="font-size: 12px; font-weight: 700; color: #047857;">0 Active Trades</span>
           </div>
           <div class="table-responsive">
-            <table class="custom-table">
+            <table class="trade-history-table">
               <thead>
                 <tr>
+                  <th style="width: 44px;">Sr.No</th>
+                  <th style="width: 68px;">Trade No</th>
                   <th>Trade ID</th>
-                  <th>Trading Symbol</th>
-                  <th>Trade Type &amp; Strikes</th>
-                  <th>Entry Price(s)</th>
-                  <th>Live LTP(s)</th>
-                  <th>Quantity (Lots)</th>
-                  <th>Entry Date &amp; Time</th>
-                  <th>Live P&amp;L</th>
-                  <th>Status</th>
+                  <th>Date</th>
+                  <th>Index</th>
+                  <th>Strategy</th>
+                  <th>Strikes</th>
+                  <th>CE/PE</th>
+                  <th>Action</th>
+                  <th>Entry</th>
+                  <th>LTP</th>
+                  <th>Net P&amp;L</th>
+                  <th style="width: 96px;">Total Profit</th>
+                  <th style="width: 82px;">Status</th>
                 </tr>
               </thead>
               <tbody id="liveNewTradeTableBody">
-                <!-- Populated dynamically from Admin LIVE trades -->
+                <!-- Populated dynamically from Admin LIVE trades (BUY -> 2L SELL -> 3L SELL) -->
               </tbody>
             </table>
           </div>
@@ -416,8 +421,8 @@
           </div>
         </div>
 
-        <!-- Section B: Trade History Table (Exact 10 Required Columns for Closed Trades) -->
-        <div class="table-card" style="margin-top: 20px;">
+        <!-- Section B: Trade History Table (3-Strike Basket Grouped Layout Matching Screenshot) -->
+        <div class="trade-history-basket-card" style="margin-top: 20px;">
           <div class="trade-filter-bar">
             <div style="display: flex; align-items: center; gap: 10px;">
               <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">B. Trade History Table</h3>
@@ -439,23 +444,27 @@
           </div>
 
           <div class="table-responsive">
-            <table class="custom-table">
+            <table class="trade-history-table">
               <thead>
                 <tr>
+                  <th style="width: 44px;">Sr.No</th>
+                  <th style="width: 68px;">Trade No</th>
                   <th>Trade ID</th>
-                  <th>Trading Symbol</th>
-                  <th>Trade Type</th>
-                  <th>Entry Price</th>
+                  <th>Date</th>
+                  <th>Index</th>
+                  <th>Strategy</th>
+                  <th>Strikes</th>
+                  <th>CE/PE</th>
+                  <th>Action</th>
+                  <th>Entry</th>
                   <th>Exit Price</th>
-                  <th>Quantity</th>
-                  <th>Entry Date &amp; Time</th>
-                  <th>Exit Date &amp; Time</th>
-                  <th>Profit/Loss</th>
-                  <th>Trade Status</th>
+                  <th>Net P&amp;L</th>
+                  <th style="width: 96px;">Total Profit</th>
+                  <th style="width: 88px;">Status</th>
                 </tr>
               </thead>
               <tbody id="tradeHistoryBodyShell">
-                <!-- Populated dynamically when trades close in Admin Panel -->
+                <!-- Populated dynamically when trades close in Admin Panel (BUY -> 2L SELL -> 3L SELL) -->
               </tbody>
             </table>
           </div>
@@ -752,7 +761,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261204-4"></script>
-  <script src="script.js?v=20261204-4"></script>
+  <script src="option-chain-engine.js?v=20261204-5"></script>
+  <script src="script.js?v=20261204-5"></script>
 </body>
 </html>

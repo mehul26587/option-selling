@@ -1082,9 +1082,9 @@ function loadMultiLegStrategyAdmin() {
           marginAvailable: "12,34,329"
         },
         legs: [
-          { id: "leg-1", action: "SELL", actionBadge: "S", instrument: "23rd Nov 25050 PE", lots: 6, avgPrice: 46.35, ltp: 24.30, booked: 0, unbooked: 8249, pnl: 8249 },
-          { id: "leg-2", action: "SELL", actionBadge: "S", instrument: "23rd Nov 25350 PE", lots: 2, avgPrice: 120.75, ltp: 81.00, booked: 0, unbooked: 4778, pnl: 4778 },
-          { id: "leg-3", action: "BUY", actionBadge: "B", instrument: "23rd Nov 25600 PE", lots: 2, avgPrice: 236.85, ltp: 203.20, booked: 0, unbooked: -3750, pnl: -3750 }
+          { id: "leg-1", action: "BUY", actionBadge: "B", instrument: "23rd Nov 25600 PE", lots: 1, avgPrice: 236.85, ltp: 203.20, booked: 0, unbooked: -2187, pnl: -2187 },
+          { id: "leg-2", action: "SELL", actionBadge: "S", instrument: "23rd Nov 25350 PE", lots: 2, avgPrice: 120.75, ltp: 81.00, booked: 0, unbooked: 5168, pnl: 5168 },
+          { id: "leg-3", action: "SELL", actionBadge: "S", instrument: "23rd Nov 25000 PE", lots: 3, avgPrice: 46.35, ltp: 20.15, booked: 0, unbooked: 5109, pnl: 5109 }
         ],
         dayByDayHistory: [
           { date: "19 Nov (Day 1)", niftySpot: 25400.00, leg1Ltp: 46.35, leg2Ltp: 120.75, leg3Ltp: 236.85, bookedPnl: 0, unbookedPnl: 2850, dayPnl: "+2,850", remark: "Entry Day" },
@@ -1114,10 +1114,12 @@ function loadMultiLegStrategyAdmin() {
 }
 
 function saveMultiLegStrategyLive() {
-  const spotVal = parseFloat(document.getElementById("adminStrategySpot").value) || 25436.55;
-  const leg1Val = parseFloat(document.getElementById("adminLeg1Ltp").value) || 24.30;
-  const leg2Val = parseFloat(document.getElementById("adminLeg2Ltp").value) || 81.00;
-  const leg3Val = parseFloat(document.getElementById("adminLeg3Ltp").value) || 203.20;
+  const spotVal = parseFloat(document.getElementById("adminStrategySpot").value) || 25607.20;
+  const legVals = [
+    parseFloat(document.getElementById("adminLeg1Ltp").value),
+    parseFloat(document.getElementById("adminLeg2Ltp").value),
+    parseFloat(document.getElementById("adminLeg3Ltp").value)
+  ];
 
   let strategies = [];
   try {
@@ -1128,42 +1130,51 @@ function saveMultiLegStrategyLive() {
   if (strategies.length > 0) {
     const strat = strategies[0];
     strat.underlyingPrice = spotVal;
+    const sym = strat.index || "NIFTY";
 
-    const leg1Pnl = Math.round((46.35 - leg1Val) * 25 * 6 * 2.5);
-    strat.legs[0].ltp = leg1Val;
-    strat.legs[0].unbooked = leg1Pnl;
-    strat.legs[0].pnl = leg1Pnl;
+    let totalUnbooked = 0;
+    (strat.legs || []).forEach((leg, i) => {
+      const nextLtp = !isNaN(legVals[i]) ? legVals[i] : leg.ltp;
+      leg.ltp = nextLtp;
+      if (window.OCEngine && typeof window.OCEngine.calcLegPnl === "function") {
+        leg.unbooked = window.OCEngine.calcLegPnl(sym, leg.avgPrice, nextLtp, leg.lots, leg.actionBadge || leg.action);
+      } else {
+        const isSell = String(leg.actionBadge || leg.action).toUpperCase().startsWith("S");
+        const diff = isSell ? (leg.avgPrice - nextLtp) : (nextLtp - leg.avgPrice);
+        leg.unbooked = Math.round(diff * (leg.lots || 1) * 65);
+      }
+      leg.pnl = leg.unbooked;
+      totalUnbooked += leg.unbooked;
+    });
 
-    const leg2Pnl = Math.round((120.75 - leg2Val) * 25 * 2 * 2.4);
-    strat.legs[1].ltp = leg2Val;
-    strat.legs[1].unbooked = leg2Pnl;
-    strat.legs[1].pnl = leg2Pnl;
-
-    const leg3Pnl = Math.round((leg3Val - 236.85) * 25 * 2 * 2.23);
-    strat.legs[2].ltp = leg3Val;
-    strat.legs[2].unbooked = leg3Pnl;
-    strat.legs[2].pnl = leg3Pnl;
-
-    strat.totalUnbooked = leg1Pnl + leg2Pnl + leg3Pnl;
-    strat.totalPnl = strat.totalBooked + strat.totalUnbooked;
+    strat.totalUnbooked = totalUnbooked;
+    strat.totalPnl = (strat.totalBooked || 0) + strat.totalUnbooked;
 
     localStorage.setItem("liveipo_multileg_strategies", JSON.stringify(strategies));
 
-    // Also sync to liveipo_multistrike_trades for Trade History table
+    // Also sync to liveipo_multistrike_trades for active Trade #1 dynamically
     try {
       const rawTrades = localStorage.getItem("liveipo_multistrike_trades");
       if (rawTrades) {
         const trades = JSON.parse(rawTrades);
         const activeTrade = trades.find(t => t.tradeNo === 1);
-        if (activeTrade && activeTrade.status === "LIVE") {
-          activeTrade.totalProfit = strat.totalPnl;
-          activeTrade.legs[0].ltp = leg1Val;
-          activeTrade.legs[0].netPnl = leg1Pnl;
-          activeTrade.legs[1].ltp = leg2Val;
-          activeTrade.legs[1].netPnl = leg2Pnl;
-          activeTrade.legs[2].ltp = leg3Val;
-          activeTrade.legs[2].netPnl = leg3Pnl;
+        if (activeTrade && activeTrade.status === "LIVE" && Array.isArray(activeTrade.legs)) {
+          let tradeTotal = 0;
+          activeTrade.legs.forEach((leg, i) => {
+            const nextLtp = !isNaN(legVals[i]) ? legVals[i] : leg.ltp;
+            leg.ltp = nextLtp;
+            if (window.OCEngine && typeof window.OCEngine.calcLegPnl === "function") {
+              leg.netPnl = window.OCEngine.calcLegPnl(activeTrade.index || sym, leg.entry, nextLtp, leg.lots, leg.action);
+            } else {
+              const isSell = String(leg.action || "").toUpperCase().startsWith("S");
+              const diff = isSell ? (leg.entry - nextLtp) : (nextLtp - leg.entry);
+              leg.netPnl = Math.round(diff * (leg.lots || 1) * 65);
+            }
+            tradeTotal += leg.netPnl;
+          });
+          activeTrade.totalProfit = tradeTotal;
           localStorage.setItem("liveipo_multistrike_trades", JSON.stringify(trades));
+          if (typeof syncTradesToCloudWorker === "function") syncTradesToCloudWorker(trades);
         }
       }
     } catch (err) {}
@@ -1312,35 +1323,37 @@ function handlePublishBasketTradeSubmit(e) {
   const expiry = document.getElementById("basketExpiry").value || "23-Nov-2026";
   const tradeDate = document.getElementById("basketTradeDate").value || new Date().toISOString().split("T")[0];
 
-  // Leg 1
-  const leg1 = {
-    strike: document.getElementById("leg1Strike").value,
-    type: document.getElementById("leg1Type").value,
-    action: document.getElementById("leg1Action").value,
-    lots: parseInt(document.getElementById("leg1Lots").value) || 6,
-    entry: parseFloat(document.getElementById("leg1Entry").value) || 0,
-    ltp: parseFloat(document.getElementById("leg1LtpVal").value) || 0
-  };
+  const rawLegs = [
+    {
+      strike: document.getElementById("leg1Strike").value,
+      type: document.getElementById("leg1Type").value,
+      action: document.getElementById("leg1Action").value,
+      lots: parseInt(document.getElementById("leg1Lots").value, 10) || 1,
+      entry: parseFloat(document.getElementById("leg1Entry").value) || 0,
+      ltp: parseFloat(document.getElementById("leg1LtpVal").value) || 0
+    },
+    {
+      strike: document.getElementById("leg2Strike").value,
+      type: document.getElementById("leg2Type").value,
+      action: document.getElementById("leg2Action").value,
+      lots: parseInt(document.getElementById("leg2Lots").value, 10) || 2,
+      entry: parseFloat(document.getElementById("leg2Entry").value) || 0,
+      ltp: parseFloat(document.getElementById("leg2LtpVal").value) || 0
+    },
+    {
+      strike: document.getElementById("leg3Strike").value,
+      type: document.getElementById("leg3Type").value,
+      action: document.getElementById("leg3Action").value,
+      lots: parseInt(document.getElementById("leg3Lots").value, 10) || 3,
+      entry: parseFloat(document.getElementById("leg3Entry").value) || 0,
+      ltp: parseFloat(document.getElementById("leg3LtpVal").value) || 0
+    }
+  ];
 
-  // Leg 2
-  const leg2 = {
-    strike: document.getElementById("leg2Strike").value,
-    type: document.getElementById("leg2Type").value,
-    action: document.getElementById("leg2Action").value,
-    lots: parseInt(document.getElementById("leg2Lots").value) || 2,
-    entry: parseFloat(document.getElementById("leg2Entry").value) || 0,
-    ltp: parseFloat(document.getElementById("leg2LtpVal").value) || 0
-  };
-
-  // Leg 3
-  const leg3 = {
-    strike: document.getElementById("leg3Strike").value,
-    type: document.getElementById("leg3Type").value,
-    action: document.getElementById("leg3Action").value,
-    lots: parseInt(document.getElementById("leg3Lots").value) || 2,
-    entry: parseFloat(document.getElementById("leg3Entry").value) || 0,
-    ltp: parseFloat(document.getElementById("leg3LtpVal").value) || 0
-  };
+  // Normalize display order: BUY (1L) at top -> SELL (2L) -> SELL (3L), High -> Low -> Low strike
+  const sortedRawLegs = (typeof sortBasketLegs === "function")
+    ? sortBasketLegs(rawLegs)
+    : rawLegs;
 
   // Load existing multi-strike trades
   let trades = [];
@@ -1362,9 +1375,6 @@ function handlePublishBasketTradeSubmit(e) {
   });
 
   const nextTradeNo = maxTradeNo + 1;
-  const sr1 = maxSrNo + 1;
-  const sr2 = maxSrNo + 2;
-  const sr3 = maxSrNo + 3;
 
   // Calculate initial net P&Ls using exact exchange lot sizes from OCEngine
   const calcPnl = (sym, leg) => {
@@ -1374,10 +1384,23 @@ function handlePublishBasketTradeSubmit(e) {
     const diff = leg.action === "S" ? (leg.entry - leg.ltp) : (leg.ltp - leg.entry);
     return Math.round(diff * (leg.lots || 1) * 65);
   };
-  const pnl1 = calcPnl(index, leg1);
-  const pnl2 = calcPnl(index, leg2);
-  const pnl3 = calcPnl(index, leg3);
-  const totalPnl = pnl1 + pnl2 + pnl3;
+
+  const formattedLegs = sortedRawLegs.map((leg, idx) => {
+    const sr = maxSrNo + idx + 1;
+    return {
+      srNo: sr,
+      tradeId: `TRD-${100 + sr}`,
+      strike: leg.strike,
+      type: leg.type,
+      action: leg.action,
+      entry: leg.entry,
+      ltp: leg.ltp,
+      lots: leg.lots,
+      netPnl: calcPnl(index, leg),
+      status: "LIVE"
+    };
+  });
+  const totalPnl = formattedLegs.reduce((sum, l) => sum + l.netPnl, 0);
 
   const nowIst = (typeof getISTNowParts === "function")
     ? getISTNowParts()
@@ -1394,44 +1417,7 @@ function handlePublishBasketTradeSubmit(e) {
     tradeName: tradeName,
     status: "LIVE",
     totalProfit: totalPnl,
-    legs: [
-      {
-        srNo: sr1,
-        tradeId: `TRD-${100 + sr1}`,
-        strike: leg1.strike,
-        type: leg1.type,
-        action: leg1.action,
-        entry: leg1.entry,
-        ltp: leg1.ltp,
-        lots: leg1.lots,
-        netPnl: pnl1,
-        status: "LIVE"
-      },
-      {
-        srNo: sr2,
-        tradeId: `TRD-${100 + sr2}`,
-        strike: leg2.strike,
-        type: leg2.type,
-        action: leg2.action,
-        entry: leg2.entry,
-        ltp: leg2.ltp,
-        lots: leg2.lots,
-        netPnl: pnl2,
-        status: "LIVE"
-      },
-      {
-        srNo: sr3,
-        tradeId: `TRD-${100 + sr3}`,
-        strike: leg3.strike,
-        type: leg3.type,
-        action: leg3.action,
-        entry: leg3.entry,
-        ltp: leg3.ltp,
-        lots: leg3.lots,
-        netPnl: pnl3,
-        status: "LIVE"
-      }
-    ]
+    legs: formattedLegs
   };
 
   // Prepend as top active trade
@@ -1446,30 +1432,20 @@ function handlePublishBasketTradeSubmit(e) {
     let strategies = [];
     const rawStrat = localStorage.getItem("liveipo_multileg_strategies");
     if (rawStrat) strategies = JSON.parse(rawStrat);
-    if (strategies.length > 0) {
+    if (strategies.length > 0 && strategies[0].legs) {
       strategies[0].expiry = expiry;
       strategies[0].index = index;
-      strategies[0].legs[0].instrument = `${expiry} ${leg1.strike} ${leg1.type}`;
-      strategies[0].legs[0].lots = leg1.lots;
-      strategies[0].legs[0].avgPrice = leg1.entry;
-      strategies[0].legs[0].ltp = leg1.ltp;
-      strategies[0].legs[0].unbooked = pnl1;
-      strategies[0].legs[0].pnl = pnl1;
-
-      strategies[0].legs[1].instrument = `${expiry} ${leg2.strike} ${leg2.type}`;
-      strategies[0].legs[1].lots = leg2.lots;
-      strategies[0].legs[1].avgPrice = leg2.entry;
-      strategies[0].legs[1].ltp = leg2.ltp;
-      strategies[0].legs[1].unbooked = pnl2;
-      strategies[0].legs[1].pnl = pnl2;
-
-      strategies[0].legs[2].instrument = `${expiry} ${leg3.strike} ${leg3.type}`;
-      strategies[0].legs[2].lots = leg3.lots;
-      strategies[0].legs[2].avgPrice = leg3.entry;
-      strategies[0].legs[2].ltp = leg3.ltp;
-      strategies[0].legs[2].unbooked = pnl3;
-      strategies[0].legs[2].pnl = pnl3;
-
+      formattedLegs.forEach((fLeg, i) => {
+        if (!strategies[0].legs[i]) return;
+        strategies[0].legs[i].action = fLeg.action === "B" ? "BUY" : "SELL";
+        strategies[0].legs[i].actionBadge = fLeg.action;
+        strategies[0].legs[i].instrument = `${expiry} ${fLeg.strike} ${fLeg.type}`;
+        strategies[0].legs[i].lots = fLeg.lots;
+        strategies[0].legs[i].avgPrice = fLeg.entry;
+        strategies[0].legs[i].ltp = fLeg.ltp;
+        strategies[0].legs[i].unbooked = fLeg.netPnl;
+        strategies[0].legs[i].pnl = fLeg.netPnl;
+      });
       strategies[0].totalUnbooked = totalPnl;
       strategies[0].totalPnl = totalPnl;
       localStorage.setItem("liveipo_multileg_strategies", JSON.stringify(strategies));
@@ -1478,6 +1454,8 @@ function handlePublishBasketTradeSubmit(e) {
 
   closePublishBasketTradeModal();
   renderMultiStrikeTradeHistoryTable();
+  if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
+  if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
   alert(`✓ Trade #${nextTradeNo} (${strategyName} - 3 Strikes) Published LIVE successfully!\nTotal Basket P&L: ₹${totalPnl.toLocaleString("en-IN")}`);
 }
 
@@ -1688,14 +1666,15 @@ function selectSensibullStrike(strike, type, action, ltp) {
 
   // If not already selected, find the first empty or default slot
   if (targetLeg === 0) {
-    if (!document.getElementById("leg1Strike").dataset.userModified) {
+    if (String(action || "").toUpperCase() === "B" && !document.getElementById("leg1Strike").dataset.userModified) {
       targetLeg = 1;
     } else if (!document.getElementById("leg2Strike").dataset.userModified) {
       targetLeg = 2;
     } else if (!document.getElementById("leg3Strike").dataset.userModified) {
       targetLeg = 3;
+    } else if (!document.getElementById("leg1Strike").dataset.userModified) {
+      targetLeg = 1;
     } else {
-      // If all 3 were chosen, cycle through 1 -> 2 -> 3
       window._lastTargetLeg = ((window._lastTargetLeg || 0) % 3) + 1;
       targetLeg = window._lastTargetLeg;
     }
@@ -1728,7 +1707,7 @@ function selectSensibullStrike(strike, type, action, ltp) {
   if (eEl) eEl.value = ltp.toFixed(2);
   if (lEl) lEl.value = ltp.toFixed(2);
   if (lotsEl && (!lotsEl.value || lotsEl.value == 0)) {
-    lotsEl.value = targetLeg === 1 ? 6 : 2;
+    lotsEl.value = targetLeg === 1 ? 1 : (targetLeg === 2 ? 2 : 3);
   }
 
   // Re-render table to show active button highlights
