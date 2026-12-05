@@ -437,6 +437,7 @@ export default {
         kvBound: Boolean(kv),
         authEnabled: Boolean(kv),
         paymentSyncEnabled: Boolean(kv),
+        subscriptionSyncEnabled: Boolean(kv),
         tradesSyncEnabled: Boolean(kv),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
@@ -725,18 +726,145 @@ export default {
       const invoiceId = String((body && body.invoiceId) || "");
       const newStatus = path === "/payments/approve" ? "PAID" : "REJECTED";
       const list = (await kv.get("payments_list", { type: "json" })) || [];
+      let approvedTarget = null;
       const next = list.map(p => {
         if (!p || p.invoiceId !== invoiceId) return p;
-        return {
+        const updated = {
           ...p,
           status: newStatus,
           confirmationMessage: body.confirmationMessage || p.confirmationMessage || "",
           newExpiryDate: body.newExpiryDate || p.newExpiryDate || "",
           confirmedAt: new Date().toISOString()
         };
+        if (newStatus === "PAID") approvedTarget = updated;
+        return updated;
       });
       await kv.put("payments_list", JSON.stringify(next));
+
+      // Bind verified subscription strictly to the buyer's Email ID
+      if (newStatus === "PAID" && approvedTarget && approvedTarget.userEmail) {
+        const buyerEmail = String(approvedTarget.userEmail).trim().toLowerCase();
+        const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+        const prevSub = (await kv.get(`sub_user:${buyerEmail}`, { type: "json" })) || {};
+        const subRecord = {
+          email: buyerEmail,
+          plan: approvedTarget.planName || prevSub.plan || "Basic Starter",
+          planId: approvedTarget.planId || prevSub.planId || "basic",
+          startDate: prevSub.startDate && prevSub.subscriptionVerified ? prevSub.startDate : istToday,
+          expiryDate: approvedTarget.newExpiryDate || body.newExpiryDate || prevSub.expiryDate || istToday,
+          subscriptionVerified: true,
+          verifiedInvoiceId: invoiceId,
+          verifiedAmount: Number(approvedTarget.amount || 0),
+          paymentMethod: approvedTarget.method || "UPI Verification",
+          status: "ACTIVE",
+          updatedAt: new Date().toISOString()
+        };
+        await kv.put(`sub_user:${buyerEmail}`, JSON.stringify(subRecord));
+      }
+
       return jsonResponse({ status: "ok", invoiceId, updatedStatus: newStatus });
+    }
+
+    // 6B. Email-Bound Subscription Status Verification & Admin Extension
+    if (request.method === "GET" && path === "/subscription/status") {
+      if (!kv) {
+        return jsonResponse({ status: "error", error: "Subscription storage (KV) is not bound." }, 501);
+      }
+      const email = String(url.searchParams.get("email") || "").trim().toLowerCase();
+      if (!email || !email.includes("@")) {
+        return jsonResponse({ status: "error", error: "Valid email query param required." }, 400);
+      }
+
+      const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+      let sub = await kv.get(`sub_user:${email}`, { type: "json" });
+      if (!sub) {
+        const list = (await kv.get("payments_list", { type: "json" })) || [];
+        const latestPaid = list.find(p => p && String(p.userEmail || "").toLowerCase() === email && String(p.status || "").toUpperCase() === "PAID");
+        if (latestPaid && latestPaid.newExpiryDate) {
+          sub = {
+            email,
+            plan: latestPaid.planName || "Subscribed Plan",
+            planId: latestPaid.planId || "basic",
+            startDate: latestPaid.date || istToday,
+            expiryDate: latestPaid.newExpiryDate,
+            subscriptionVerified: true,
+            verifiedInvoiceId: latestPaid.invoiceId,
+            verifiedAmount: Number(latestPaid.amount || 0),
+            paymentMethod: latestPaid.method || "Verified Payment",
+            status: "ACTIVE"
+          };
+          await kv.put(`sub_user:${email}`, JSON.stringify(sub));
+        }
+      }
+
+      if (!sub || !sub.subscriptionVerified || !sub.expiryDate) {
+        return jsonResponse({
+          status: "ok",
+          email,
+          subscription: {
+            mode: "FREE_USER",
+            isPremium: false,
+            plan: "Free Plan",
+            planId: "free",
+            startDate: "",
+            expiryDate: "",
+            subscriptionVerified: false,
+            status: "FREE"
+          }
+        }, 200, { "Cache-Control": "no-store" });
+      }
+
+      const isExpired = istToday > sub.expiryDate;
+      return jsonResponse({
+        status: "ok",
+        email,
+        subscription: {
+          mode: isExpired ? "EXPIRED_SUBSCRIBER" : "ACTIVE_SUBSCRIBER",
+          isPremium: !isExpired,
+          plan: sub.plan,
+          planId: sub.planId || "basic",
+          startDate: sub.startDate || "",
+          expiryDate: sub.expiryDate,
+          subscriptionVerified: true,
+          verifiedInvoiceId: sub.verifiedInvoiceId || "",
+          verifiedAmount: sub.verifiedAmount || 0,
+          paymentMethod: sub.paymentMethod || "",
+          status: isExpired ? "EXPIRED" : "ACTIVE"
+        }
+      }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (request.method === "POST" && path === "/subscription/extend") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const email = String((body && body.email) || "").trim().toLowerCase();
+      const expiryDate = String((body && body.expiryDate) || "").trim();
+      if (!email || !expiryDate) {
+        return jsonResponse({ status: "error", error: "email and expiryDate are required." }, 400);
+      }
+      const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+      const existing = (await kv.get(`sub_user:${email}`, { type: "json" })) || {};
+      const record = {
+        email,
+        plan: String((body && body.plan) || existing.plan || "Basic Starter"),
+        planId: String((body && body.planId) || existing.planId || "basic"),
+        startDate: String((body && body.startDate) || existing.startDate || istToday),
+        expiryDate,
+        subscriptionVerified: body.subscriptionVerified !== false,
+        verifiedInvoiceId: existing.verifiedInvoiceId || "ADMIN-EXTENDED",
+        paymentMethod: existing.paymentMethod || "Admin Verified",
+        status: istToday > expiryDate ? "EXPIRED" : "ACTIVE",
+        updatedAt: new Date().toISOString()
+      };
+      await kv.put(`sub_user:${email}`, JSON.stringify(record));
+      return jsonResponse({ status: "ok", email, subscription: record });
     }
 
     // 7. Published Multi-Strike Trades Sync (Admin Publish / Exit -> Live Frontend Trade History & PNL)

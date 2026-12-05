@@ -34,67 +34,173 @@ var BASE_NIFTY_CHAIN_SNAPSHOT = window.BASE_NIFTY_CHAIN_SNAPSHOT || {
 
 
 // ========================================================
-// ROLE & VIEW SIMULATOR FOR DUAL DASHBOARD ARCHITECTURE
+// STRICT EMAIL-BOUND USER ACCESS & SUBSCRIPTION RESOLVER
+// Modes: GUEST | FREE_USER | EXPIRED_SUBSCRIBER | ACTIVE_SUBSCRIBER
 // ========================================================
-function getSimulatedRole() {
-  return localStorage.getItem("liveipo_simulated_role") || "subscriber";
+function getTodayIstIso() {
+  const now = new Date();
+  const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+  const ist = new Date(utc + 5.5 * 3600000);
+  return ist.toISOString().split("T")[0];
 }
 
-function setSimulatedRole(role) {
-  localStorage.setItem("liveipo_simulated_role", role);
-  updateSimulatorButtons();
-  renderSensibullInterface("sensibullDashboardContainer");
-  renderSensibullInterface("sensibullTradeHistoryContainer");
-  renderMultiStrikeTradeHistoryTable();
-  if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
-  renderAuthUI();
-  
-  const label = role === "guest" ? "Public Guest (Locked Live Trades)" : role === "unsubscribed" ? "Logged In (No Subscription)" : "Active Premium Subscriber (Full Live Access)";
-  showToast(`Switched View to: ${label}`);
-}
-
-function updateSimulatorButtons() {
-  const currentRole = getSimulatedRole();
-  const bGuest = document.getElementById("btnRoleGuest");
-  const bUnsub = document.getElementById("btnRoleUnsubscribed");
-  const bSub = document.getElementById("btnRoleSubscriber");
-  
-  if (bGuest) bGuest.classList.toggle("active", currentRole === "guest");
-  if (bUnsub) bUnsub.classList.toggle("active", currentRole === "unsubscribed");
-  if (bSub) bSub.classList.toggle("active", currentRole === "subscriber");
-}
-
-function activateInstantTestPass() {
-  let user = getCurrentUser();
-  if (!user) {
-    user = {
-      id: "demo_trader_sub",
-      name: "Demo Premium Subscriber",
-      email: "subscriber@liveipo.in",
-      picture: "https://api.dicebear.com/7.x/bottts/svg?seed=VIPTrader"
+function getUserAccessContext() {
+  const user = typeof getCurrentUser === "function" ? getCurrentUser() : currentUser;
+  if (!user || !user.email) {
+    return {
+      mode: "GUEST",
+      isLoggedIn: false,
+      isPremium: false,
+      email: "",
+      name: "Guest User",
+      plan: "Guest",
+      planId: "free",
+      startDate: "--",
+      expiryDate: "--",
+      daysLeft: 0,
+      statusLabel: "Guest Mode",
+      pendingPayment: null,
+      latestPaidPayment: null,
+      payments: []
     };
-    localStorage.setItem("live_ipo_current_user", JSON.stringify(user));
   }
-  
-  const userData = {
-    email: user.email,
-    plan: "VIP Gold Access",
-    planId: "gold",
-    startDate: new Date().toISOString().split("T")[0],
-    expiryDate: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
-    status: "ACTIVE",
-    payments: [],
-    customNotes: []
+
+  const email = String(user.email).trim().toLowerCase();
+  const userData = getUserIsolatedData(email);
+  const payments = Array.isArray(userData.payments) ? userData.payments : [];
+  const paidPayments = payments.filter(p => String(p.status || "").toUpperCase() === "PAID");
+  const pendingPayment = payments.find(p => String(p.status || "").toUpperCase() === "PENDING_VERIFICATION") || null;
+  const todayIso = getTodayIstIso();
+
+  const hasVerifiedSub = Boolean(
+    userData.subscriptionVerified === true ||
+    (paidPayments.length > 0 && userData.expiryDate)
+  );
+  const expiryDate = String(userData.expiryDate || "").trim();
+
+  if (!hasVerifiedSub || !expiryDate || userData.planId === "free") {
+    return {
+      mode: "FREE_USER",
+      isLoggedIn: true,
+      isPremium: false,
+      email,
+      name: user.name || email.split("@")[0],
+      plan: "Free Plan",
+      planId: "free",
+      startDate: "--",
+      expiryDate: "--",
+      daysLeft: 0,
+      statusLabel: pendingPayment ? "Verification Pending" : "Free User",
+      pendingPayment,
+      latestPaidPayment: paidPayments[0] || null,
+      payments
+    };
+  }
+
+  const isExpired = todayIso > expiryDate;
+  if (isExpired) {
+    return {
+      mode: "EXPIRED_SUBSCRIBER",
+      isLoggedIn: true,
+      isPremium: false,
+      email,
+      name: user.name || email.split("@")[0],
+      plan: userData.plan || "Expired Plan",
+      planId: userData.planId || "basic",
+      startDate: userData.startDate || "--",
+      expiryDate,
+      daysLeft: 0,
+      statusLabel: "Expired",
+      pendingPayment,
+      latestPaidPayment: paidPayments[0] || null,
+      payments
+    };
+  }
+
+  const msDiff = new Date(`${expiryDate}T00:00:00`) - new Date(`${todayIso}T00:00:00`);
+  const daysLeft = Math.max(0, Math.round(msDiff / 86400000));
+  return {
+    mode: "ACTIVE_SUBSCRIBER",
+    isLoggedIn: true,
+    isPremium: true,
+    email,
+    name: user.name || email.split("@")[0],
+    plan: userData.plan || "Subscribed Plan",
+    planId: userData.planId || "basic",
+    startDate: userData.startDate || (paidPayments[0] && paidPayments[0].date) || todayIso,
+    expiryDate,
+    daysLeft,
+    statusLabel: daysLeft === 0 ? "Expires Today" : `${daysLeft} Days Left`,
+    pendingPayment,
+    latestPaidPayment: paidPayments[0] || null,
+    payments
   };
-  saveUserIsolatedData(user.email, userData);
-  localStorage.setItem("liveipo_simulated_role", "subscriber");
-  
-  renderAuthUI();
-  updateSimulatorButtons();
-  renderSensibullInterface("sensibullDashboardContainer");
-  renderSensibullInterface("sensibullTradeHistoryContainer");
-  renderMultiStrikeTradeHistoryTable();
-  showToast("✓ 30-Day VIP Premium Pass Activated! Full Live Terminal Unlocked.");
+}
+
+function getSimulatedRole() {
+  const ctx = getUserAccessContext();
+  if (ctx.isPremium) return "subscriber";
+  return ctx.isLoggedIn ? "unsubscribed" : "guest";
+}
+
+function openPremiumPromptModal() {
+  const ctx = getUserAccessContext();
+  if (ctx.isPremium) return;
+
+  const overlay = document.getElementById("premiumPromptModalOverlay");
+  const titleEl = document.getElementById("premiumPromptTitle");
+  const msgEl = document.getElementById("premiumPromptMessage");
+  const actionsEl = document.getElementById("premiumPromptActions");
+
+  if (!overlay || !msgEl || !actionsEl) {
+    if (ctx.mode === "GUEST") openAuthModal();
+    else switchTab("pricing");
+    return;
+  }
+
+  if (ctx.mode === "GUEST") {
+    if (titleEl) titleEl.textContent = "Login & Subscription Required";
+    msgEl.textContent = "To access premium features and exclusive content, please login and purchase a subscription.";
+    actionsEl.innerHTML = `
+      <button type="button" class="btn-select-plan" style="max-width: 190px; padding: 10px 16px;" onclick="closePremiumPromptModal(); openAuthModal();">🔐 Login / Sign Up</button>
+      <button type="button" class="btn-export" style="padding: 10px 16px; font-weight: 600;" onclick="closePremiumPromptModal(); switchTab('pricing');">💳 View Plans</button>
+    `;
+  } else if (ctx.mode === "EXPIRED_SUBSCRIBER") {
+    if (titleEl) titleEl.textContent = "Subscription Expired";
+    msgEl.textContent = `Your ${ctx.plan} membership (${ctx.email}) expired on ${ctx.expiryDate}. Free content remains active — renew to unlock premium features.`;
+    actionsEl.innerHTML = `
+      <button type="button" class="btn-select-plan" style="max-width: 220px; padding: 10px 18px;" onclick="closePremiumPromptModal(); switchTab('pricing');">🔄 Renew Subscription</button>
+    `;
+  } else {
+    if (titleEl) titleEl.textContent = "Subscription Required";
+    msgEl.textContent = ctx.pendingPayment
+      ? `Your payment (${ctx.pendingPayment.invoiceId}) for ${ctx.email} is currently Pending Verification. Premium features will unlock automatically once verified.`
+      : `You are signed in as ${ctx.email} (Free Account). Purchase a subscription plan to unlock premium live trades & downloads.`;
+    actionsEl.innerHTML = `
+      <button type="button" class="btn-select-plan" style="max-width: 220px; padding: 10px 18px;" onclick="closePremiumPromptModal(); switchTab('pricing');">💳 Buy Subscription</button>
+      <button type="button" class="btn-export" style="padding: 10px 16px; font-weight: 600;" onclick="closePremiumPromptModal(); switchTab('subscription');">👑 My Subscription</button>
+    `;
+  }
+
+  overlay.classList.add("active");
+}
+
+function closePremiumPromptModal() {
+  const overlay = document.getElementById("premiumPromptModalOverlay");
+  if (overlay) overlay.classList.remove("active");
+}
+
+function handleLockedFeatureClick() {
+  openPremiumPromptModal();
+}
+
+function handleProtectedCsvDownload() {
+  const ctx = getUserAccessContext();
+  if (!ctx.isPremium) {
+    openPremiumPromptModal();
+    return;
+  }
+  exportMultiStrikeTradesCSV();
 }
 
 /**
@@ -112,8 +218,10 @@ const AUTH_WORKER_URL = "https://optionselling.mehul26587.workers.dev";
 let currentAuthMode = "login";
 let _workerAuthEnabled = false;
 let _workerPaymentSyncEnabled = false;
+let _workerSubscriptionSyncEnabled = false;
 let _workerTradesSyncEnabled = false;
 let uploadedPaymentScreenshotDataUrl = "";
+window._pendingPlanAfterAuth = "";
 
 // Default Plans
 const PLANS = {
@@ -451,48 +559,123 @@ function getCurrentUser() {
 }
 
 function getUserIsolatedData(email) {
-  const key = `liveipo_user_${email}`;
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const key = `liveipo_user_${cleanEmail}`;
+  let data = null;
   const stored = localStorage.getItem(key);
   if (stored) {
     try {
-      return JSON.parse(stored);
+      data = JSON.parse(stored);
     } catch (e) {}
   }
-  const initial = {
-    email: email,
-    plan: "Free Trial",
-    planId: "free",
-    startDate: new Date().toISOString().split("T")[0],
-    expiryDate: new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0],
-    status: "ACTIVE",
-    payments: [],
-    customNotes: []
-  };
-  localStorage.setItem(key, JSON.stringify(initial));
-  return initial;
+
+  if (!data || typeof data !== "object") {
+    data = {
+      email: cleanEmail,
+      plan: "Free Plan",
+      planId: "free",
+      startDate: "",
+      expiryDate: "",
+      status: "FREE",
+      subscriptionVerified: false,
+      verifiedInvoiceId: "",
+      payments: [],
+      customNotes: []
+    };
+  }
+
+  if (!Array.isArray(data.payments)) data.payments = [];
+
+  // Reconcile verified payments from liveipo_payments_db for this exact Email ID
+  try {
+    const rawPay = localStorage.getItem("liveipo_payments_db");
+    if (rawPay) {
+      const allPayments = JSON.parse(rawPay);
+      if (Array.isArray(allPayments)) {
+        const myGlobalPayments = allPayments.filter(p => p && String(p.userEmail || "").trim().toLowerCase() === cleanEmail);
+        myGlobalPayments.forEach(gp => {
+          const idx = data.payments.findIndex(lp => lp.invoiceId === gp.invoiceId);
+          if (idx >= 0) data.payments[idx] = { ...data.payments[idx], ...gp };
+          else data.payments.unshift(gp);
+        });
+        const latestPaid = myGlobalPayments.find(p => String(p.status || "").toUpperCase() === "PAID");
+        if (latestPaid && latestPaid.newExpiryDate) {
+          if (!data.subscriptionVerified || !data.expiryDate || latestPaid.newExpiryDate >= data.expiryDate) {
+            data.subscriptionVerified = true;
+            data.verifiedInvoiceId = latestPaid.invoiceId;
+            data.plan = latestPaid.planName || data.plan;
+            data.planId = latestPaid.planId || (data.planId !== "free" ? data.planId : "basic");
+            data.startDate = data.startDate || latestPaid.date || getTodayIstIso();
+            data.expiryDate = latestPaid.newExpiryDate;
+            data.status = getTodayIstIso() > data.expiryDate ? "EXPIRED" : "ACTIVE";
+          }
+        }
+      }
+    }
+  } catch (e) {}
+
+  // Reconcile Admin-managed subscription record for this exact Email ID from liveipo_users_db
+  try {
+    const rawUsers = localStorage.getItem("liveipo_users_db");
+    if (rawUsers) {
+      const allUsers = JSON.parse(rawUsers);
+      const uRec = Array.isArray(allUsers)
+        ? allUsers.find(u => u && String(u.email || "").trim().toLowerCase() === cleanEmail)
+        : null;
+      if (uRec && uRec.subscriptionVerified && uRec.expiryDate) {
+        if (!data.expiryDate || uRec.expiryDate >= data.expiryDate) {
+          data.subscriptionVerified = true;
+          data.plan = uRec.plan || data.plan;
+          data.planId = uRec.planId || (uRec.plan !== "Free Plan" ? "basic" : "free");
+          data.startDate = uRec.startDate || data.startDate || getTodayIstIso();
+          data.expiryDate = uRec.expiryDate;
+          data.status = getTodayIstIso() > uRec.expiryDate ? "EXPIRED" : "ACTIVE";
+        }
+      }
+    }
+  } catch (e) {}
+
+  // Strip unverified legacy "Free Trial" auto-unlocks so Free Accounts remain strictly FREE
+  const hasAnyPaid = data.payments.some(p => String(p.status || "").toUpperCase() === "PAID");
+  if ((data.plan === "Free Trial" || data.planId === "free") && !data.subscriptionVerified && !hasAnyPaid) {
+    data.plan = "Free Plan";
+    data.planId = "free";
+    data.startDate = "";
+    data.expiryDate = "";
+    data.status = "FREE";
+    data.subscriptionVerified = false;
+  }
+
+  localStorage.setItem(key, JSON.stringify(data));
+  return data;
 }
 
 function saveUserIsolatedData(email, data) {
-  localStorage.setItem(`liveipo_user_${email}`, JSON.stringify(data));
-  syncUserToGlobalDB(email, data);
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  localStorage.setItem(`liveipo_user_${cleanEmail}`, JSON.stringify(data));
+  syncUserToGlobalDB(cleanEmail, data);
 }
 
 function syncUserToGlobalDB(email, data) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
   let db = [];
   try {
     const raw = localStorage.getItem("liveipo_users_db");
     if (raw) db = JSON.parse(raw);
   } catch (e) {}
 
-  const idx = db.findIndex(u => u.email === email);
+  const idx = db.findIndex(u => String(u.email || "").trim().toLowerCase() === cleanEmail);
   const userInfo = {
-    email: email,
-    name: currentUser ? currentUser.name : email.split("@")[0],
+    email: cleanEmail,
+    name: currentUser ? currentUser.name : cleanEmail.split("@")[0],
     picture: currentUser ? currentUser.picture : "",
-    provider: (currentUser && currentUser.provider) || detectAuthProvider(email),
-    plan: data.plan,
-    expiryDate: data.expiryDate,
-    status: data.status,
+    provider: (currentUser && currentUser.provider) || detectAuthProvider(cleanEmail),
+    plan: data.plan || "Free Plan",
+    planId: data.planId || "free",
+    startDate: data.startDate || "",
+    expiryDate: data.expiryDate || "",
+    subscriptionVerified: Boolean(data.subscriptionVerified),
+    status: data.status || "FREE",
     lastActive: new Date().toISOString()
   };
 
@@ -556,9 +739,47 @@ async function checkWorkerAuthSupport() {
       _workerPaymentSyncEnabled = true;
       syncUserPaymentsFromCloud();
     }
+    if (data && (data.subscriptionSyncEnabled === true || data.paymentSyncEnabled === true)) {
+      _workerSubscriptionSyncEnabled = true;
+      syncUserSubscriptionFromCloud();
+    }
     if (data && data.tradesSyncEnabled === true) {
       _workerTradesSyncEnabled = true;
       syncPublishedTradesFromCloud();
+    }
+  } catch (e) {}
+}
+
+async function syncUserSubscriptionFromCloud() {
+  const user = getCurrentUser();
+  if (!user || !user.email || !_workerSubscriptionSyncEnabled) return;
+  try {
+    const email = String(user.email).trim().toLowerCase();
+    const res = await fetch(`${AUTH_WORKER_URL}/subscription/status?email=${encodeURIComponent(email)}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (!json || json.status !== "ok" || !json.subscription) return;
+
+    const sub = json.subscription;
+    const userData = getUserIsolatedData(email);
+    if (sub.subscriptionVerified && sub.expiryDate) {
+      const changed =
+        !userData.subscriptionVerified ||
+        userData.expiryDate !== sub.expiryDate ||
+        userData.plan !== sub.plan ||
+        userData.status !== sub.status;
+      if (changed) {
+        userData.subscriptionVerified = true;
+        userData.plan = sub.plan || userData.plan;
+        userData.planId = sub.planId || "basic";
+        userData.startDate = sub.startDate || userData.startDate || getTodayIstIso();
+        userData.expiryDate = sub.expiryDate;
+        userData.verifiedInvoiceId = sub.verifiedInvoiceId || userData.verifiedInvoiceId || "";
+        userData.status = sub.status || (sub.isPremium ? "ACTIVE" : "EXPIRED");
+        saveUserIsolatedData(email, userData);
+        renderAuthUI();
+        loadDashboardData();
+      }
     }
   } catch (e) {}
 }
@@ -605,30 +826,43 @@ async function syncUserPaymentsFromCloud() {
         changed = true;
       }
       if (cloudP.status === "PAID" && cloudP.newExpiryDate) {
-        if (!userData.expiryDate || cloudP.newExpiryDate > userData.expiryDate) {
+        if (!userData.expiryDate || cloudP.newExpiryDate >= userData.expiryDate || !userData.subscriptionVerified) {
+          userData.subscriptionVerified = true;
+          userData.verifiedInvoiceId = cloudP.invoiceId || userData.verifiedInvoiceId || "";
+          userData.startDate = userData.startDate || cloudP.date || getTodayIstIso();
           userData.expiryDate = cloudP.newExpiryDate;
           userData.plan = cloudP.planName || userData.plan;
-          userData.status = "ACTIVE";
+          userData.planId = cloudP.planId || (userData.planId !== "free" ? userData.planId : "basic");
+          userData.status = getTodayIstIso() > cloudP.newExpiryDate ? "EXPIRED" : "ACTIVE";
           changed = true;
         }
       }
     });
     if (changed) {
       saveUserIsolatedData(user.email, userData);
+      renderAuthUI();
       loadDashboardData();
     }
   } catch (e) {}
 }
 
 function completeAuthSession(userObj, welcomeMessage) {
-  currentUser = userObj;
+  currentUser = { ...userObj, email: String(userObj.email || "").trim().toLowerCase() };
   localStorage.setItem("live_ipo_current_user", JSON.stringify(currentUser));
   const isoData = getUserIsolatedData(currentUser.email);
   syncUserToGlobalDB(currentUser.email, isoData);
   closeAuthModal();
   renderAuthUI();
   loadDashboardData();
+  if (_workerPaymentSyncEnabled) syncUserPaymentsFromCloud();
+  if (_workerSubscriptionSyncEnabled) syncUserSubscriptionFromCloud();
   showToast(welcomeMessage || `✓ Welcome ${currentUser.name}! Logged in via ${currentUser.provider || "Email"}.`);
+
+  if (window._pendingPlanAfterAuth) {
+    const planKeyToOpen = window._pendingPlanAfterAuth;
+    window._pendingPlanAfterAuth = "";
+    setTimeout(() => startPlanSubscription(planKeyToOpen), 150);
+  }
 }
 
 // Google Sign-In Callback Handler
@@ -895,23 +1129,51 @@ function logoutUser() {
 
 function renderAuthUI() {
   currentUser = getCurrentUser();
+  const ctx = getUserAccessContext();
   const loginBtn = document.getElementById("headerLoginBtn");
   const userProfile = document.getElementById("headerUserProfile");
   const sidebarUser = document.getElementById("sidebarUserWidget");
+  const accessPill = document.getElementById("userAccessPill");
 
-  if (currentUser) {
+  if (currentUser && ctx.isLoggedIn) {
     if (loginBtn) loginBtn.style.display = "none";
     if (userProfile) {
       userProfile.style.display = "flex";
       document.getElementById("userAvatarImg").src = currentUser.picture || "https://api.dicebear.com/7.x/bottts/svg?seed=" + encodeURIComponent(currentUser.name);
-      document.getElementById("userNameText").textContent = currentUser.name;
+      document.getElementById("userNameText").textContent = ctx.name;
+      const emailEl = document.getElementById("userEmailText");
+      if (emailEl) emailEl.textContent = ctx.email;
+      if (accessPill) {
+        if (ctx.mode === "ACTIVE_SUBSCRIBER") {
+          accessPill.textContent = `👑 ${ctx.plan}`;
+          accessPill.style.background = "#dcfce7";
+          accessPill.style.color = "#15803d";
+          accessPill.style.borderColor = "#86efac";
+        } else if (ctx.mode === "EXPIRED_SUBSCRIBER") {
+          accessPill.textContent = "⚠️ Expired";
+          accessPill.style.background = "#fee2e2";
+          accessPill.style.color = "#dc2626";
+          accessPill.style.borderColor = "#fca5a5";
+        } else {
+          accessPill.textContent = ctx.pendingPayment ? "⏳ Pending Verification" : "Free User";
+          accessPill.style.background = ctx.pendingPayment ? "#fef3c7" : "#f1f5f9";
+          accessPill.style.color = ctx.pendingPayment ? "#92400e" : "#475569";
+          accessPill.style.borderColor = ctx.pendingPayment ? "#fcd34d" : "#cbd5e1";
+        }
+      }
     }
     if (sidebarUser) {
       sidebarUser.style.display = "flex";
       document.getElementById("sidebarAvatarImg").src = currentUser.picture || "https://api.dicebear.com/7.x/bottts/svg?seed=" + encodeURIComponent(currentUser.name);
-      document.getElementById("sidebarUserName").textContent = currentUser.name;
-      const userData = getUserIsolatedData(currentUser.email);
-      document.getElementById("sidebarUserPlan").textContent = userData.plan;
+      document.getElementById("sidebarUserName").textContent = ctx.name;
+      const sEmail = document.getElementById("sidebarUserEmail");
+      if (sEmail) sEmail.textContent = ctx.email;
+      const sPlan = document.getElementById("sidebarUserPlan");
+      if (sPlan) {
+        sPlan.textContent = ctx.mode === "ACTIVE_SUBSCRIBER"
+          ? `${ctx.plan} (${ctx.daysLeft}d Left)`
+          : (ctx.mode === "EXPIRED_SUBSCRIBER" ? `${ctx.plan} • EXPIRED` : "Free Account");
+      }
     }
   } else {
     if (loginBtn) loginBtn.style.display = "flex";
@@ -951,11 +1213,21 @@ function renderSensibullInterface(containerId) {
   if (!strategies || strategies.length === 0) return;
 
   const strat = strategies[0]; // Active 3-Leg Ratio Put Spread
-  const role = getSimulatedRole();
-  const isSubscriber = role === "subscriber";
+  const ctx = getUserAccessContext();
+  const isSubscriber = ctx.isPremium;
 
-  // IF NOT A SUBSCRIBER (GUEST OR UNSUBSCRIBED): RENDER SHOWCASE & LOCKED TEASER
+  // IF NOT AN ACTIVE SUBSCRIBER: RENDER SHOWCASE & LOCKED TEASER WITHOUT LEAKING STRIKE DETAILS
   if (!isSubscriber) {
+    const lockMsg = ctx.mode === "GUEST"
+      ? "To access premium features and exclusive content, please login and purchase a subscription."
+      : (ctx.mode === "EXPIRED_SUBSCRIBER"
+          ? `Your ${ctx.plan} membership (${ctx.email}) expired on ${ctx.expiryDate}. Renew your subscription to restore premium live access.`
+          : `You are signed in as ${ctx.email} (Free Account). Buy a subscription to unlock live active strategies and premium downloads.`);
+    const lockButtons = ctx.mode === "GUEST"
+      ? `<button class="btn-unlock-gold" onclick="openAuthModal()">🔐 Login / Sign Up</button>
+         <button class="btn-test-pass" onclick="switchTab('pricing')">👑 View Plans &amp; Pricing</button>`
+      : `<button class="btn-unlock-gold" onclick="switchTab('pricing')">${ctx.mode === "EXPIRED_SUBSCRIBER" ? "🔄 Renew Subscription" : "💳 Buy Subscription"}</button>`;
+
     container.innerHTML = `
       <!-- Master Trader Verified Showcase -->
       <div class="master-showcase-panel">
@@ -964,56 +1236,26 @@ function renderSensibullInterface(containerId) {
             <h2>🏆 Master Option Seller Verified Track Record</h2>
             <p>Non-directional multi-strike option selling strategies with automated theta decay management & Greeks hedging.</p>
           </div>
-          <span class="verified-master-badge">✓ SEBI COMPLIANT RULES & 100% TRANSPARENT</span>
-        </div>
-
-        <div class="showcase-kpi-grid">
-          <div class="showcase-kpi-card">
-            <span class="showcase-kpi-lbl">Total Executed Trades</span>
-            <div class="showcase-kpi-val">142+ Baskets</div>
-            <span class="showcase-kpi-sub">Multi-Strike Strategies</span>
-          </div>
-          <div class="showcase-kpi-card">
-            <span class="showcase-kpi-lbl">Verified Win Rate</span>
-            <div class="showcase-kpi-val green">89.4%</div>
-            <span class="showcase-kpi-sub">Target vs Stop Loss</span>
-          </div>
-          <div class="showcase-kpi-card">
-            <span class="showcase-kpi-lbl">Total Verified Net Profit</span>
-            <div class="showcase-kpi-val green">+₹8,45,200</div>
-            <span class="showcase-kpi-sub">Audited Track Record</span>
-          </div>
-          <div class="showcase-kpi-card">
-            <span class="showcase-kpi-lbl">Average Profit / Trade</span>
-            <div class="showcase-kpi-val green">+₹9,850</div>
-            <span class="showcase-kpi-sub">Per Single Basket</span>
-          </div>
-          <div class="showcase-kpi-card">
-            <span class="showcase-kpi-lbl">Max Drawdown</span>
-            <div class="showcase-kpi-val" style="color: #6366f1;">&lt; 3.8%</div>
-            <span class="showcase-kpi-sub">Strict Risk Defined</span>
-          </div>
+          <span class="verified-master-badge">✓ 100% VERIFIED REALISED PERFORMANCE</span>
         </div>
       </div>
 
       <!-- Locked Active 3-Strike Live Trade Teaser -->
       <div class="locked-live-trade-wrapper">
-        <!-- Blurred Sensibull Preview in Background -->
         <div class="locked-background-preview">
           <div class="sensibull-wrapper">
             <div class="sensibull-header-banner">
               <div class="sensibull-underlying">
-                <span class="underlying-badge">${strat.index} 25,436.55</span>
-                <span class="underlying-change">+0.83%</span>
+                <span class="underlying-badge">${strat.index} Live Strategy</span>
               </div>
               <span style="font-weight: 800; color: #10b981;">● LIVE IN MARKET (3 LEGS)</span>
             </div>
             <div class="sensibull-grid">
               <div class="sensibull-left">
                 <div class="legs-list">
-                  <div class="leg-card"><div class="leg-ident"><span class="leg-action-badge sell">SELL</span> 25,xxx PE (6 Lots)</div></div>
-                  <div class="leg-card"><div class="leg-ident"><span class="leg-action-badge sell">SELL</span> 25,xxx PE (2 Lots)</div></div>
-                  <div class="leg-card"><div class="leg-ident"><span class="leg-action-badge buy">BUY</span> 25,xxx PE (2 Lots)</div></div>
+                  <div class="leg-card"><div class="leg-ident"><span class="leg-action-badge buy">BUY</span> 🔒 Locked Strike</div></div>
+                  <div class="leg-card"><div class="leg-ident"><span class="leg-action-badge sell">SELL</span> 🔒 Locked Strike</div></div>
+                  <div class="leg-card"><div class="leg-ident"><span class="leg-action-badge sell">SELL</span> 🔒 Locked Strike</div></div>
                 </div>
               </div>
               <div class="sensibull-right">
@@ -1023,21 +1265,11 @@ function renderSensibullInterface(containerId) {
           </div>
         </div>
 
-        <!-- Frosted Overlay with Subscription CTA -->
         <div class="locked-overlay-content">
           <div class="locked-icon-badge">🔒</div>
-          <div class="locked-overlay-title">માસ્ટર ટ્રેડરનો લાઇવ 3-સ્ટ્રાઇક ટ્રેડ અત્યારે માર્કેટમાં એક્ટિવ છે!</div>
-          <div class="locked-overlay-desc">
-            લાઇવ સ્ટ્રાઇક પ્રાઇસ (25050 PE / 25350 PE / 25600 PE), એન્ટ્રી ભાવ, સ્ટોપ લોસ, રિયલ-ટાઇમ થીટા P&L અને ઇન્ટરેક્ટિવ Payoff Graph જોવા માટે પ્રીમિયમ સબ્સ્ક્રિપ્શન મેળવો અથવા ડેમો ટેસ્ટ પાસ એક્ટિવેટ કરો.
-          </div>
-          <div class="locked-cta-btns">
-            <button class="btn-unlock-gold" onclick="switchTab('pricing')">
-              👑 પ્રીમિયમ પ્લાન જુઓ અને અનલોક કરો
-            </button>
-            <button class="btn-test-pass" onclick="activateInstantTestPass()">
-              ⚡ 1-Click Instant VIP Access Pass
-            </button>
-          </div>
+          <div class="locked-overlay-title">${ctx.mode === "EXPIRED_SUBSCRIBER" ? "Your Subscription Has Expired" : "Live Multi-Strike Signals Are Locked"}</div>
+          <div class="locked-overlay-desc">${lockMsg}</div>
+          <div class="locked-cta-btns">${lockButtons}</div>
         </div>
       </div>
     `;
@@ -1415,68 +1647,162 @@ function refreshLivePrices() {
 // ==========================================
 function loadDashboardData() {
   const trades = getAllTrades();
-  let userData = null;
-  if (currentUser) {
-    userData = getUserIsolatedData(currentUser.email);
-  }
+  const ctx = getUserAccessContext();
+  const userData = ctx.isLoggedIn ? getUserIsolatedData(ctx.email) : null;
 
-  // Update Subscription Banner
+  // Legacy Banner spans (safe no-op if hidden/absent)
   const planNameSpan = document.getElementById("bannerPlanName");
   const expirySpan = document.getElementById("bannerExpiryDate");
   const daysLeftSpan = document.getElementById("bannerDaysLeft");
+  if (planNameSpan) planNameSpan.textContent = ctx.plan;
+  if (expirySpan) expirySpan.textContent = ctx.expiryDate;
+  if (daysLeftSpan) daysLeftSpan.textContent = ctx.statusLabel;
 
-  if (userData) {
-    if (planNameSpan) planNameSpan.textContent = userData.plan;
-    if (expirySpan) expirySpan.textContent = userData.expiryDate;
-    const diff = Math.ceil((new Date(userData.expiryDate) - new Date()) / 86400000);
-    if (daysLeftSpan) {
-      daysLeftSpan.textContent = diff > 0 ? `${diff} Days Left` : "Expired (Renew now)";
-    }
-  } else {
-    if (planNameSpan) planNameSpan.textContent = "Guest Mode";
-    if (expirySpan) expirySpan.textContent = "Sign in to activate";
-    if (daysLeftSpan) daysLeftSpan.textContent = "Login with Google";
+  // Compute Closed + Live metrics for Dashboard KPIs
+  const allBaskets = getMultiStrikeTrades();
+  const closedBaskets = allBaskets.filter(t => String(t.status || "").toUpperCase() !== "LIVE");
+  const liveBaskets = allBaskets.filter(t => String(t.status || "").toUpperCase() === "LIVE");
+  const closedPnlTotal = closedBaskets.reduce((s, t) => s + Math.round(t.totalProfit || 0), 0);
+  const closedWins = closedBaskets.filter(t => Math.round(t.totalProfit || 0) > 0).length;
+  const accuracyPct = closedBaskets.length > 0 ? Math.round((closedWins / closedBaskets.length) * 100) : 0;
+
+  const dashClosedEl = document.getElementById("dashClosedPnlVal");
+  if (dashClosedEl) {
+    dashClosedEl.textContent = formatSignedInr(closedPnlTotal);
+    dashClosedEl.style.color = closedPnlTotal >= 0 ? "#059669" : "#dc2626";
+  }
+  const dashLiveEl = document.getElementById("dashLiveSignalsVal");
+  if (dashLiveEl) dashLiveEl.textContent = String(liveBaskets.length);
+  const dashLiveSub = document.getElementById("dashLiveSignalsSub");
+  if (dashLiveSub) {
+    dashLiveSub.textContent = ctx.isPremium ? "Unlocked for your account" : "🔒 Login & subscription required";
+  }
+  const dashAccEl = document.getElementById("dashAccuracyVal");
+  if (dashAccEl) dashAccEl.textContent = `${accuracyPct}%`;
+
+  const dashPlanSlot = document.getElementById("dashPlanSlot");
+  const dashPlanSub = document.getElementById("dashPlanSubtext");
+  const dashBadge = document.getElementById("dashStageBadge");
+  if (dashPlanSlot) {
+    dashPlanSlot.textContent = ctx.plan;
+    dashPlanSlot.style.color = ctx.isPremium ? "#059669" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "#dc2626" : "#0f172a");
+  }
+  if (dashPlanSub) {
+    dashPlanSub.textContent = ctx.mode === "ACTIVE_SUBSCRIBER"
+      ? `Valid till ${ctx.expiryDate} (${ctx.daysLeft}d left)`
+      : (ctx.mode === "EXPIRED_SUBSCRIBER"
+          ? `Expired on ${ctx.expiryDate}`
+          : (ctx.mode === "FREE_USER" ? `${ctx.email} • Free Access` : "Login & subscribe to unlock"));
+  }
+  if (dashBadge) {
+    dashBadge.textContent = ctx.mode === "ACTIVE_SUBSCRIBER"
+      ? `Active: ${ctx.plan}`
+      : (ctx.mode === "EXPIRED_SUBSCRIBER"
+          ? "Expired Subscription"
+          : (ctx.mode === "FREE_USER" ? "Free User" : "Guest User"));
   }
 
-  // Calculate Metrics
-  let totalTrades = trades.length;
-  let totalProfit = 9276; // including active multi-leg basket
-  let winCount = 1;
-  let openTradesCount = 1;
+  renderDashboardAccessWidgets(ctx, liveBaskets.length);
 
-  trades.forEach(t => {
-    totalProfit += (t.pnl || 0);
-    if ((t.pnl || 0) > 0) winCount++;
-    if (t.status === "OPEN") openTradesCount++;
-  });
-
-  const winRate = totalTrades > 0 ? Math.round((winCount / totalTrades) * 100) : 0;
-
-  const totalPnlEl = document.getElementById("statTotalPnl");
-  const winRateEl = document.getElementById("statWinRate");
-  const totalTradesEl = document.getElementById("statTotalTrades");
-  const openTradesEl = document.getElementById("statOpenTrades");
-
-  if (totalPnlEl) {
-    totalPnlEl.textContent = `₹${totalProfit.toLocaleString("en-IN")}`;
-    totalPnlEl.className = totalProfit >= 0 ? "stat-value profit" : "stat-value loss";
-  }
-  if (winRateEl) winRateEl.textContent = `${winRate}%`;
-  if (totalTradesEl) totalTradesEl.textContent = totalTrades;
-  if (openTradesEl) openTradesEl.textContent = openTradesCount;
-
-  // Render Sensibull Interface on Dashboard
+  // Render legacy / Trade containers & Subscription tabs
   renderSensibullInterface("sensibullDashboardContainer");
-
-  // Render Sensibull Interface in Trade History
   renderSensibullInterface("sensibullTradeHistoryContainer");
-
-  // Render Trade Table
   renderTradeTable(trades);
-
-  // Render Subscription & Payments Tab
+  renderFrontendTradeHistoryPage();
+  renderPnlAnalysisPage();
   renderSubscriptionTab(userData);
   renderPaymentsTab(userData);
+}
+
+function renderDashboardAccessWidgets(ctx, liveCount) {
+  const tagEl = document.getElementById("dashWorkspaceAccessTag");
+  const mainBody = document.getElementById("dashboardPremiumBody");
+  const sideBody = document.getElementById("dashboardAccountSideBody");
+
+  if (tagEl) {
+    tagEl.textContent = ctx.isPremium ? "✅ Premium Unlocked" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "⚠️ Expired" : "🔒 Locked");
+    tagEl.style.background = ctx.isPremium ? "#dcfce7" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "#fee2e2" : "#fef3c7");
+    tagEl.style.color = ctx.isPremium ? "#15803d" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "#dc2626" : "#92400e");
+  }
+
+  if (mainBody) {
+    if (ctx.isPremium) {
+      mainBody.innerHTML = `
+        <div style="background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%); border: 1px solid #86efac; border-radius: 12px; padding: 18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+            <span style="font-size: 13px; font-weight: 700; color: #065f46;">👑 Active Premium Access Unlocked (${ctx.plan})</span>
+            <span style="background:#ffffff; color:#059669; border:1px solid #a7f3d0; padding:3px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">${ctx.daysLeft} Days Remaining</span>
+          </div>
+          <p style="font-size: 13.5px; color: #334155; margin: 0 0 14px 0; line-height: 1.5;">
+            Welcome back, <strong>${ctx.name}</strong> (<code>${ctx.email}</code>). There are currently <strong>${liveCount} active live trade basket(s)</strong> unlocked with exact strikes, entries, live LTPs &amp; CSV reports.
+          </p>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn-select-plan" style="max-width:210px; padding:9px 14px;" onclick="switchTab('trades')">🟢 View Live Signals</button>
+            <button type="button" class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Trade Report</button>
+          </div>
+        </div>
+      `;
+    } else if (ctx.mode === "GUEST") {
+      mainBody.innerHTML = `
+        <div style="background: #f8fafc; border: 1.5px dashed #cbd5e1; border-radius: 12px; padding: 24px; text-align: center;">
+          <div style="font-size: 30px; margin-bottom: 8px;">🔒</div>
+          <h4 style="font-size: 16px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0;">Premium Live Signals &amp; Exclusive Workspace</h4>
+          <p style="font-size: 13.5px; color: #334155; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
+            To access premium features and exclusive content, please login and purchase a subscription.
+          </p>
+          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <button type="button" class="btn-select-plan" style="max-width:190px; padding:9px 14px;" onclick="openAuthModal()">🔐 Login / Sign Up</button>
+            <button type="button" class="btn-export" onclick="switchTab('pricing')">💳 Plans &amp; Pricing</button>
+          </div>
+        </div>
+      `;
+    } else if (ctx.mode === "EXPIRED_SUBSCRIBER") {
+      mainBody.innerHTML = `
+        <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; padding: 22px; text-align: center;">
+          <div style="font-size: 28px; margin-bottom: 8px;">⚠️</div>
+          <h4 style="font-size: 16px; font-weight: 700; color: #991b1b; margin: 0 0 8px 0;">Subscription Expired (${ctx.plan})</h4>
+          <p style="font-size: 13.5px; color: #7f1d1d; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
+            Your subscription for <strong>${ctx.email}</strong> expired on <strong>${ctx.expiryDate}</strong>. Free Option Chain &amp; Closed P&amp;L history remain available; renew to restore premium features.
+          </p>
+          <button type="button" class="btn-select-plan" style="max-width:220px; padding:9px 16px; margin:0 auto;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
+        </div>
+      `;
+    } else {
+      mainBody.innerHTML = `
+        <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; padding: 22px; text-align: center;">
+          <div style="font-size: 28px; margin-bottom: 8px;">🔐</div>
+          <h4 style="font-size: 16px; font-weight: 700; color: #92400e; margin: 0 0 8px 0;">Free Account &mdash; Upgrade to Unlock Premium Signals</h4>
+          <p style="font-size: 13.5px; color: #78350f; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
+            Signed in as <strong>${ctx.email}</strong>. You have access to Free Option Chain &amp; Verified Trade History. ${ctx.pendingPayment ? `Payment <strong>${ctx.pendingPayment.invoiceId}</strong> is currently <strong>Pending Verification</strong>.` : "Purchase a subscription to unlock Live Trades &amp; Downloads."}
+          </p>
+          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <button type="button" class="btn-select-plan" style="max-width:200px; padding:9px 14px;" onclick="switchTab('pricing')">💳 Buy Subscription</button>
+            <button type="button" class="btn-export" onclick="switchTab('subscription')">👑 View My Subscription</button>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  if (sideBody) {
+    sideBody.innerHTML = `
+      <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
+          <div style="font-size:11px; text-transform:uppercase; font-weight:700; color:#64748b;">Current Account</div>
+          <div style="font-weight:700; color:#0f172a; margin-top:4px;">${ctx.isLoggedIn ? `${ctx.name} (${ctx.email})` : "Guest (Without Login)"}</div>
+          <div style="font-size:12px; color:#475569; margin-top:3px;">Plan: <strong>${ctx.plan}</strong>${ctx.isLoggedIn && ctx.expiryDate !== "--" ? ` &bull; Expiry: <strong>${ctx.expiryDate}</strong>` : ""}</div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('optionchain')">⚡ Free Option Chain</button>
+          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('analytics')">📈 Free PNL Analysis</button>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('trades')">📑 Trade History</button>
+          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('pricing')">💳 Plans &amp; Pricing</button>
+        </div>
+      </div>
+    `;
+  }
 }
 
 function renderTradeTable(trades) {
@@ -1820,12 +2146,12 @@ function buildGroupedBasketRowsHtml(trades, opts) {
       }
 
       if (isLive && !isSubscriber) {
-        html += `<td style="white-space: nowrap;"><span style="color:#b45309; font-weight:500;">🔒 25,xxx ${legType}</span></td>`;
+        html += `<td style="white-space: nowrap;"><span style="color:#b45309; font-weight:600; cursor:pointer;" onclick="handleLockedFeatureClick()">🔒 Locked</span></td>`;
         html += `<td><span class="badge-option-${legType.toLowerCase()}">${legType}</span></td>`;
-        html += `<td><span class="badge-action-${legAction.toLowerCase()}">${legAction}</span><div style="font-size:9.5px;color:#64748b;font-weight:600;margin-top:2px;">${legLots} Lot${legLots === 1 ? "" : "s"}</div></td>`;
-        html += `<td><span style="color:#94a3b8; font-size:11px;">🔒 Locked</span></td>`;
-        html += `<td><span style="color:#94a3b8; font-size:11px;">🔒 Locked</span></td>`;
-        html += `<td><span style="color:#94a3b8; font-size:11px;">🔒 Locked</span></td>`;
+        html += `<td><span class="badge-action-${legAction.toLowerCase()}">${legAction}</span><div style="font-size:9.5px;color:#64748b;font-weight:600;margin-top:2px;">-- Lots</div></td>`;
+        html += `<td><span style="color:#94a3b8; font-size:11px; cursor:pointer;" onclick="handleLockedFeatureClick()">🔒 Locked</span></td>`;
+        html += `<td><span style="color:#94a3b8; font-size:11px; cursor:pointer;" onclick="handleLockedFeatureClick()">🔒 Locked</span></td>`;
+        html += `<td><span style="color:#94a3b8; font-size:11px; cursor:pointer;" onclick="handleLockedFeatureClick()">🔒 Locked</span></td>`;
       } else {
         html += `<td style="white-space: nowrap;"><strong>${leg.strike}</strong></td>`;
         html += `<td><span class="badge-option-${legType.toLowerCase()}">${legType}</span></td>`;
@@ -1837,7 +2163,7 @@ function buildGroupedBasketRowsHtml(trades, opts) {
 
       if (isFirst) {
         if (isLive && !isSubscriber) {
-          html += `<td rowspan="${legCount}" class="trade-total-profit-cell" style="color:#b45309; font-size:12.5px;">🔒 <a href="javascript:void(0)" onclick="switchTab('pricing')" style="color:#2563eb; font-weight:600; text-decoration:underline;">Subscribe to View</a></td>`;
+          html += `<td rowspan="${legCount}" class="trade-total-profit-cell" style="color:#b45309; font-size:12px;">🔒 <a href="javascript:void(0)" onclick="handleLockedFeatureClick()" style="color:#2563eb; font-weight:600; text-decoration:underline;">Unlock Live Signal</a></td>`;
         } else {
           const isTotalProfit = totalProfit >= 0;
           const totalCls = isTotalProfit ? "pnl-profit" : "pnl-loss";
@@ -1880,8 +2206,7 @@ function renderMultiStrikeTradeHistoryTable() {
   if (!tbody && !adminTbody && !adminOverviewTbody) return;
 
   const trades = getMultiStrikeTrades();
-  const role = getSimulatedRole();
-  const isFrontendSubscriber = role === "subscriber";
+  const isFrontendSubscriber = getUserAccessContext().isPremium;
 
   if (tbody) {
     tbody.innerHTML = buildGroupedBasketRowsHtml(trades, {
@@ -2019,24 +2344,116 @@ function renderSubscriptionTab(userData) {
   const container = document.getElementById("subTabContainer");
   if (!container) return;
 
-  if (!currentUser) {
+  const ctx = getUserAccessContext();
+  const setSubCard = (id, text, color) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove("shell-placeholder-val");
+    if (color) el.style.color = color;
+    else el.style.color = "#0f172a";
+  };
+
+  const badgeEl = document.getElementById("subStageBadge");
+  if (badgeEl) {
+    badgeEl.textContent = ctx.mode === "ACTIVE_SUBSCRIBER"
+      ? "Active Subscriber"
+      : (ctx.mode === "EXPIRED_SUBSCRIBER"
+          ? "Expired Subscription"
+          : (ctx.mode === "FREE_USER" ? "Free User" : "Guest Access"));
+  }
+
+  // GUEST (Without Login)
+  if (ctx.mode === "GUEST") {
+    setSubCard("subCardPlan", "Guest Mode", "#475569");
+    setSubCard("subCardStart", "--", "#94a3b8");
+    setSubCard("subCardExpiry", "--", "#94a3b8");
+    setSubCard("subCardPayment", "Login Required", "#64748b");
+    setSubCard("subCardStatus", "Not Logged In", "#dc2626");
+
     container.innerHTML = `
-      <div style="text-align: center; padding: 60px 20px; background: #fff; border-radius: 12px; border: 1px solid #e2e8f0;">
-        <h3 style="font-size: 20px; margin-bottom: 12px; color: #0f172a;">🔐 Account Login Required</h3>
-        <p style="color: #64748b; margin-bottom: 24px; max-width: 480px; margin-left: auto; margin-right: auto;">
-          Please sign in with Google, Apple (@icloud.com), or any Email to view your subscription status, renew plan, and access verified options selling calls.
+      <div style="text-align: center; padding: 48px 20px; background: #fff; border-radius: 14px; border: 1.5px solid #e2e8f0;">
+        <div style="font-size: 34px; margin-bottom: 10px;">🔐</div>
+        <h3 style="font-size: 20px; margin-bottom: 10px; color: #0f172a;">Without Login (Guest User)</h3>
+        <p style="color: #334155; margin-bottom: 22px; max-width: 520px; margin-left: auto; margin-right: auto; font-size: 14.5px; line-height: 1.55;">
+          To access premium features and exclusive content, please login and purchase a subscription.
         </p>
-        <button class="btn-gsi" style="margin: 0 auto;" onclick="openAuthModal()">
-          <img src="https://www.gstatic.com/images/branding/product/1x/gsa_512dp.png" alt="Sign In"> Sign In / Create Account
-        </button>
+        <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+          <button class="btn-gsi" style="margin: 0;" onclick="openAuthModal()">
+            <img src="https://www.gstatic.com/images/branding/product/1x/gsa_512dp.png" alt="Sign In"> Login / Sign Up
+          </button>
+          <button type="button" class="btn-select-plan" style="max-width:210px; margin:0; padding:10px 18px;" onclick="switchTab('pricing')">
+            💳 View Subscription Plans
+          </button>
+        </div>
       </div>
     `;
     return;
   }
 
-  const diff = Math.ceil((new Date(userData.expiryDate) - new Date()) / 86400000);
-  const isExpired = diff <= 0;
-  const approvedConfirmations = (userData.payments || []).filter(p => (p.status || "").toUpperCase() === "PAID" && p.confirmationMessage);
+  // CASE B: FREE USER (Logged In, Not Purchased / Pending Verification)
+  if (ctx.mode === "FREE_USER") {
+    const paySummary = ctx.pendingPayment
+      ? `Pending (${ctx.pendingPayment.invoiceId})`
+      : "No Payment";
+    setSubCard("subCardPlan", "Free Plan", "#475569");
+    setSubCard("subCardStart", "--", "#94a3b8");
+    setSubCard("subCardExpiry", "--", "#94a3b8");
+    setSubCard("subCardPayment", paySummary, ctx.pendingPayment ? "#b45309" : "#64748b");
+    setSubCard("subCardStatus", ctx.pendingPayment ? "PENDING VERIFY" : "FREE USER", ctx.pendingPayment ? "#b45309" : "#2563eb");
+
+    const plans = getDynamicPlans();
+    const planPreviewCards = Object.keys(plans).map(k => {
+      const p = plans[k];
+      return `
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div>
+            <div style="font-weight:700; color:#0f172a;">${p.name}</div>
+            <div style="font-size:12px; color:#64748b;">₹${p.price.toLocaleString("en-IN")} / ${p.durationDays} Days</div>
+          </div>
+          <button type="button" class="btn-select-plan" style="max-width:140px; padding:7px 12px; font-size:12.5px;" onclick="startPlanSubscription('${k}')">Buy Plan</button>
+        </div>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      ${ctx.pendingPayment ? `
+        <div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 12px; padding: 14px 18px; margin-bottom: 18px; color: #92400e; font-size: 13px; line-height: 1.5;">
+          ⏳ <strong>Payment Verification Pending (${ctx.pendingPayment.invoiceId}):</strong> Your ₹${(ctx.pendingPayment.amount || 0).toLocaleString("en-IN")} (${ctx.pendingPayment.planName}) proof is awaiting verification. Access for <strong>${ctx.email}</strong> will unlock automatically once verified.
+        </div>
+      ` : ""}
+      <div style="background: #fff; border-radius: 14px; border: 1px solid #e2e8f0; padding: 26px; margin-bottom: 24px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f1f5f9; padding-bottom: 16px; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <span style="font-size: 11.5px; text-transform: uppercase; color: #64748b; font-weight: 700;">Registered Free User</span>
+            <h2 style="font-size: 20px; color: #0f172a; margin: 4px 0 2px 0;">${ctx.name}</h2>
+            <div style="font-size: 13.5px; color: #2563eb; font-weight: 600;">${ctx.email}</div>
+          </div>
+          <span style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; font-weight: 800; padding: 6px 14px; border-radius: 20px; font-size: 12.5px;">FREE USER (PREMIUM LOCKED)</span>
+        </div>
+        <p style="font-size: 13.5px; color: #475569; margin: 0 0 18px 0;">
+          Free Option Chain and Closed Trade History are unlocked. Purchase a verified subscription plan below to unlock Live Signals &amp; Downloads for <strong>${ctx.email}</strong>:
+        </p>
+        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:18px;">
+          ${planPreviewCards}
+        </div>
+        <button class="btn-select-plan" style="max-width: 220px;" onclick="switchTab('pricing')">💳 Buy Subscription</button>
+      </div>
+    `;
+    return;
+  }
+
+  // CASE A (ACTIVE_SUBSCRIBER) & CASE C (EXPIRED_SUBSCRIBER)
+  const isExpired = ctx.mode === "EXPIRED_SUBSCRIBER";
+  const latestPay = ctx.latestPaidPayment || (ctx.payments && ctx.payments[0]) || null;
+  const payDesc = latestPay ? `Verified • ₹${Number(latestPay.amount || 0).toLocaleString("en-IN")} (${latestPay.invoiceId})` : "Verified Account";
+  setSubCard("subCardPlan", ctx.plan, "#0f172a");
+  setSubCard("subCardStart", ctx.startDate || "--", "#0f172a");
+  setSubCard("subCardExpiry", ctx.expiryDate, isExpired ? "#dc2626" : "#059669");
+  setSubCard("subCardPayment", payDesc, "#0f172a");
+  setSubCard("subCardStatus", isExpired ? "EXPIRED" : `ACTIVE (${ctx.daysLeft}d Left)`, isExpired ? "#dc2626" : "#059669");
+
+  const approvedConfirmations = (ctx.payments || []).filter(p => String(p.status || "").toUpperCase() === "PAID" && p.confirmationMessage);
   const latestConfirm = approvedConfirmations[0];
 
   container.innerHTML = `
@@ -2044,46 +2461,52 @@ function renderSubscriptionTab(userData) {
       <div style="background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 12px; padding: 14px 18px; margin-bottom: 18px; display: flex; align-items: flex-start; gap: 12px;">
         <span style="font-size: 20px;">✉️</span>
         <div style="font-size: 13px; color: #065f46; line-height: 1.5;">
-          <div style="font-weight: 700; margin-bottom: 2px;">Payment Confirmation Notice (${currentUser.email})</div>
+          <div style="font-weight: 700; margin-bottom: 2px;">Payment Verification Notice (${ctx.email})</div>
           <div>${latestConfirm.confirmationMessage}</div>
         </div>
       </div>
-    ` : ''}
-    <div style="background: #fff; border-radius: 14px; border: 1px solid #e2e8f0; padding: 28px; margin-bottom: 24px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f1f5f9; padding-bottom: 20px; margin-bottom: 20px;">
+    ` : ""}
+    <div style="background: #fff; border-radius: 14px; border: 1px solid ${isExpired ? "#fecaca" : "#e2e8f0"}; padding: 26px; margin-bottom: 24px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f1f5f9; padding-bottom: 18px; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;">
         <div>
-          <span style="font-size: 12px; text-transform: uppercase; color: #64748b; font-weight: 700;">Account Email</span>
-          <h2 style="font-size: 20px; color: #0f172a; margin-top: 4px;">${currentUser.email}</h2>
+          <span style="font-size: 11.5px; text-transform: uppercase; color: #64748b; font-weight: 700;">Account Name &amp; Email</span>
+          <h2 style="font-size: 20px; color: #0f172a; margin: 4px 0 2px 0;">${ctx.name}</h2>
+          <div style="font-size: 13.5px; color: #2563eb; font-weight: 600;">${ctx.email}</div>
         </div>
-        <span style="background: ${isExpired ? '#fee2e2' : '#ecfdf5'}; color: ${isExpired ? '#ef4444' : '#10b981'}; font-weight: 800; padding: 6px 14px; border-radius: 20px; font-size: 13px;">
-          ${isExpired ? 'EXPIRED' : 'ACTIVE SUBSCRIPTION'}
+        <span style="background: ${isExpired ? "#fee2e2" : "#ecfdf5"}; color: ${isExpired ? "#dc2626" : "#059669"}; border: 1px solid ${isExpired ? "#fca5a5" : "#86efac"}; font-weight: 800; padding: 6px 14px; border-radius: 20px; font-size: 13px;">
+          ${isExpired ? "SUBSCRIPTION EXPIRED" : "ACTIVE SUBSCRIBER"}
         </span>
       </div>
 
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 24px;">
-        <div style="background: #f8fafc; padding: 16px; border-radius: 10px; border: 1px solid #e2e8f0;">
-          <div style="font-size: 12px; color: #64748b; font-weight: 600;">Current Plan</div>
-          <div style="font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 4px;">${userData.plan}</div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin-bottom: 22px;">
+        <div style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0;">
+          <div style="font-size: 12px; color: #64748b; font-weight: 600;">Subscription Plan</div>
+          <div style="font-size: 18px; font-weight: 800; color: #0f172a; margin-top: 4px;">${ctx.plan}</div>
         </div>
-        <div style="background: #f8fafc; padding: 16px; border-radius: 10px; border: 1px solid #e2e8f0;">
+        <div style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0;">
+          <div style="font-size: 12px; color: #64748b; font-weight: 600;">Start Date</div>
+          <div style="font-size: 18px; font-weight: 800; color: #0f172a; margin-top: 4px;">${ctx.startDate || "--"}</div>
+        </div>
+        <div style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0;">
           <div style="font-size: 12px; color: #64748b; font-weight: 600;">Expiry Date</div>
-          <div style="font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 4px;">${userData.expiryDate}</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${isExpired ? "#dc2626" : "#0f172a"}; margin-top: 4px;">${ctx.expiryDate}</div>
         </div>
-        <div style="background: #f8fafc; padding: 16px; border-radius: 10px; border: 1px solid #e2e8f0;">
-          <div style="font-size: 12px; color: #64748b; font-weight: 600;">Time Remaining</div>
-          <div style="font-size: 20px; font-weight: 800; color: ${isExpired ? '#ef4444' : '#2563eb'}; margin-top: 4px;">
-            ${isExpired ? '0 Days (Expired)' : `${diff} Days Left`}
+        <div style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0;">
+          <div style="font-size: 12px; color: #64748b; font-weight: 600;">Access Status</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${isExpired ? "#dc2626" : "#059669"}; margin-top: 4px;">
+            ${isExpired ? "Locked (Renew)" : `${ctx.daysLeft} Days Left`}
           </div>
         </div>
       </div>
 
-      <div style="display: flex; gap: 14px;">
+      <div style="display: flex; gap: 12px; flex-wrap: wrap;">
         <button class="btn-select-plan" style="max-width: 220px;" onclick="switchTab('pricing')">
-          ⚡ Upgrade / Renew Plan
+          ${isExpired ? "🔄 Renew Subscription" : "⚡ Upgrade Plan"}
         </button>
-        <button class="btn-export" onclick="switchTab('trades')">
-          📈 View Trade History
-        </button>
+        ${!isExpired ? `
+          <button class="btn-export" onclick="switchTab('trades')">🟢 View Live Signals</button>
+          <button class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Trade CSV</button>
+        ` : ""}
       </div>
     </div>
   `;
@@ -2157,7 +2580,9 @@ function renderPaymentsTab(userData) {
 // ==========================================
 function startPlanSubscription(planKey) {
   currentUser = getCurrentUser();
-  if (!currentUser) {
+  if (!currentUser || !currentUser.email) {
+    window._pendingPlanAfterAuth = planKey;
+    showToast("To access premium features and exclusive content, please login and purchase a subscription.");
     openAuthModal();
     return;
   }
@@ -2332,58 +2757,9 @@ async function submitUpiPaymentUtr() {
   }
 
   closeRazorpayModal();
-  loadDashboardData();
-  showToast(`✓ Payment proof submitted! You will receive confirmation at ${currentUser.email} once approved.`);
-}
-
-function completeSimulatedPayment() {
-  if (!currentUser || !selectedPlanForPayment) return;
-
-  const userData = getUserIsolatedData(currentUser.email);
-  const now = new Date();
-  
-  let currentExpiry = new Date(userData.expiryDate);
-  if (isNaN(currentExpiry) || currentExpiry < now) {
-    currentExpiry = new Date();
-  }
-  currentExpiry.setDate(currentExpiry.getDate() + selectedPlanForPayment.durationDays);
-  const newExpiryStr = currentExpiry.toISOString().split("T")[0];
-
-  const invoiceId = `INV-${Date.now().toString().slice(-6)}`;
-  const paymentRecord = {
-    invoiceId: invoiceId,
-    planId: selectedPlanForPayment.id,
-    planName: selectedPlanForPayment.name,
-    amount: selectedPlanForPayment.price,
-    date: now.toISOString().split("T")[0],
-    method: "Razorpay UPI (LiveIPO Gateway)",
-    status: "PAID"
-  };
-
-  userData.plan = selectedPlanForPayment.name;
-  userData.planId = selectedPlanForPayment.id;
-  userData.expiryDate = newExpiryStr;
-  userData.status = "ACTIVE";
-  userData.payments.unshift(paymentRecord);
-
-  saveUserIsolatedData(currentUser.email, userData);
-
-  let globalPayments = [];
-  try {
-    const rawP = localStorage.getItem("liveipo_payments_db");
-    if (rawP) globalPayments = JSON.parse(rawP);
-  } catch (e) {}
-  globalPayments.unshift({
-    ...paymentRecord,
-    userEmail: currentUser.email,
-    userName: currentUser.name
-  });
-  localStorage.setItem("liveipo_payments_db", JSON.stringify(globalPayments));
-
-  closeRazorpayModal();
-  loadDashboardData();
   renderAuthUI();
-  showToast(`🎉 Payment of ₹${selectedPlanForPayment.price} Successful! Subscription activated till ${newExpiryStr}.`);
+  loadDashboardData();
+  showToast(`✓ Payment proof (${invoiceId}) submitted for verification! Subscription for ${currentUser.email} activates once verified.`);
 }
 
 function downloadInvoice(id, plan, amount, date) {
@@ -2529,13 +2905,46 @@ function calcBasketTotalLots(legs) {
 function renderFrontendTradeHistoryPage() {
   const liveBody = document.getElementById("liveNewTradeTableBody");
   const liveBadge = document.getElementById("liveNewTradeCountBadge");
+  const lockBanner = document.getElementById("liveTradeAccessBanner");
   const histBody = document.getElementById("tradeHistoryBodyShell");
   if (!liveBody && !histBody) return;
 
   const allTrades = getMultiStrikeTrades();
   const liveTrades = allTrades.filter(t => String(t.status || "").toUpperCase() === "LIVE");
   const closedTrades = allTrades.filter(t => String(t.status || "").toUpperCase() !== "LIVE");
-  const isSubscriber = getSimulatedRole() === "subscriber";
+  const ctx = getUserAccessContext();
+  const isSubscriber = ctx.isPremium;
+
+  if (lockBanner) {
+    if (isSubscriber) {
+      lockBanner.style.display = "none";
+      lockBanner.innerHTML = "";
+    } else if (ctx.mode === "GUEST") {
+      lockBanner.style.display = "flex";
+      lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#fffbeb; border-bottom:1px solid #fde68a; color:#92400e; font-size:13px;";
+      lockBanner.innerHTML = `
+        <span>🔒 <strong>Guest User:</strong> To access premium features and exclusive content, please login and purchase a subscription.</span>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-select-plan" style="padding:6px 12px; font-size:12px;" onclick="openAuthModal()">🔐 Login / Sign Up</button>
+          <button type="button" class="btn-export" style="padding:6px 12px; font-size:12px;" onclick="switchTab('pricing')">💳 Plans &amp; Pricing</button>
+        </div>
+      `;
+    } else if (ctx.mode === "EXPIRED_SUBSCRIBER") {
+      lockBanner.style.display = "flex";
+      lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#fef2f2; border-bottom:1px solid #fecaca; color:#991b1b; font-size:13px;";
+      lockBanner.innerHTML = `
+        <span>⚠️ <strong>Subscription Expired (${ctx.expiryDate}):</strong> Your premium access is paused. Free closed history stays visible — renew to unlock Live Trades.</span>
+        <button type="button" class="btn-select-plan" style="padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
+      `;
+    } else {
+      lockBanner.style.display = "flex";
+      lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#eff6ff; border-bottom:1px solid #bfdbfe; color:#1e3a8a; font-size:13px;";
+      lockBanner.innerHTML = `
+        <span>🔐 <strong>Free Account (${ctx.email}):</strong> ${ctx.pendingPayment ? `Payment <code>${ctx.pendingPayment.invoiceId}</code> is awaiting verification.` : "Live Trades &amp; Entry prices are locked for Free users."}</span>
+        <button type="button" class="btn-select-plan" style="padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">💳 Buy Subscription</button>
+      `;
+    }
+  }
 
   // 1. Render "Live Trade / New Trade" section using screenshot 3-row grouped format
   if (liveBadge) {
@@ -2869,7 +3278,16 @@ function renderPnlAnalysisPage() {
   };
   setStrip("stripRealisedPnl", realisedPnl, true);
   setStrip("stripNetRealisedPnl", realisedPnl, true);
-  setStrip("stripUnrealisedPnl", unrealisedPnl, true);
+  const accessCtx = getUserAccessContext();
+  if (accessCtx.isPremium) {
+    setStrip("stripUnrealisedPnl", unrealisedPnl, true);
+  } else {
+    const unrEl = document.getElementById("stripUnrealisedPnl");
+    if (unrEl) {
+      unrEl.innerHTML = `<span style="color:#b45309; font-size:13px; cursor:pointer;" onclick="handleLockedFeatureClick()">🔒 Locked</span>`;
+      unrEl.className = "pnl-strip-val";
+    }
+  }
   const pCntEl = document.getElementById("stripProfitCount");
   const lCntEl = document.getElementById("stripLossCount");
   if (pCntEl) pCntEl.textContent = `${profitDays} Days`;
@@ -3728,7 +4146,12 @@ setInterval(() => {
   if (_workerTradesSyncEnabled) {
     syncPublishedTradesFromCloud();
   }
-}, 6000);
+  const user = getCurrentUser();
+  if (user && user.email) {
+    if (_workerPaymentSyncEnabled) syncUserPaymentsFromCloud();
+    if (_workerSubscriptionSyncEnabled) syncUserSubscriptionFromCloud();
+  }
+}, 8000);
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (ev) => {
@@ -3736,6 +4159,9 @@ if (typeof window !== "undefined") {
       if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
       if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
       if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+    } else if (ev && (ev.key === "liveipo_users_db" || ev.key === "liveipo_payments_db" || String(ev.key || "").startsWith("liveipo_user_"))) {
+      renderAuthUI();
+      loadDashboardData();
     }
   });
 }

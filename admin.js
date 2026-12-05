@@ -37,7 +37,10 @@ function getAdminUsers() {
       email: "trader.rahul@gmail.com",
       name: "Rahul Sharma",
       plan: "Gold Pro",
+      planId: "gold",
+      startDate: new Date().toISOString().split("T")[0],
       expiryDate: new Date(Date.now() + 45 * 86400000).toISOString().split("T")[0],
+      subscriptionVerified: true,
       status: "ACTIVE",
       lastActive: new Date().toISOString()
     },
@@ -45,7 +48,10 @@ function getAdminUsers() {
       email: "mehul.investor@gmail.com",
       name: "Mehul Patel",
       plan: "Premium Elite",
+      planId: "premium",
+      startDate: new Date().toISOString().split("T")[0],
       expiryDate: new Date(Date.now() + 180 * 86400000).toISOString().split("T")[0],
+      subscriptionVerified: true,
       status: "ACTIVE",
       lastActive: new Date().toISOString()
     },
@@ -53,7 +59,10 @@ function getAdminUsers() {
       email: "sanjay.options@yahoo.com",
       name: "Sanjay Dave",
       plan: "Basic Starter",
+      planId: "basic",
+      startDate: new Date(Date.now() - 32 * 86400000).toISOString().split("T")[0],
       expiryDate: new Date(Date.now() - 2 * 86400000).toISOString().split("T")[0],
+      subscriptionVerified: true,
       status: "EXPIRED",
       lastActive: new Date().toISOString()
     }
@@ -116,8 +125,9 @@ function refreshAdminDashboard() {
 
   // Metrics
   const activeSubs = users.filter(u => {
+    if (!u.subscriptionVerified || !u.expiryDate || u.planId === "free") return false;
     const diff = Math.ceil((new Date(u.expiryDate) - new Date()) / 86400000);
-    return diff > 0;
+    return !isNaN(diff) && diff > 0;
   }).length;
 
   let totalRev = 0;
@@ -158,9 +168,13 @@ function renderUsersTable(users) {
 
   const now = new Date();
   const buildUserRow = (u) => {
-    const expDate = new Date(u.expiryDate);
-    const diffDays = Math.ceil((expDate - now) / 86400000);
-    const isExpired = diffDays <= 0;
+    const hasSub = Boolean(u.expiryDate) && u.planId !== "free" && u.subscriptionVerified !== false;
+    const expDate = hasSub ? new Date(u.expiryDate) : null;
+    const diffDays = expDate && !isNaN(expDate.getTime()) ? Math.ceil((expDate - now) / 86400000) : 0;
+    const isExpired = !hasSub || diffDays <= 0;
+    const badgeText = !hasSub
+      ? "Free (Not Purchased)"
+      : (diffDays <= 0 ? `Expired (${Math.abs(diffDays)}d ago)` : `${diffDays} Days Left`);
     return {
       isExpired,
       html: `
@@ -170,11 +184,11 @@ function renderUsersTable(users) {
             <div>${u.email}</div>
             ${u.provider ? `<div style="font-size: 10.5px; color: #64748b; margin-top: 2px;">via ${u.provider}</div>` : ''}
           </td>
-          <td><span style="font-weight: 600; color: #2563eb;">${u.plan || 'Free Trial'}</span></td>
-          <td>${u.expiryDate}</td>
+          <td><span style="font-weight: 600; color: #2563eb;">${u.plan || 'Free Plan'}</span></td>
+          <td>${u.expiryDate || '--'}</td>
           <td>
             <span class="${isExpired ? 'badge-expired' : 'badge-active'}">
-              ${isExpired ? `Expired (${Math.abs(diffDays)}d ago)` : `${diffDays} Days Left`}
+              ${badgeText}
             </span>
           </td>
           <td>
@@ -254,29 +268,61 @@ function applyCustomDateExtension() {
 }
 
 function saveNewUserExpiry(email, newExpiryDate) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const todayIso = new Date().toISOString().split("T")[0];
   const users = getAdminUsers();
-  const idx = users.findIndex(u => u.email === email);
+  const idx = users.findIndex(u => String(u.email || "").trim().toLowerCase() === cleanEmail);
+  let targetPlan = "Basic Starter";
+  let targetPlanId = "basic";
+  let startDate = todayIso;
+
   if (idx >= 0) {
+    targetPlan = (users[idx].plan && users[idx].plan !== "Free Plan" && users[idx].plan !== "Free Trial")
+      ? users[idx].plan
+      : "Basic Starter";
+    targetPlanId = (users[idx].planId && users[idx].planId !== "free") ? users[idx].planId : "basic";
+    startDate = users[idx].startDate || todayIso;
+    users[idx].plan = targetPlan;
+    users[idx].planId = targetPlanId;
+    users[idx].startDate = startDate;
     users[idx].expiryDate = newExpiryDate;
-    users[idx].status = "ACTIVE";
+    users[idx].subscriptionVerified = true;
+    users[idx].status = todayIso > newExpiryDate ? "EXPIRED" : "ACTIVE";
     localStorage.setItem("liveipo_users_db", JSON.stringify(users));
   }
 
-  // Also update isolated user storage so user immediately sees it when they log in!
-  const userIsoKey = `liveipo_user_${email}`;
+  // Also update isolated user storage for this exact Email ID
+  const userIsoKey = `liveipo_user_${cleanEmail}`;
+  let isoData = { email: cleanEmail, payments: [], customNotes: [] };
   const isoRaw = localStorage.getItem(userIsoKey);
   if (isoRaw) {
     try {
-      const isoData = JSON.parse(isoRaw);
-      isoData.expiryDate = newExpiryDate;
-      isoData.status = "ACTIVE";
-      localStorage.setItem(userIsoKey, JSON.stringify(isoData));
+      isoData = JSON.parse(isoRaw) || isoData;
     } catch (e) {}
+  }
+  isoData.email = cleanEmail;
+  isoData.plan = targetPlan;
+  isoData.planId = targetPlanId;
+  isoData.startDate = isoData.startDate || startDate;
+  isoData.expiryDate = newExpiryDate;
+  isoData.subscriptionVerified = true;
+  isoData.status = todayIso > newExpiryDate ? "EXPIRED" : "ACTIVE";
+  localStorage.setItem(userIsoKey, JSON.stringify(isoData));
+
+  if (typeof syncPaymentActionToCloudWorker === "function") {
+    syncPaymentActionToCloudWorker("/subscription/extend", {
+      email: cleanEmail,
+      plan: targetPlan,
+      planId: targetPlanId,
+      startDate: isoData.startDate,
+      expiryDate: newExpiryDate,
+      subscriptionVerified: true
+    });
   }
 
   closeExtendModal();
   refreshAdminDashboard();
-  alert(`✓ Expiry successfully extended to ${newExpiryDate} for ${email}`);
+  alert(`✓ Expiry successfully extended to ${newExpiryDate} for ${cleanEmail}`);
 }
 
 // ==========================================
@@ -804,22 +850,30 @@ function renderPaymentsTable(payments) {
   }).join("");
 }
 
-function syncUserPaymentStatus(userEmail, invoiceId, newStatus, planObj, confirmMsg) {
+function syncUserPaymentStatus(userEmail, invoiceId, newStatus, planObj, confirmMsg, explicitExpiry) {
   if (!userEmail) return "";
-  let updatedExpiry = "";
+  const cleanEmail = String(userEmail).trim().toLowerCase();
+  const todayIso = new Date().toISOString().split("T")[0];
+  let updatedExpiry = explicitExpiry || "";
   try {
-    const key = `liveipo_user_${userEmail}`;
+    const key = `liveipo_user_${cleanEmail}`;
     const raw = localStorage.getItem(key);
-    let userData = raw ? JSON.parse(raw) : { payments: [] };
+    let userData = raw ? JSON.parse(raw) : { email: cleanEmail, payments: [], customNotes: [] };
     if (newStatus === "PAID" && planObj) {
-      const now = new Date();
-      const base = (userData.expiryDate && new Date(userData.expiryDate) > now)
-        ? new Date(userData.expiryDate)
-        : now;
-      base.setDate(base.getDate() + (planObj.durationDays || 30));
-      updatedExpiry = base.toISOString().split("T")[0];
+      if (!updatedExpiry) {
+        const now = new Date();
+        const base = (userData.expiryDate && new Date(userData.expiryDate) > now)
+          ? new Date(userData.expiryDate)
+          : now;
+        base.setDate(base.getDate() + (planObj.durationDays || 30));
+        updatedExpiry = base.toISOString().split("T")[0];
+      }
       userData.plan = planObj.name;
+      userData.planId = planObj.id || userData.planId || "basic";
+      userData.startDate = (userData.subscriptionVerified && userData.startDate) ? userData.startDate : todayIso;
       userData.expiryDate = updatedExpiry;
+      userData.subscriptionVerified = true;
+      userData.verifiedInvoiceId = invoiceId;
       userData.status = "ACTIVE";
     }
     if (Array.isArray(userData.payments)) {
@@ -895,12 +949,14 @@ async function approvePaymentRecord(invoiceId) {
 
   const target = payments[idx];
   const plans = getAdminPlansConfig();
-  const planObj = (target.planId && plans[target.planId]) ? plans[target.planId] : { name: target.planName, durationDays: 30 };
+  const planObj = (target.planId && plans[target.planId]) ? plans[target.planId] : { id: target.planId || "basic", name: target.planName, durationDays: 30 };
+  const buyerEmail = String(target.userEmail || "").trim().toLowerCase();
+  const todayIso = new Date().toISOString().split("T")[0];
 
   let newExpiryStr = "";
-  if (target.userEmail) {
+  if (buyerEmail) {
     const users = getAdminUsers();
-    const uIdx = users.findIndex(u => u.email === target.userEmail);
+    const uIdx = users.findIndex(u => String(u.email || "").trim().toLowerCase() === buyerEmail);
     const now = new Date();
     if (uIdx !== -1) {
       const base = (users[uIdx].expiryDate && new Date(users[uIdx].expiryDate) > now)
@@ -909,17 +965,25 @@ async function approvePaymentRecord(invoiceId) {
       base.setDate(base.getDate() + (planObj.durationDays || 30));
       newExpiryStr = base.toISOString().split("T")[0];
       users[uIdx].plan = planObj.name;
+      users[uIdx].planId = planObj.id || "basic";
+      users[uIdx].startDate = (users[uIdx].subscriptionVerified && users[uIdx].startDate) ? users[uIdx].startDate : todayIso;
       users[uIdx].expiryDate = newExpiryStr;
+      users[uIdx].subscriptionVerified = true;
+      users[uIdx].status = "ACTIVE";
     } else {
       const exp = new Date(now);
       exp.setDate(exp.getDate() + (planObj.durationDays || 30));
       newExpiryStr = exp.toISOString().split("T")[0];
       users.unshift({
         name: target.userName || "Member",
-        email: target.userEmail,
+        email: buyerEmail,
         plan: planObj.name,
+        planId: planObj.id || "basic",
+        startDate: todayIso,
         expiryDate: newExpiryStr,
-        joined: now.toISOString().split("T")[0]
+        subscriptionVerified: true,
+        status: "ACTIVE",
+        joined: todayIso
       });
     }
     localStorage.setItem("liveipo_users_db", JSON.stringify(users));
@@ -932,8 +996,8 @@ async function approvePaymentRecord(invoiceId) {
   target.confirmedAt = new Date().toISOString();
   localStorage.setItem("liveipo_payments_db", JSON.stringify(payments));
 
-  if (target.userEmail) {
-    syncUserPaymentStatus(target.userEmail, invoiceId, "PAID", planObj, confirmMsg);
+  if (buyerEmail) {
+    syncUserPaymentStatus(buyerEmail, invoiceId, "PAID", planObj, confirmMsg, newExpiryStr);
   }
 
   refreshAdminDashboard();
