@@ -1319,12 +1319,25 @@
       if (!OC_INDEX_CATALOG[sym]) return;
       _state.activeSymbol = sym;
       const basketIdx = document.getElementById("basketIndex");
+      const basketExp = document.getElementById("basketExpiry");
+      const expBadge = document.getElementById("modalSelectedExpiryBadge");
       if (basketIdx) basketIdx.value = sym;
+      const idxStateNow = _state.indices[sym];
+      if (idxStateNow && idxStateNow.expiries && idxStateNow.expiries[0]) {
+        const expObj = idxStateNow.expiries.find(e => e.iso === idxStateNow.selectedExpiry) || idxStateNow.expiries[0];
+        if (basketExp) basketExp.value = expObj.key;
+        if (expBadge) expBadge.textContent = `Exp: ${expObj.key}`;
+      }
       if (_state.upstoxLiveActive || (_state.workerOnline && _state.workerTokenValid)) {
         if (!_state.officialExpiriesLoaded[sym]) {
           await fetchWorkerExpiries(sym);
         }
         const idxState = _state.indices[sym];
+        const expObjAfter = idxState.expiries.find(e => e.iso === idxState.selectedExpiry) || idxState.expiries[0];
+        if (expObjAfter) {
+          if (basketExp) basketExp.value = expObjAfter.key;
+          if (expBadge) expBadge.textContent = `Exp: ${expObjAfter.key}`;
+        }
         fetchUpstoxOptionChainReadOnly(sym, idxState.selectedExpiry);
       }
       renderAllMountedOptionChains();
@@ -1336,7 +1349,9 @@
       if (match) {
         idxState.selectedExpiry = match.iso;
         const basketExp = document.getElementById("basketExpiry");
+        const expBadge = document.getElementById("modalSelectedExpiryBadge");
         if (basketExp) basketExp.value = match.key;
+        if (expBadge) expBadge.textContent = `Exp: ${match.key}`;
         if (_state.upstoxLiveActive || (_state.workerOnline && _state.workerTokenValid)) {
           fetchUpstoxOptionChainReadOnly(_state.activeSymbol, match.iso);
         }
@@ -1384,11 +1399,15 @@
     onLegAction(strike, type, action, ltp) {
       const basketIdx = document.getElementById("basketIndex");
       const basketExp = document.getElementById("basketExpiry");
+      const expBadge = document.getElementById("modalSelectedExpiryBadge");
       const idxState = _state.indices[_state.activeSymbol];
       if (basketIdx) basketIdx.value = _state.activeSymbol;
-      if (basketExp && idxState) {
+      if (idxState) {
         const exp = idxState.expiries.find(e => e.iso === idxState.selectedExpiry) || idxState.expiries[0];
-        if (exp) basketExp.value = exp.key;
+        if (exp) {
+          if (basketExp) basketExp.value = exp.key;
+          if (expBadge) expBadge.textContent = `Exp: ${exp.key}`;
+        }
       }
       if (typeof global.selectSensibullStrike === "function") {
         global.selectSensibullStrike(strike, type, action, ltp);
@@ -1415,7 +1434,13 @@
     },
     getActiveExpiry() {
       const idxState = _state.indices[_state.activeSymbol];
-      return idxState ? idxState.selectedExpiry : "2026-12-01";
+      return idxState ? idxState.selectedExpiry : "2026-12-08";
+    },
+    getActiveExpiryKey() {
+      const idxState = _state.indices[_state.activeSymbol];
+      if (!idxState || !Array.isArray(idxState.expiries) || idxState.expiries.length === 0) return "08-Dec-2026";
+      const match = idxState.expiries.find(e => e.iso === idxState.selectedExpiry) || idxState.expiries[0];
+      return match ? match.key : idxState.selectedExpiry;
     },
     inspectJwtExpiry,
     checkWorkerStatus,

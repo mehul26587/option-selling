@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261204-6">
-  <link rel="stylesheet" href="style.css?v=20261204-6">
+  <link rel="stylesheet" href="admin.css?v=20261205-1">
+  <link rel="stylesheet" href="style.css?v=20261205-1">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -183,6 +183,7 @@
                 <th>Date</th>
                 <th>Index</th>
                 <th>Strategy</th>
+                <th>Expiry Date</th>
                 <th>Strikes</th>
                 <th>CE/PE</th>
                 <th>Action</th>
@@ -335,6 +336,7 @@
                 <th>Date</th>
                 <th>Index</th>
                 <th>Strategy</th>
+                <th>Expiry Date</th>
                 <th>Strikes</th>
                 <th>CE/PE</th>
                 <th>Action</th>
@@ -769,10 +771,11 @@
 
               <!-- Master Meta Inputs in One Line -->
               <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <span id="modalSelectedExpiryBadge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;">Exp: 08-Dec-2026</span>
                 <input type="text" id="basketStrategyName" value="LiveIPO Pro" placeholder="Strategy Name" required style="padding: 5px 9px; font-size: 12.5px; border: 1px solid #cbd5e1; border-radius: 6px; width: 135px;">
                 <input type="text" id="basketTradeName" value="NIFTY Weekly Ratio Put Spread" placeholder="Trade Name / Title" required style="padding: 5px 9px; font-size: 12.5px; border: 1px solid #cbd5e1; border-radius: 6px; width: 210px;">
                 <input type="hidden" id="basketIndex" value="NIFTY">
-                <input type="hidden" id="basketExpiry" value="23-Nov-2026">
+                <input type="hidden" id="basketExpiry" value="08-Dec-2026">
                 <input type="hidden" id="basketTradeDate" value="25-11-2026">
                 <button type="button" class="btn-export" onclick="clearSelectedBasketLegs()" style="font-size: 12px; padding: 5px 10px;">Clear All</button>
               </div>
@@ -914,8 +917,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261204-6"></script>
-  <script src="script.js?v=20261204-6"></script>
-  <script src="admin.js?v=20261204-6"></script>
+  <script src="option-chain-engine.js?v=20261205-1"></script>
+  <script src="script.js?v=20261205-1"></script>
+  <script src="admin.js?v=20261205-1"></script>
 </body>
 </html>

@@ -1550,12 +1550,26 @@ function getOrderedBasketLegs(legs) {
   }));
 }
 
+function formatTradeExpiryDate(rawExpiry) {
+  const s = String(rawExpiry || "").trim();
+  if (!s) return "--";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    const mIdx = parseInt(iso[2], 10) - 1;
+    const dd = iso[3].padStart(2, "0");
+    return `${dd}-${months[mIdx] || iso[2]}-${iso[1]}`;
+  }
+  return s;
+}
+
 const DEFAULT_MULTI_STRIKE_TRADES = [
   {
     tradeNo: 1,
     date: "20-11-2026",
     index: "Nifty",
     strategy: "LiveIPO Pro",
+    expiry: "24-Nov-2026",
     status: "LIVE", // LIVE while active, CLOSED when exited
     totalProfit: 5506,
     legs: [
@@ -1602,6 +1616,7 @@ const DEFAULT_MULTI_STRIKE_TRADES = [
     date: "20-11-2026",
     index: "Nifty",
     strategy: "LiveIPO Pro",
+    expiry: "24-Nov-2026",
     status: "CLOSED",
     totalProfit: 12000,
     legs: [
@@ -1651,6 +1666,7 @@ const DEFAULT_MULTI_STRIKE_TRADES = [
     date: "17-11-2026",
     index: "BankNifty",
     strategy: "LiveIPO Pro",
+    expiry: "26-Nov-2026",
     status: "CLOSED",
     totalProfit: 16800,
     legs: [
@@ -1711,6 +1727,20 @@ function getMultiStrikeTrades() {
           }
           localStorage.setItem("liveipo_seed_order_v4", "1");
         }
+        // Backfill missing expiry date cleanly on seed trades without modifying custom trades
+        let expHydrated = false;
+        parsed.forEach(t => {
+          if (!t.expiry) {
+            const defMatch = DEFAULT_MULTI_STRIKE_TRADES.find(d => d.tradeNo === t.tradeNo);
+            if (defMatch && defMatch.expiry) {
+              t.expiry = defMatch.expiry;
+              expHydrated = true;
+            }
+          }
+        });
+        if (expHydrated) {
+          localStorage.setItem("liveipo_multistrike_trades", JSON.stringify(parsed));
+        }
         return parsed;
       }
     }
@@ -1730,7 +1760,7 @@ function buildGroupedBasketRowsHtml(trades, opts) {
     showAdminButtons = false,
     showNewOnFirst = false,
     priceField = "ltp",
-    emptyColspan = 14,
+    emptyColspan = 15,
     emptyMessage = "No trades available."
   } = opts || {};
 
@@ -1784,6 +1814,8 @@ function buildGroupedBasketRowsHtml(trades, opts) {
         html += `<td rowspan="${legCount}" style="white-space: nowrap;">${trade.date || "--"}${exitSub}</td>`;
         html += `<td rowspan="${legCount}"><strong>${trade.index || "NIFTY"}</strong></td>`;
         html += `<td rowspan="${legCount}"><strong>${trade.strategy || "LiveIPO Pro"}</strong>${trade.tradeName ? `<br><span style="font-size:11px; color:#64748b; font-weight:500;">${trade.tradeName}</span>` : ""}</td>`;
+        const expiryDisplay = formatTradeExpiryDate(trade.expiry);
+        html += `<td rowspan="${legCount}" style="white-space: nowrap;"><span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:600;">${expiryDisplay}</span></td>`;
       }
 
       if (isLive && !isSubscriber) {
@@ -1928,11 +1960,12 @@ function reopenMultiStrikeTrade(tradeNo) {
 
 function exportMultiStrikeTradesCSV() {
   const trades = getMultiStrikeTrades();
-  let csv = "Sr.No,Trade No,Trade ID,Date,Index,Strategy,Strikes,CE/PE,Action,Entry,LTP,Net P&L,Total Profit,Status\n";
+  let csv = "Sr.No,Trade No,Trade ID,Date,Index,Strategy,Expiry Date,Strikes,CE/PE,Action,Entry,LTP,Net P&L,Total Profit,Status\n";
 
   trades.forEach(t => {
+    const expStr = formatTradeExpiryDate(t.expiry);
     t.legs.forEach(l => {
-      csv += `${l.srNo},${t.tradeNo},${l.tradeId},"${t.date}","${t.index}","${t.strategy}","${l.strike}","${l.type}","${l.action}",${l.entry},${l.ltp},${l.netPnl},${t.totalProfit},"${t.status}"\n`;
+      csv += `${l.srNo},${t.tradeNo},${l.tradeId},"${t.date}","${t.index}","${t.strategy}","${expStr}","${l.strike}","${l.type}","${l.action}",${l.entry},${l.ltp},${l.netPnl},${t.totalProfit},"${t.status}"\n`;
     });
   });
 
@@ -2477,7 +2510,7 @@ function renderFrontendTradeHistoryPage() {
       showAdminButtons: false,
       showNewOnFirst: true,
       priceField: "ltp",
-      emptyColspan: 14,
+      emptyColspan: 15,
       emptyMessage: "No active LIVE trade right now &mdash; any new trade published from Admin Panel will appear here automatically."
     });
   }
@@ -2552,7 +2585,7 @@ function renderFrontendTradeHistoryPage() {
     showAdminButtons: false,
     showNewOnFirst: false,
     priceField: "exitPrice",
-    emptyColspan: 14,
+    emptyColspan: 15,
     emptyMessage: closedTrades.length === 0
       ? "No closed trades yet &mdash; once Admin closes a LIVE trade, it moves here automatically."
       : "No closed trades match your selected Date / Profit-Loss filter."

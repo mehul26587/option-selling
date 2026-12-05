@@ -1320,7 +1320,10 @@ function handlePublishBasketTradeSubmit(e) {
   const strategyName = document.getElementById("basketStrategyName").value || "LiveIPO Pro";
   const tradeName = document.getElementById("basketTradeName") ? (document.getElementById("basketTradeName").value || "NIFTY Weekly Ratio Put Spread") : "LiveIPO 3-Strike Basket";
   const index = document.getElementById("basketIndex").value || "NIFTY";
-  const expiry = document.getElementById("basketExpiry").value || "23-Nov-2026";
+  const rawExpiry = (document.getElementById("basketExpiry") && document.getElementById("basketExpiry").value)
+    || (window.OCEngine && typeof window.OCEngine.getActiveExpiryKey === "function" ? window.OCEngine.getActiveExpiryKey() : "")
+    || "08-Dec-2026";
+  const expiry = (typeof formatTradeExpiryDate === "function") ? formatTradeExpiryDate(rawExpiry) : rawExpiry;
   const tradeDate = document.getElementById("basketTradeDate").value || new Date().toISOString().split("T")[0];
 
   const rawLegs = [
@@ -1788,8 +1791,13 @@ window.openPublishBasketTradeModal = function() {
     if (window.OCEngine) {
       const idxInput = document.getElementById("basketIndex");
       const expInput = document.getElementById("basketExpiry");
+      const expBadge = document.getElementById("modalSelectedExpiryBadge");
+      const activeExpKey = (typeof window.OCEngine.getActiveExpiryKey === "function")
+        ? window.OCEngine.getActiveExpiryKey()
+        : (typeof formatTradeExpiryDate === "function" ? formatTradeExpiryDate(window.OCEngine.getActiveExpiry()) : window.OCEngine.getActiveExpiry());
       if (idxInput) idxInput.value = window.OCEngine.getActiveSymbol();
-      if (expInput) expInput.value = window.OCEngine.getActiveExpiry();
+      if (expInput) expInput.value = activeExpKey;
+      if (expBadge) expBadge.textContent = `Exp: ${activeExpKey}`;
       window.OCEngine.renderAll();
       if (typeof window.OCEngine.scrollToAtm === "function") {
         setTimeout(() => window.OCEngine.scrollToAtm("ocHost-modal"), 60);
