@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261205-3">
-  <link rel="stylesheet" href="style.css?v=20261205-3">
+  <link rel="stylesheet" href="admin.css?v=20261205-4">
+  <link rel="stylesheet" href="style.css?v=20261205-4">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -449,8 +449,8 @@
       <div class="admin-card" style="border: 1px solid #93c5fd; background: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);">
         <div class="admin-card-head" style="background: rgba(239, 246, 255, 0.85); border-bottom: 1px solid #bfdbfe;">
           <div>
-            <h2 style="font-size: 16px; color: #1e3a8a; margin: 0;">💳 UPI ID & Dynamic QR Subscription Plans Setup</h2>
-            <p style="font-size: 12px; color: #3b82f6; margin: 2px 0 0 0;">તમારો UPI ID અને દરેક પ્લાનની ચોક્કસ કિંમત સેટ કરો — યુઝર જે પ્લાન પસંદ કરશે તે જ રકમનો ડાયનેમિક QR કોડ બનશે.</p>
+            <h2 style="font-size: 16px; color: #1e3a8a; margin: 0;">💳 UPI ID &amp; Dynamic QR Subscription Plans Setup</h2>
+            <p style="font-size: 12px; color: #3b82f6; margin: 2px 0 0 0;">તમારો UPI ID, દરેક પ્લાનની કિંમત, વેલિડિટી, અને નીચેનું બધું જ કન્ટેન્ટ (Subtitle, Feature Points, Badge, Button) અહીંથી એડિટ કરો — ફ્રન્ટ-એન્ડ Plan &amp; Pricing પર તરત અપડેટ થશે.</p>
           </div>
           <button type="button" class="admin-btn-primary" onclick="saveAdminUpiAndPlans()">💾 Save UPI & Plans</button>
         </div>
@@ -467,15 +467,16 @@
         </div>
 
         <div style="padding: 4px 18px 14px 18px;">
-          <div class="table-responsive" style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden;">
-            <table class="custom-table" style="margin: 0;">
+          <div class="table-responsive" style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; overflow-x: auto;">
+            <table class="custom-table" style="margin: 0; min-width: 860px;">
               <thead>
                 <tr>
-                  <th>Plan Key</th>
-                  <th>Plan Display Name</th>
-                  <th>Fixed QR Amount (₹)</th>
-                  <th>Validity (Days)</th>
-                  <th>QR Preview</th>
+                  <th style="width: 82px;">Plan</th>
+                  <th style="min-width: 220px;">Name, Subtitle &amp; Badge</th>
+                  <th style="width: 112px;">Price (₹)</th>
+                  <th style="width: 90px;">Days</th>
+                  <th style="min-width: 260px;">Plan Content / Features (1 line = 1 bullet) &amp; CTA</th>
+                  <th style="width: 132px;">Actions</th>
                 </tr>
               </thead>
               <tbody id="adminPlansConfigBody">
@@ -1039,9 +1040,79 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: FULL EDIT SUBSCRIPTION PLAN ==================== -->
+  <div class="admin-modal-overlay" id="editPlanModalOverlay">
+    <div class="admin-modal" style="max-width: 720px; width: 95vw; max-height: 92vh; display: flex; flex-direction: column; background: #ffffff;">
+      <div class="admin-modal-header" style="background: #ffffff; border-bottom: 1px solid #e2e8f0; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 34px; height: 34px; background: #eff6ff; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 17px;">💳</div>
+          <div>
+            <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #0f172a;">Edit Subscription Plan <span id="editPlanModalKeyBadge" style="color: #2563eb; text-transform: uppercase;"></span></h3>
+            <p style="margin: 0; font-size: 12px; color: #64748b;">Modify plan title, subtitle description, price, validity days, badge, button label, and all feature bullet points.</p>
+          </div>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="closeEditPlanModal()" style="color: #64748b; font-size: 20px; cursor: pointer; border: none; background: none;">✕</button>
+      </div>
+
+      <form id="editPlanForm" onsubmit="handleEditPlanSubmit(event)" style="display: flex; flex-direction: column; overflow: hidden; flex: 1;">
+        <div class="admin-modal-body" style="overflow-y: auto; padding: 16px 20px; background: #f8fafc; flex: 1;">
+          <input type="hidden" id="editPlanKeyInput">
+
+          <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px;">
+            <div style="font-size: 12px; font-weight: 700; color: #1e3a8a; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.3px;">1. Plan Header, Pricing &amp; Styling</div>
+            <div class="admin-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px;">
+              <div class="admin-form-group">
+                <label>PLAN DISPLAY NAME</label>
+                <input type="text" id="editPlanNameInput" required placeholder="e.g. Basic Starter" style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>PRICE (₹)</label>
+                <input type="number" id="editPlanPriceInput" min="1" step="1" required style="background: #ffffff; font-weight: 700;">
+              </div>
+              <div class="admin-form-group">
+                <label>VALIDITY (DAYS)</label>
+                <input type="number" id="editPlanDaysInput" min="1" step="1" required style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>HIGHLIGHT BADGE (OPTIONAL)</label>
+                <input type="text" id="editPlanBadgeInput" placeholder="e.g. MOST POPULAR (blank for none)" style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>BUTTON TEXT (CTA)</label>
+                <input type="text" id="editPlanButtonInput" placeholder="e.g. Choose Basic" style="background: #ffffff;">
+              </div>
+            </div>
+            <div class="admin-form-group" style="margin-top: 10px;">
+              <label>PLAN SUBTITLE / SHORT DESCRIPTION (SHOWN BELOW TITLE)</label>
+              <input type="text" id="editPlanDescInput" placeholder="e.g. Perfect for small accounts learning safe option selling." style="background: #ffffff;">
+            </div>
+          </div>
+
+          <div style="background: #ffffff; border: 1.5px solid #93c5fd; border-radius: 10px; padding: 14px 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
+              <div>
+                <div style="font-size: 12.5px; font-weight: 700; color: #1e3a8a;">2. Feature Bullet Points (Shown Under Price / Days)</div>
+                <div style="font-size: 11.5px; color: #64748b; margin-top: 2px;">Edit existing lines, remove lines, or add new bullet points for this plan.</div>
+              </div>
+              <button type="button" class="admin-btn-primary" onclick="addEditPlanFeatureRow('')" style="font-size: 12px; padding: 6px 12px;">➕ Add Feature Line</button>
+            </div>
+            <div id="editPlanFeaturesList" style="display: flex; flex-direction: column; gap: 8px;">
+              <!-- Dynamic feature rows -->
+            </div>
+          </div>
+        </div>
+
+        <div class="admin-modal-footer" style="padding: 12px 20px; background: #ffffff; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn-export" onclick="closeEditPlanModal()">Cancel</button>
+          <button type="submit" class="admin-btn-primary" style="background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); font-weight: 600; padding: 8px 20px;">💾 Save Plan Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261205-3"></script>
-  <script src="script.js?v=20261205-3"></script>
-  <script src="admin.js?v=20261205-3"></script>
+  <script src="option-chain-engine.js?v=20261205-4"></script>
+  <script src="script.js?v=20261205-4"></script>
+  <script src="admin.js?v=20261205-4"></script>
 </body>
 </html>

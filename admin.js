@@ -538,10 +538,66 @@ function parseAndImportCSV(csvText) {
 // 6. PAYMENTS & TRANSACTIONS
 // ==========================================
 const DEFAULT_ADMIN_PLANS = {
-  basic: { id: "basic", name: "Basic Starter", price: 999, durationDays: 30 },
-  silver: { id: "silver", name: "Silver Trader", price: 2499, durationDays: 90 },
-  gold: { id: "gold", name: "Gold Pro", price: 4499, durationDays: 180 },
-  premium: { id: "premium", name: "Premium Elite", price: 7999, durationDays: 365 }
+  basic: {
+    id: "basic",
+    name: "Basic Starter",
+    description: "Perfect for small accounts learning safe option selling.",
+    price: 999,
+    durationDays: 30,
+    features: [
+      "1-2 Weekly Nifty Spreads",
+      "Fixed Target & Stop Loss",
+      "Free Hedging Guidance",
+      "Web Dashboard Access"
+    ],
+    badge: "",
+    buttonText: "Choose Basic"
+  },
+  silver: {
+    id: "silver",
+    name: "Silver Trader",
+    description: "Ideal for consistent monthly returns on NIFTY & BANKNIFTY.",
+    price: 2499,
+    durationDays: 90,
+    features: [
+      "2-3 High Probability Trades/Week",
+      "Iron Condors & Strangle Alerts",
+      "Expiry Day Zero-Hero Special Calls",
+      "Priority Support on WhatsApp"
+    ],
+    badge: "MOST POPULAR",
+    buttonText: "Choose Silver"
+  },
+  gold: {
+    id: "gold",
+    name: "Gold Pro",
+    description: "For serious derivative traders seeking professional hedging.",
+    price: 4499,
+    durationDays: 180,
+    features: [
+      "4-5 Spreads across all Indices",
+      "Dynamic Adjustment & Roll-over Alerts",
+      "Intraday Delta Neutral Strategies",
+      "1-on-1 Portfolio Risk Review"
+    ],
+    badge: "",
+    buttonText: "Choose Gold"
+  },
+  premium: {
+    id: "premium",
+    name: "Premium Elite",
+    description: "Full year institutional level option selling signals.",
+    price: 7999,
+    durationDays: 365,
+    features: [
+      "Unlimited Access to All Signals",
+      "Complete Algorithmic Logic Alerts",
+      "VIP Dedicated Desk Manager",
+      "Highest Margin Benefit Strategies"
+    ],
+    badge: "",
+    buttonText: "Choose Premium"
+  }
 };
 
 function getAdminUpiConfig() {
@@ -563,7 +619,10 @@ function getAdminUpiConfig() {
 function getAdminPlansConfig() {
   const merged = {};
   Object.keys(DEFAULT_ADMIN_PLANS).forEach(k => {
-    merged[k] = { ...DEFAULT_ADMIN_PLANS[k] };
+    merged[k] = {
+      ...DEFAULT_ADMIN_PLANS[k],
+      features: [...DEFAULT_ADMIN_PLANS[k].features]
+    };
   });
   try {
     const raw = localStorage.getItem("liveipo_plans_config");
@@ -571,11 +630,20 @@ function getAdminPlansConfig() {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
         Object.keys(merged).forEach(k => {
-          if (parsed[k]) {
-            merged[k].name = parsed[k].name || merged[k].name;
-            merged[k].price = Number(parsed[k].price) > 0 ? Number(parsed[k].price) : merged[k].price;
-            merged[k].durationDays = Number(parsed[k].durationDays) > 0 ? Number(parsed[k].durationDays) : merged[k].durationDays;
+          const entry = parsed[k];
+          if (!entry || typeof entry !== "object") return;
+          const base = merged[k];
+          if (typeof entry.name === "string" && entry.name.trim()) base.name = entry.name.trim();
+          if (Number(entry.price) > 0) base.price = Number(entry.price);
+          if (Number(entry.durationDays) > 0) base.durationDays = Number(entry.durationDays);
+          if (typeof entry.description === "string") base.description = entry.description.trim();
+          if (Array.isArray(entry.features)) {
+            base.features = entry.features.map(f => String(f || "").trim()).filter(Boolean);
+          } else if (typeof entry.features === "string") {
+            base.features = entry.features.split(/\r?\n/).map(f => f.trim()).filter(Boolean);
           }
+          if (typeof entry.badge === "string") base.badge = entry.badge.trim();
+          if (typeof entry.buttonText === "string" && entry.buttonText.trim()) base.buttonText = entry.buttonText.trim();
         });
       }
     }
@@ -597,26 +665,53 @@ function loadAdminUpiAndPlans() {
 
   tbody.innerHTML = Object.keys(plans).map(key => {
     const p = plans[key];
+    const featText = (Array.isArray(p.features) ? p.features : []).join("\n");
     return `
       <tr>
-        <td><strong style="text-transform: uppercase;">${key}</strong></td>
-        <td>
-          <input type="text" id="planName_${key}" value="${p.name}" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;" />
+        <td style="vertical-align: top; padding-top: 12px;">
+          <strong style="text-transform: uppercase; font-size: 13px; color: #0f172a;">${escapeHtmlAttr(key)}</strong>
+          ${p.badge ? `<div style="margin-top: 5px; display: inline-block; background: linear-gradient(90deg, #2563eb, #10b981); color: #fff; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px;">${escapeHtmlAttr(p.badge)}</div>` : ""}
         </td>
-        <td>
-          <input type="number" id="planPrice_${key}" value="${p.price}" min="1" style="width: 110px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 700;" />
+        <td style="vertical-align: top;">
+          <input type="text" id="planName_${key}" value="${escapeHtmlAttr(p.name)}" placeholder="Plan Display Name" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 600; margin-bottom: 6px;" />
+          <input type="text" id="planDesc_${key}" value="${escapeHtmlAttr(p.description || "")}" placeholder="Short subtitle / description..." style="width: 100%; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; color: #334155; margin-bottom: 6px;" />
+          <input type="text" id="planBadge_${key}" value="${escapeHtmlAttr(p.badge || "")}" placeholder="Badge (e.g. MOST POPULAR)" style="width: 100%; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11.5px; color: #1d4ed8; background: #f8fafc;" />
         </td>
-        <td>
-          <input type="number" id="planDays_${key}" value="${p.durationDays}" min="1" style="width: 90px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;" />
+        <td style="vertical-align: top;">
+          <input type="number" id="planPrice_${key}" value="${Number(p.price) || 1}" min="1" style="width: 102px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 700;" />
         </td>
-        <td>
-          <button type="button" class="btn-extend" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;" onclick="previewPlanUpiQr('${key}')">
-            📱 Preview QR
-          </button>
+        <td style="vertical-align: top;">
+          <input type="number" id="planDays_${key}" value="${Number(p.durationDays) || 30}" min="1" style="width: 78px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;" />
+        </td>
+        <td style="vertical-align: top;">
+          <textarea id="planFeatures_${key}" rows="4" placeholder="1 bullet point per line..." style="width: 100%; min-width: 240px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; line-height: 1.45; color: #1e293b; resize: vertical; font-family: inherit; margin-bottom: 6px;">${escapeHtmlAttr(featText)}</textarea>
+          <input type="text" id="planBtn_${key}" value="${escapeHtmlAttr(p.buttonText || `Choose ${p.name}`)}" placeholder="Button text (e.g. Choose Basic)" style="width: 100%; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11.5px; background: #f8fafc;" />
+        </td>
+        <td style="vertical-align: top;">
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            <button type="button" class="admin-btn-primary" style="padding: 6px 10px; font-size: 12px; font-weight: 600; justify-content: center;" onclick="openEditPlanModal('${key}')">
+              ✏️ Edit Full
+            </button>
+            <button type="button" class="btn-extend" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;" onclick="previewPlanUpiQr('${key}')">
+              📱 Preview QR
+            </button>
+          </div>
         </td>
       </tr>
     `;
   }).join("");
+}
+
+function persistAdminPlansConfig(updatedPlans) {
+  localStorage.setItem("liveipo_plans_config", JSON.stringify(updatedPlans));
+  localStorage.setItem("liveipo_plans_config_updated_at", String(Date.now()));
+  loadAdminUpiAndPlans();
+  if (typeof syncFrontendPlanCards === "function") {
+    syncFrontendPlanCards();
+  }
+  if (typeof syncPlansToCloudWorker === "function") {
+    syncPlansToCloudWorker(updatedPlans);
+  }
 }
 
 function saveAdminUpiAndPlans() {
@@ -637,19 +732,30 @@ function saveAdminUpiAndPlans() {
   const updatedPlans = {};
   Object.keys(currentPlans).forEach(key => {
     const nameEl = document.getElementById(`planName_${key}`);
+    const descEl = document.getElementById(`planDesc_${key}`);
+    const badgeEl = document.getElementById(`planBadge_${key}`);
     const priceEl = document.getElementById(`planPrice_${key}`);
     const daysEl = document.getElementById(`planDays_${key}`);
+    const featuresEl = document.getElementById(`planFeatures_${key}`);
+    const btnEl = document.getElementById(`planBtn_${key}`);
+    const cleanName = (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : currentPlans[key].name;
+    const features = featuresEl
+      ? featuresEl.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+      : [...(currentPlans[key].features || [])];
     updatedPlans[key] = {
       id: key,
-      name: (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : currentPlans[key].name,
+      name: cleanName,
+      description: descEl ? descEl.value.trim() : (currentPlans[key].description || ""),
       price: (priceEl && Number(priceEl.value) > 0) ? Number(priceEl.value) : currentPlans[key].price,
-      durationDays: (daysEl && Number(daysEl.value) > 0) ? Number(daysEl.value) : currentPlans[key].durationDays
+      durationDays: (daysEl && Number(daysEl.value) > 0) ? Number(daysEl.value) : currentPlans[key].durationDays,
+      features,
+      badge: badgeEl ? badgeEl.value.trim() : (currentPlans[key].badge || ""),
+      buttonText: (btnEl && btnEl.value.trim()) ? btnEl.value.trim() : (currentPlans[key].buttonText || `Choose ${cleanName}`)
     };
   });
 
-  localStorage.setItem("liveipo_plans_config", JSON.stringify(updatedPlans));
-  loadAdminUpiAndPlans();
-  alert("✓ UPI ID અને Subscription Plans સફળતાપૂર્વક સેવ થઈ ગયા છે!");
+  persistAdminPlansConfig(updatedPlans);
+  alert("✓ UPI ID અને Subscription Plans (કિંમત, વેલિડિટી અને કન્ટેન્ટ) સફળતાપૂર્વક સેવ થઈ ગયા છે!");
 }
 
 function previewPlanUpiQr(planKey) {
@@ -1083,7 +1189,59 @@ async function pullCloudPaymentsIntoAdmin() {
 
 if (typeof window !== "undefined") {
   setTimeout(pullCloudPaymentsIntoAdmin, 900);
+  setTimeout(() => {
+    if (typeof pullCloudPlansIntoAdmin === "function") pullCloudPlansIntoAdmin();
+  }, 950);
 }
+
+async function syncPlansToCloudWorker(plans) {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey || !plans || typeof plans !== "object") return;
+  try {
+    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
+    const stJson = await stRes.json();
+    if (!stJson || stJson.plansSyncEnabled !== true) return;
+    const saveRes = await fetch(`${workerUrl}/plans/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: JSON.stringify({ plans })
+    });
+    if (saveRes.ok) {
+      const saveJson = await saveRes.json();
+      if (saveJson && typeof saveJson.updatedAt === "number") {
+        localStorage.setItem("liveipo_plans_config_updated_at", String(saveJson.updatedAt));
+      }
+    }
+  } catch (e) {}
+}
+
+async function pullCloudPlansIntoAdmin() {
+  const { workerUrl } = getWorkerCredsForPayments();
+  if (!workerUrl) return;
+  try {
+    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
+    const stJson = await stRes.json();
+    if (!stJson || stJson.plansSyncEnabled !== true) return;
+    const res = await fetch(`${workerUrl}/plans/list`, { cache: "no-store" });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (!json || json.status !== "ok" || !json.plans || typeof json.plans !== "object") return;
+
+    const cloudTs = Number(json.updatedAt || 0);
+    const localRaw = localStorage.getItem("liveipo_plans_config");
+    const localTs = Number(localStorage.getItem("liveipo_plans_config_updated_at") || 0);
+    if (localRaw && localTs > cloudTs) return;
+
+    const nextRaw = JSON.stringify(json.plans);
+    if (localRaw !== nextRaw) {
+      localStorage.setItem("liveipo_plans_config", nextRaw);
+      if (cloudTs > 0) localStorage.setItem("liveipo_plans_config_updated_at", String(cloudTs));
+      loadAdminUpiAndPlans();
+    }
+  } catch (e) {}
+}
+
+window.syncPlansToCloudWorker = syncPlansToCloudWorker;
 
 async function syncTradesToCloudWorker(trades) {
   const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
@@ -2062,6 +2220,7 @@ function escapeHtmlAttr(val) {
   return String(val === undefined || val === null ? "" : val)
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 }
@@ -2335,4 +2494,124 @@ if (typeof window !== "undefined") {
   window.addEditableTradeLegRow = addEditableTradeLegRow;
   window.removeEditableTradeLegRow = removeEditableTradeLegRow;
   window.handleEditBasketTradeSubmit = handleEditBasketTradeSubmit;
+}
+
+// ========================================================
+// FULL EDIT SUBSCRIPTION PLAN MODAL (ADMIN)
+// ========================================================
+function renderEditPlanFeatureRowHtml(text) {
+  return `
+    <div class="edit-plan-feature-row" style="display: flex; align-items: center; gap: 8px;">
+      <span style="color: #10b981; font-weight: 800; font-size: 15px;">✓</span>
+      <input type="text" class="edit-plan-feature-input" value="${escapeHtmlAttr(text || "")}" placeholder="Enter plan feature / content point..." style="flex: 1; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; background: #ffffff;" />
+      <button type="button" onclick="removeEditPlanFeatureRow(this)" title="Remove line" style="background: #fee2e2; color: #dc2626; border: none; border-radius: 6px; padding: 6px 10px; font-size: 12px; font-weight: 700; cursor: pointer;">✕</button>
+    </div>
+  `;
+}
+
+function addEditPlanFeatureRow(initialText) {
+  const listEl = document.getElementById("editPlanFeaturesList");
+  if (!listEl) return;
+  const wrap = document.createElement("div");
+  wrap.innerHTML = renderEditPlanFeatureRowHtml(initialText || "");
+  if (wrap.firstElementChild) {
+    listEl.appendChild(wrap.firstElementChild);
+  }
+}
+
+function removeEditPlanFeatureRow(btn) {
+  const row = btn && btn.closest ? btn.closest(".edit-plan-feature-row") : null;
+  if (row) row.remove();
+}
+
+function openEditPlanModal(planKey) {
+  const plans = getAdminPlansConfig();
+  const basePlan = plans[planKey];
+  if (!basePlan) return;
+
+  // Pick up any unsaved inline edits for this row if present
+  const inlineName = document.getElementById(`planName_${planKey}`);
+  const inlineDesc = document.getElementById(`planDesc_${planKey}`);
+  const inlineBadge = document.getElementById(`planBadge_${planKey}`);
+  const inlinePrice = document.getElementById(`planPrice_${planKey}`);
+  const inlineDays = document.getElementById(`planDays_${planKey}`);
+  const inlineFeatures = document.getElementById(`planFeatures_${planKey}`);
+  const inlineBtn = document.getElementById(`planBtn_${planKey}`);
+
+  const currentFeatures = inlineFeatures
+    ? inlineFeatures.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    : (Array.isArray(basePlan.features) ? basePlan.features : []);
+
+  const badgeTitle = document.getElementById("editPlanModalKeyBadge");
+  if (badgeTitle) badgeTitle.textContent = `(${String(planKey).toUpperCase()})`;
+
+  document.getElementById("editPlanKeyInput").value = planKey;
+  document.getElementById("editPlanNameInput").value = inlineName ? inlineName.value : basePlan.name;
+  document.getElementById("editPlanPriceInput").value = inlinePrice ? Number(inlinePrice.value) || basePlan.price : basePlan.price;
+  document.getElementById("editPlanDaysInput").value = inlineDays ? Number(inlineDays.value) || basePlan.durationDays : basePlan.durationDays;
+  document.getElementById("editPlanBadgeInput").value = inlineBadge ? inlineBadge.value : (basePlan.badge || "");
+  document.getElementById("editPlanButtonInput").value = inlineBtn ? inlineBtn.value : (basePlan.buttonText || `Choose ${basePlan.name}`);
+  document.getElementById("editPlanDescInput").value = inlineDesc ? inlineDesc.value : (basePlan.description || "");
+
+  const listEl = document.getElementById("editPlanFeaturesList");
+  if (listEl) {
+    listEl.innerHTML = currentFeatures.length > 0
+      ? currentFeatures.map(f => renderEditPlanFeatureRowHtml(f)).join("")
+      : renderEditPlanFeatureRowHtml("");
+  }
+
+  const overlay = document.getElementById("editPlanModalOverlay");
+  if (overlay) overlay.classList.add("active");
+}
+
+function closeEditPlanModal() {
+  const overlay = document.getElementById("editPlanModalOverlay");
+  if (overlay) overlay.classList.remove("active");
+}
+
+function handleEditPlanSubmit(event) {
+  if (event) event.preventDefault();
+  const planKey = document.getElementById("editPlanKeyInput").value;
+  const plans = getAdminPlansConfig();
+  if (!planKey || !plans[planKey]) return;
+
+  const cleanName = (document.getElementById("editPlanNameInput").value || "").trim() || plans[planKey].name;
+  const rawPrice = Number(document.getElementById("editPlanPriceInput").value);
+  const rawDays = Number(document.getElementById("editPlanDaysInput").value);
+  const cleanDesc = (document.getElementById("editPlanDescInput").value || "").trim();
+  const cleanBadge = (document.getElementById("editPlanBadgeInput").value || "").trim();
+  const cleanBtn = (document.getElementById("editPlanButtonInput").value || "").trim() || `Choose ${cleanName}`;
+
+  const featureInputs = Array.from(document.querySelectorAll("#editPlanFeaturesList .edit-plan-feature-input"));
+  const features = featureInputs.map(inp => String(inp.value || "").trim()).filter(Boolean);
+
+  plans[planKey] = {
+    id: planKey,
+    name: cleanName,
+    description: cleanDesc,
+    price: rawPrice > 0 ? rawPrice : plans[planKey].price,
+    durationDays: rawDays > 0 ? Math.round(rawDays) : plans[planKey].durationDays,
+    features,
+    badge: cleanBadge,
+    buttonText: cleanBtn
+  };
+
+  persistAdminPlansConfig(plans);
+  closeEditPlanModal();
+  if (typeof showToast === "function") {
+    showToast(`✓ ${cleanName} (${planKey.toUpperCase()}) plan & content updated!`);
+  } else {
+    alert(`✓ ${cleanName} plan સફળતાપૂર્વક અપડેટ થઈ ગયો છે!`);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.openEditPlanModal = openEditPlanModal;
+  window.closeEditPlanModal = closeEditPlanModal;
+  window.addEditPlanFeatureRow = addEditPlanFeatureRow;
+  window.removeEditPlanFeatureRow = removeEditPlanFeatureRow;
+  window.handleEditPlanSubmit = handleEditPlanSubmit;
+  window.getAdminPlansConfig = getAdminPlansConfig;
+  window.loadAdminUpiAndPlans = loadAdminUpiAndPlans;
+  window.saveAdminUpiAndPlans = saveAdminUpiAndPlans;
 }

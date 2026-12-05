@@ -439,6 +439,7 @@ export default {
         paymentSyncEnabled: Boolean(kv),
         subscriptionSyncEnabled: Boolean(kv),
         tradesSyncEnabled: Boolean(kv),
+        plansSyncEnabled: Boolean(kv),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
         userIdMasked: maskId(creds.userId),
@@ -889,6 +890,60 @@ export default {
       const trades = Array.isArray(body && body.trades) ? body.trades.slice(0, 100) : [];
       await kv.put("published_trades", JSON.stringify(trades));
       return jsonResponse({ status: "ok", count: trades.length });
+    }
+
+    // 8. Subscription Plans & Content Sync (Admin Plan Editor -> Live Frontend Plan & Pricing)
+    if (request.method === "GET" && path === "/plans/list") {
+      if (!kv) {
+        return jsonResponse({ status: "error", error: "Plans storage (KV) is not bound." }, 501);
+      }
+      const stored = await kv.get("plans_config", { type: "json" });
+      const plans = stored && stored.plans && typeof stored.plans === "object"
+        ? stored.plans
+        : (stored && typeof stored === "object" && !("plans" in stored) ? stored : null);
+      const updatedAt = stored && typeof stored.updatedAt === "number" ? stored.updatedAt : 0;
+      return jsonResponse({ status: "ok", plans, updatedAt }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (request.method === "POST" && path === "/plans/sync") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const rawPlans = body && body.plans;
+      if (!rawPlans || typeof rawPlans !== "object" || Array.isArray(rawPlans)) {
+        return jsonResponse({ status: "error", error: "plans object is required." }, 400);
+      }
+      const sanitizedPlans = {};
+      Object.keys(rawPlans).slice(0, 12).forEach(key => {
+        const cleanKey = String(key || "").trim().toLowerCase();
+        const item = rawPlans[key];
+        if (!cleanKey || !item || typeof item !== "object") return;
+        const featuresList = Array.isArray(item.features)
+          ? item.features.map(f => String(f || "").trim()).filter(Boolean).slice(0, 20)
+          : String(item.features || "").split(/\r?\n/).map(f => f.trim()).filter(Boolean).slice(0, 20);
+        sanitizedPlans[cleanKey] = {
+          id: cleanKey,
+          name: String(item.name || cleanKey).trim().slice(0, 80),
+          description: typeof item.description === "string" ? item.description.trim().slice(0, 280) : "",
+          price: Number(item.price) > 0 ? Math.round(Number(item.price) * 100) / 100 : 1,
+          durationDays: Number(item.durationDays) > 0 ? Math.round(Number(item.durationDays)) : 30,
+          features: featuresList,
+          badge: typeof item.badge === "string" ? item.badge.trim().slice(0, 40) : "",
+          buttonText: typeof item.buttonText === "string" ? item.buttonText.trim().slice(0, 60) : ""
+        };
+      });
+      if (Object.keys(sanitizedPlans).length === 0) {
+        return jsonResponse({ status: "error", error: "At least one valid plan is required." }, 400);
+      }
+      const updatedAt = Date.now();
+      await kv.put("plans_config", JSON.stringify({ plans: sanitizedPlans, updatedAt }));
+      return jsonResponse({ status: "ok", updatedAt, count: Object.keys(sanitizedPlans).length });
     }
 
     // Block all other paths cleanly

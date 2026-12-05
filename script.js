@@ -220,16 +220,86 @@ let _workerAuthEnabled = false;
 let _workerPaymentSyncEnabled = false;
 let _workerSubscriptionSyncEnabled = false;
 let _workerTradesSyncEnabled = false;
+let _workerPlansSyncEnabled = false;
 let uploadedPaymentScreenshotDataUrl = "";
 window._pendingPlanAfterAuth = "";
 
-// Default Plans
+// Default Plans (with full editable descriptions, features, badge & CTA)
 const PLANS = {
-  basic: { id: "basic", name: "Basic Starter", price: 999, durationDays: 30, trades: "1-2 / day" },
-  silver: { id: "silver", name: "Silver Trader", price: 2499, durationDays: 90, trades: "2-3 / day" },
-  gold: { id: "gold", name: "Gold Pro", price: 4499, durationDays: 180, trades: "3-5 / day + Hedging" },
-  premium: { id: "premium", name: "Premium Elite", price: 7999, durationDays: 365, trades: "All Access + Direct Support" }
+  basic: {
+    id: "basic",
+    name: "Basic Starter",
+    description: "Perfect for small accounts learning safe option selling.",
+    price: 999,
+    durationDays: 30,
+    trades: "1-2 / day",
+    features: [
+      "1-2 Weekly Nifty Spreads",
+      "Fixed Target & Stop Loss",
+      "Free Hedging Guidance",
+      "Web Dashboard Access"
+    ],
+    badge: "",
+    buttonText: "Choose Basic"
+  },
+  silver: {
+    id: "silver",
+    name: "Silver Trader",
+    description: "Ideal for consistent monthly returns on NIFTY & BANKNIFTY.",
+    price: 2499,
+    durationDays: 90,
+    trades: "2-3 / day",
+    features: [
+      "2-3 High Probability Trades/Week",
+      "Iron Condors & Strangle Alerts",
+      "Expiry Day Zero-Hero Special Calls",
+      "Priority Support on WhatsApp"
+    ],
+    badge: "MOST POPULAR",
+    buttonText: "Choose Silver"
+  },
+  gold: {
+    id: "gold",
+    name: "Gold Pro",
+    description: "For serious derivative traders seeking professional hedging.",
+    price: 4499,
+    durationDays: 180,
+    trades: "3-5 / day + Hedging",
+    features: [
+      "4-5 Spreads across all Indices",
+      "Dynamic Adjustment & Roll-over Alerts",
+      "Intraday Delta Neutral Strategies",
+      "1-on-1 Portfolio Risk Review"
+    ],
+    badge: "",
+    buttonText: "Choose Gold"
+  },
+  premium: {
+    id: "premium",
+    name: "Premium Elite",
+    description: "Full year institutional level option selling signals.",
+    price: 7999,
+    durationDays: 365,
+    trades: "All Access + Direct Support",
+    features: [
+      "Unlimited Access to All Signals",
+      "Complete Algorithmic Logic Alerts",
+      "VIP Dedicated Desk Manager",
+      "Highest Margin Benefit Strategies"
+    ],
+    badge: "",
+    buttonText: "Choose Premium"
+  }
 };
+
+function escapePlanHtml(val) {
+  return String(val === undefined || val === null ? "" : val)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function getUpiConfig() {
   try {
@@ -250,7 +320,10 @@ function getUpiConfig() {
 function getDynamicPlans() {
   const merged = {};
   Object.keys(PLANS).forEach(k => {
-    merged[k] = { ...PLANS[k] };
+    merged[k] = {
+      ...PLANS[k],
+      features: Array.isArray(PLANS[k].features) ? [...PLANS[k].features] : []
+    };
   });
   try {
     const raw = localStorage.getItem("liveipo_plans_config");
@@ -258,11 +331,20 @@ function getDynamicPlans() {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
         Object.keys(merged).forEach(k => {
-          if (parsed[k]) {
-            merged[k].name = parsed[k].name || merged[k].name;
-            merged[k].price = Number(parsed[k].price) > 0 ? Number(parsed[k].price) : merged[k].price;
-            merged[k].durationDays = Number(parsed[k].durationDays) > 0 ? Number(parsed[k].durationDays) : merged[k].durationDays;
+          const entry = parsed[k];
+          if (!entry || typeof entry !== "object") return;
+          const base = merged[k];
+          if (typeof entry.name === "string" && entry.name.trim()) base.name = entry.name.trim();
+          if (Number(entry.price) > 0) base.price = Number(entry.price);
+          if (Number(entry.durationDays) > 0) base.durationDays = Number(entry.durationDays);
+          if (typeof entry.description === "string") base.description = entry.description.trim();
+          if (Array.isArray(entry.features)) {
+            base.features = entry.features.map(f => String(f || "").trim()).filter(Boolean);
+          } else if (typeof entry.features === "string") {
+            base.features = entry.features.split(/\r?\n/).map(f => f.trim()).filter(Boolean);
           }
+          if (typeof entry.badge === "string") base.badge = entry.badge.trim();
+          if (typeof entry.buttonText === "string" && entry.buttonText.trim()) base.buttonText = entry.buttonText.trim();
         });
       }
     }
@@ -279,18 +361,56 @@ function buildUpiPayUri(upiCfg, plan) {
 }
 
 function syncFrontendPlanCards() {
+  if (typeof document === "undefined") return;
   const plans = getDynamicPlans();
   Object.keys(plans).forEach(key => {
     const card = document.querySelector(`[data-plan-key="${key}"]`);
     if (!card) return;
     const plan = plans[key];
     const nameEl = card.querySelector(".plan-name");
+    const descEl = card.querySelector(".plan-desc");
     const amountEl = card.querySelector(".plan-amount");
     const durEl = card.querySelector(".plan-duration");
+    const featuresEl = card.querySelector(".plan-features");
+    const btnEl = card.querySelector(".btn-select-plan");
+    let badgeEl = card.querySelector(".popular-badge");
+
     if (nameEl) nameEl.textContent = plan.name;
-    if (amountEl) amountEl.textContent = `₹${plan.price.toLocaleString("en-IN")}`;
+    if (descEl) {
+      descEl.textContent = plan.description || "";
+      if (descEl.style) descEl.style.display = plan.description ? "" : "none";
+    }
+    if (amountEl) amountEl.textContent = `₹${Number(plan.price || 0).toLocaleString("en-IN")}`;
     if (durEl) durEl.textContent = `/ ${plan.durationDays} Days`;
+
+    if (plan.badge && plan.badge.trim()) {
+      if (card.classList && typeof card.classList.add === "function") card.classList.add("popular");
+      if (!badgeEl && typeof document.createElement === "function" && typeof card.prepend === "function") {
+        badgeEl = document.createElement("div");
+        badgeEl.className = "popular-badge";
+        card.prepend(badgeEl);
+      }
+      if (badgeEl) badgeEl.textContent = plan.badge.trim();
+    } else {
+      if (card.classList && typeof card.classList.remove === "function") card.classList.remove("popular");
+      if (badgeEl && typeof badgeEl.remove === "function") badgeEl.remove();
+    }
+
+    if (featuresEl) {
+      const items = Array.isArray(plan.features) ? plan.features : [];
+      featuresEl.innerHTML = items
+        .map(f => `<li><span class="check-icon">✓</span> ${escapePlanHtml(f)}</li>`)
+        .join("");
+    }
+    if (btnEl) {
+      btnEl.textContent = plan.buttonText || `Choose ${plan.name}`;
+    }
   });
+}
+
+if (typeof window !== "undefined") {
+  window.getDynamicPlans = getDynamicPlans;
+  window.syncFrontendPlanCards = syncFrontendPlanCards;
 }
 
 // ==========================================
@@ -747,6 +867,10 @@ async function checkWorkerAuthSupport() {
       _workerTradesSyncEnabled = true;
       syncPublishedTradesFromCloud();
     }
+    if (data && data.plansSyncEnabled === true) {
+      _workerPlansSyncEnabled = true;
+      syncPlansFromCloud();
+    }
   } catch (e) {}
 }
 
@@ -799,6 +923,32 @@ async function syncPublishedTradesFromCloud() {
       if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
       if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
       if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+    }
+  } catch (e) {}
+}
+
+async function syncPlansFromCloud() {
+  if (!_workerPlansSyncEnabled) return;
+  try {
+    const res = await fetch(`${AUTH_WORKER_URL}/plans/list`, { cache: "no-store" });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (!json || json.status !== "ok" || !json.plans || typeof json.plans !== "object") return;
+
+    const cloudTs = Number(json.updatedAt || 0);
+    const localRaw = localStorage.getItem("liveipo_plans_config");
+    const localTs = Number(localStorage.getItem("liveipo_plans_config_updated_at") || 0);
+    if (localRaw && localTs > cloudTs) return;
+
+    const nextRaw = JSON.stringify(json.plans);
+    if (localRaw !== nextRaw) {
+      localStorage.setItem("liveipo_plans_config", nextRaw);
+      if (cloudTs > 0) localStorage.setItem("liveipo_plans_config_updated_at", String(cloudTs));
+      syncFrontendPlanCards();
+      if (typeof renderSubscriptionTab === "function") {
+        const user = getCurrentUser();
+        renderSubscriptionTab(user ? getUserIsolatedData(user.email) : { plan: "Free", trades: [], payments: [] });
+      }
     }
   } catch (e) {}
 }
@@ -1712,6 +1862,7 @@ function loadDashboardData() {
   renderPnlAnalysisPage();
   renderSubscriptionTab(userData);
   renderPaymentsTab(userData);
+  syncFrontendPlanCards();
 }
 
 function renderDashboardAccessWidgets(ctx, liveCount) {
@@ -2408,10 +2559,11 @@ function renderSubscriptionTab(userData) {
       return `
         <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
           <div>
-            <div style="font-weight:700; color:#0f172a;">${p.name}</div>
-            <div style="font-size:12px; color:#64748b;">₹${p.price.toLocaleString("en-IN")} / ${p.durationDays} Days</div>
+            <div style="font-weight:700; color:#0f172a;">${escapePlanHtml(p.name)}</div>
+            <div style="font-size:12px; color:#64748b;">₹${Number(p.price || 0).toLocaleString("en-IN")} / ${p.durationDays} Days</div>
+            ${p.description ? `<div style="font-size:11.5px; color:#475569; margin-top:3px;">${escapePlanHtml(p.description)}</div>` : ""}
           </div>
-          <button type="button" class="btn-select-plan" style="max-width:140px; padding:7px 12px; font-size:12.5px;" onclick="startPlanSubscription('${k}')">Buy Plan</button>
+          <button type="button" class="btn-select-plan" style="max-width:140px; padding:7px 12px; font-size:12.5px;" onclick="startPlanSubscription('${k}')">${escapePlanHtml(p.buttonText || "Buy Plan")}</button>
         </div>
       `;
     }).join("");
@@ -4146,6 +4298,9 @@ setInterval(() => {
   if (_workerTradesSyncEnabled) {
     syncPublishedTradesFromCloud();
   }
+  if (_workerPlansSyncEnabled) {
+    syncPlansFromCloud();
+  }
   const user = getCurrentUser();
   if (user && user.email) {
     if (_workerPaymentSyncEnabled) syncUserPaymentsFromCloud();
@@ -4159,6 +4314,9 @@ if (typeof window !== "undefined") {
       if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
       if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
       if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+    } else if (ev && (ev.key === "liveipo_plans_config" || ev.key === "liveipo_plans_config_updated_at")) {
+      syncFrontendPlanCards();
+      loadDashboardData();
     } else if (ev && (ev.key === "liveipo_users_db" || ev.key === "liveipo_payments_db" || String(ev.key || "").startsWith("liveipo_user_"))) {
       renderAuthUI();
       loadDashboardData();
