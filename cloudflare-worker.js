@@ -777,6 +777,28 @@ export default {
       }
 
       const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+      const LIFETIME_OWNER_EMAILS = new Set(["mehul26587@gmail.com"]);
+      if (LIFETIME_OWNER_EMAILS.has(email)) {
+        return jsonResponse({
+          status: "ok",
+          email,
+          subscription: {
+            mode: "ACTIVE_SUBSCRIBER",
+            isPremium: true,
+            isLifetime: true,
+            isOwner: true,
+            plan: "Lifetime Owner Access",
+            planId: "lifetime",
+            startDate: istToday,
+            expiryDate: "Lifetime",
+            subscriptionVerified: true,
+            verifiedInvoiceId: "OWNER-LIFETIME",
+            verifiedAmount: 0,
+            paymentMethod: "Owner Lifetime Access",
+            status: "LIFETIME"
+          }
+        }, 200, { "Cache-Control": "no-store" });
+      }
       let sub = await kv.get(`sub_user:${email}`, { type: "json" });
       if (!sub) {
         const list = (await kv.get("payments_list", { type: "json" })) || [];

@@ -37,6 +37,12 @@ var BASE_NIFTY_CHAIN_SNAPSHOT = window.BASE_NIFTY_CHAIN_SNAPSHOT || {
 // STRICT EMAIL-BOUND USER ACCESS & SUBSCRIPTION RESOLVER
 // Modes: GUEST | FREE_USER | EXPIRED_SUBSCRIBER | ACTIVE_SUBSCRIBER
 // ========================================================
+const LIFETIME_OWNER_EMAILS = new Set(["mehul26587@gmail.com"]);
+
+function isLifetimeOwnerEmail(email) {
+  return LIFETIME_OWNER_EMAILS.has(String(email || "").trim().toLowerCase());
+}
+
 function getTodayIstIso() {
   const now = new Date();
   const utc = now.getTime() + now.getTimezoneOffset() * 60000;
@@ -71,6 +77,27 @@ function getUserAccessContext() {
   const paidPayments = payments.filter(p => String(p.status || "").toUpperCase() === "PAID");
   const pendingPayment = payments.find(p => String(p.status || "").toUpperCase() === "PENDING_VERIFICATION") || null;
   const todayIso = getTodayIstIso();
+
+  if (isLifetimeOwnerEmail(email)) {
+    return {
+      mode: "ACTIVE_SUBSCRIBER",
+      isLoggedIn: true,
+      isPremium: true,
+      isLifetime: true,
+      isOwner: true,
+      email,
+      name: user.name || "Mehul",
+      plan: "Lifetime Owner Access",
+      planId: "lifetime",
+      startDate: userData.startDate || todayIso,
+      expiryDate: "Lifetime",
+      daysLeft: 99999,
+      statusLabel: "∞ Lifetime Access",
+      pendingPayment,
+      latestPaidPayment: paidPayments[0] || null,
+      payments
+    };
+  }
 
   const hasVerifiedSub = Boolean(
     userData.subscriptionVerified === true ||
@@ -757,7 +784,14 @@ function getUserIsolatedData(email) {
 
   // Strip unverified legacy "Free Trial" auto-unlocks so Free Accounts remain strictly FREE
   const hasAnyPaid = data.payments.some(p => String(p.status || "").toUpperCase() === "PAID");
-  if ((data.plan === "Free Trial" || data.planId === "free") && !data.subscriptionVerified && !hasAnyPaid) {
+  if (isLifetimeOwnerEmail(cleanEmail)) {
+    data.plan = "Lifetime Owner Access";
+    data.planId = "lifetime";
+    data.startDate = data.startDate || getTodayIstIso();
+    data.expiryDate = "Lifetime";
+    data.status = "LIFETIME";
+    data.subscriptionVerified = true;
+  } else if ((data.plan === "Free Trial" || data.planId === "free") && !data.subscriptionVerified && !hasAnyPaid) {
     data.plan = "Free Plan";
     data.planId = "free";
     data.startDate = "";
@@ -879,6 +913,7 @@ async function syncUserSubscriptionFromCloud() {
   if (!user || !user.email || !_workerSubscriptionSyncEnabled) return;
   try {
     const email = String(user.email).trim().toLowerCase();
+    if (isLifetimeOwnerEmail(email)) return;
     const res = await fetch(`${AUTH_WORKER_URL}/subscription/status?email=${encodeURIComponent(email)}`, { cache: "no-store" });
     if (!res.ok) return;
     const json = await res.json();
@@ -1294,7 +1329,12 @@ function renderAuthUI() {
       const emailEl = document.getElementById("userEmailText");
       if (emailEl) emailEl.textContent = ctx.email;
       if (accessPill) {
-        if (ctx.mode === "ACTIVE_SUBSCRIBER") {
+        if (ctx.isLifetime) {
+          accessPill.textContent = "👑 Lifetime Owner";
+          accessPill.style.background = "linear-gradient(135deg, #fef3c7 0%, #dcfce7 100%)";
+          accessPill.style.color = "#065f46";
+          accessPill.style.borderColor = "#34d399";
+        } else if (ctx.mode === "ACTIVE_SUBSCRIBER") {
           accessPill.textContent = `👑 ${ctx.plan}`;
           accessPill.style.background = "#dcfce7";
           accessPill.style.color = "#15803d";
@@ -1320,9 +1360,11 @@ function renderAuthUI() {
       if (sEmail) sEmail.textContent = ctx.email;
       const sPlan = document.getElementById("sidebarUserPlan");
       if (sPlan) {
-        sPlan.textContent = ctx.mode === "ACTIVE_SUBSCRIBER"
-          ? `${ctx.plan} (${ctx.daysLeft}d Left)`
-          : (ctx.mode === "EXPIRED_SUBSCRIBER" ? `${ctx.plan} • EXPIRED` : "Free Account");
+        sPlan.textContent = ctx.isLifetime
+          ? "👑 Lifetime Owner (Full Rights)"
+          : (ctx.mode === "ACTIVE_SUBSCRIBER"
+              ? `${ctx.plan} (${ctx.daysLeft}d Left)`
+              : (ctx.mode === "EXPIRED_SUBSCRIBER" ? `${ctx.plan} • EXPIRED` : "Free Account"));
       }
     }
   } else {
@@ -1838,18 +1880,22 @@ function loadDashboardData() {
     dashPlanSlot.style.color = ctx.isPremium ? "#059669" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "#dc2626" : "#0f172a");
   }
   if (dashPlanSub) {
-    dashPlanSub.textContent = ctx.mode === "ACTIVE_SUBSCRIBER"
-      ? `Valid till ${ctx.expiryDate} (${ctx.daysLeft}d left)`
-      : (ctx.mode === "EXPIRED_SUBSCRIBER"
-          ? `Expired on ${ctx.expiryDate}`
-          : (ctx.mode === "FREE_USER" ? `${ctx.email} • Free Access` : "Login & subscribe to unlock"));
+    dashPlanSub.textContent = ctx.isLifetime
+      ? "∞ Lifetime Unlimited Access • Full Rights"
+      : (ctx.mode === "ACTIVE_SUBSCRIBER"
+          ? `Valid till ${ctx.expiryDate} (${ctx.daysLeft}d left)`
+          : (ctx.mode === "EXPIRED_SUBSCRIBER"
+              ? `Expired on ${ctx.expiryDate}`
+              : (ctx.mode === "FREE_USER" ? `${ctx.email} • Free Access` : "Login & subscribe to unlock")));
   }
   if (dashBadge) {
-    dashBadge.textContent = ctx.mode === "ACTIVE_SUBSCRIBER"
-      ? `Active: ${ctx.plan}`
-      : (ctx.mode === "EXPIRED_SUBSCRIBER"
-          ? "Expired Subscription"
-          : (ctx.mode === "FREE_USER" ? "Free User" : "Guest User"));
+    dashBadge.textContent = ctx.isLifetime
+      ? "👑 Lifetime Full Access"
+      : (ctx.mode === "ACTIVE_SUBSCRIBER"
+          ? `Active: ${ctx.plan}`
+          : (ctx.mode === "EXPIRED_SUBSCRIBER"
+              ? "Expired Subscription"
+              : (ctx.mode === "FREE_USER" ? "Free User" : "Guest User")));
   }
 
   renderDashboardAccessWidgets(ctx, liveBaskets.length);
@@ -1871,7 +1917,7 @@ function renderDashboardAccessWidgets(ctx, liveCount) {
   const sideBody = document.getElementById("dashboardAccountSideBody");
 
   if (tagEl) {
-    tagEl.textContent = ctx.isPremium ? "✅ Premium Unlocked" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "⚠️ Expired" : "🔒 Locked");
+    tagEl.textContent = ctx.isLifetime ? "👑 Lifetime Full Rights" : (ctx.isPremium ? "✅ Premium Unlocked" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "⚠️ Expired" : "🔒 Locked"));
     tagEl.style.background = ctx.isPremium ? "#dcfce7" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "#fee2e2" : "#fef3c7");
     tagEl.style.color = ctx.isPremium ? "#15803d" : (ctx.mode === "EXPIRED_SUBSCRIBER" ? "#dc2626" : "#92400e");
   }
@@ -1881,11 +1927,11 @@ function renderDashboardAccessWidgets(ctx, liveCount) {
       mainBody.innerHTML = `
         <div style="background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%); border: 1px solid #86efac; border-radius: 12px; padding: 18px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-            <span style="font-size: 13px; font-weight: 700; color: #065f46;">👑 Active Premium Access Unlocked (${ctx.plan})</span>
-            <span style="background:#ffffff; color:#059669; border:1px solid #a7f3d0; padding:3px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">${ctx.daysLeft} Days Remaining</span>
+            <span style="font-size: 13px; font-weight: 700; color: #065f46;">👑 ${ctx.isLifetime ? "Lifetime Owner Full Access Unlocked" : `Active Premium Access Unlocked (${ctx.plan})`}</span>
+            <span style="background:#ffffff; color:#059669; border:1px solid #a7f3d0; padding:3px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">${ctx.isLifetime ? "∞ Lifetime Unlimited" : `${ctx.daysLeft} Days Remaining`}</span>
           </div>
           <p style="font-size: 13.5px; color: #334155; margin: 0 0 14px 0; line-height: 1.5;">
-            Welcome back, <strong>${ctx.name}</strong> (<code>${ctx.email}</code>). There are currently <strong>${liveCount} active live trade basket(s)</strong> unlocked with exact strikes, entries, live LTPs &amp; CSV reports.
+            Welcome back, <strong>${ctx.name}</strong> (<code>${ctx.email}</code>). ${ctx.isLifetime ? "Your Owner ID has permanent lifetime access to all premium features —" : ""} There are currently <strong>${liveCount} active live trade basket(s)</strong> unlocked with exact strikes, entries, live LTPs &amp; CSV reports.
           </p>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn-select-plan" style="max-width:210px; padding:9px 14px;" onclick="switchTab('trades')">🟢 View Live Signals</button>
@@ -2507,11 +2553,13 @@ function renderSubscriptionTab(userData) {
 
   const badgeEl = document.getElementById("subStageBadge");
   if (badgeEl) {
-    badgeEl.textContent = ctx.mode === "ACTIVE_SUBSCRIBER"
-      ? "Active Subscriber"
-      : (ctx.mode === "EXPIRED_SUBSCRIBER"
-          ? "Expired Subscription"
-          : (ctx.mode === "FREE_USER" ? "Free User" : "Guest Access"));
+    badgeEl.textContent = ctx.isLifetime
+      ? "Lifetime Owner Access"
+      : (ctx.mode === "ACTIVE_SUBSCRIBER"
+          ? "Active Subscriber"
+          : (ctx.mode === "EXPIRED_SUBSCRIBER"
+              ? "Expired Subscription"
+              : (ctx.mode === "FREE_USER" ? "Free User" : "Guest Access")));
   }
 
   // GUEST (Without Login)
@@ -2595,15 +2643,18 @@ function renderSubscriptionTab(userData) {
     return;
   }
 
-  // CASE A (ACTIVE_SUBSCRIBER) & CASE C (EXPIRED_SUBSCRIBER)
+  // CASE A (ACTIVE_SUBSCRIBER / LIFETIME OWNER) & CASE C (EXPIRED_SUBSCRIBER)
   const isExpired = ctx.mode === "EXPIRED_SUBSCRIBER";
+  const isLifetime = Boolean(ctx.isLifetime);
   const latestPay = ctx.latestPaidPayment || (ctx.payments && ctx.payments[0]) || null;
-  const payDesc = latestPay ? `Verified • ₹${Number(latestPay.amount || 0).toLocaleString("en-IN")} (${latestPay.invoiceId})` : "Verified Account";
+  const payDesc = isLifetime
+    ? "Owner Full Rights (Lifetime)"
+    : (latestPay ? `Verified • ₹${Number(latestPay.amount || 0).toLocaleString("en-IN")} (${latestPay.invoiceId})` : "Verified Account");
   setSubCard("subCardPlan", ctx.plan, "#0f172a");
   setSubCard("subCardStart", ctx.startDate || "--", "#0f172a");
-  setSubCard("subCardExpiry", ctx.expiryDate, isExpired ? "#dc2626" : "#059669");
-  setSubCard("subCardPayment", payDesc, "#0f172a");
-  setSubCard("subCardStatus", isExpired ? "EXPIRED" : `ACTIVE (${ctx.daysLeft}d Left)`, isExpired ? "#dc2626" : "#059669");
+  setSubCard("subCardExpiry", isLifetime ? "Lifetime (Never Expires)" : ctx.expiryDate, isExpired ? "#dc2626" : "#059669");
+  setSubCard("subCardPayment", payDesc, isLifetime ? "#059669" : "#0f172a");
+  setSubCard("subCardStatus", isLifetime ? "LIFETIME ACTIVE" : (isExpired ? "EXPIRED" : `ACTIVE (${ctx.daysLeft}d Left)`), isExpired ? "#dc2626" : "#059669");
 
   const approvedConfirmations = (ctx.payments || []).filter(p => String(p.status || "").toUpperCase() === "PAID" && p.confirmationMessage);
   const latestConfirm = approvedConfirmations[0];
@@ -2626,7 +2677,7 @@ function renderSubscriptionTab(userData) {
           <div style="font-size: 13.5px; color: #2563eb; font-weight: 600;">${ctx.email}</div>
         </div>
         <span style="background: ${isExpired ? "#fee2e2" : "#ecfdf5"}; color: ${isExpired ? "#dc2626" : "#059669"}; border: 1px solid ${isExpired ? "#fca5a5" : "#86efac"}; font-weight: 800; padding: 6px 14px; border-radius: 20px; font-size: 13px;">
-          ${isExpired ? "SUBSCRIPTION EXPIRED" : "ACTIVE SUBSCRIBER"}
+          ${isLifetime ? "👑 LIFETIME FULL ACCESS" : (isExpired ? "SUBSCRIPTION EXPIRED" : "ACTIVE SUBSCRIBER")}
         </span>
       </div>
 
@@ -2641,23 +2692,22 @@ function renderSubscriptionTab(userData) {
         </div>
         <div style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0;">
           <div style="font-size: 12px; color: #64748b; font-weight: 600;">Expiry Date</div>
-          <div style="font-size: 18px; font-weight: 800; color: ${isExpired ? "#dc2626" : "#0f172a"}; margin-top: 4px;">${ctx.expiryDate}</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${isExpired ? "#dc2626" : "#059669"}; margin-top: 4px;">${isLifetime ? "∞ Lifetime" : ctx.expiryDate}</div>
         </div>
         <div style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0;">
           <div style="font-size: 12px; color: #64748b; font-weight: 600;">Access Status</div>
           <div style="font-size: 18px; font-weight: 800; color: ${isExpired ? "#dc2626" : "#059669"}; margin-top: 4px;">
-            ${isExpired ? "Locked (Renew)" : `${ctx.daysLeft} Days Left`}
+            ${isLifetime ? "All Features ON (Lifetime)" : (isExpired ? "Locked (Renew)" : `${ctx.daysLeft} Days Left`)}
           </div>
         </div>
       </div>
 
       <div style="display: flex; gap: 12px; flex-wrap: wrap;">
-        <button class="btn-select-plan" style="max-width: 220px;" onclick="switchTab('pricing')">
-          ${isExpired ? "🔄 Renew Subscription" : "⚡ Upgrade Plan"}
-        </button>
+        ${isLifetime ? "" : `<button class="btn-select-plan" style="max-width: 220px;" onclick="switchTab('pricing')">${isExpired ? "🔄 Renew Subscription" : "⚡ Upgrade Plan"}</button>`}
         ${!isExpired ? `
           <button class="btn-export" onclick="switchTab('trades')">🟢 View Live Signals</button>
           <button class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Trade CSV</button>
+          ${isLifetime ? `<button class="btn-export" onclick="switchTab('optionchain')">⚡ Live Option Chain</button><button class="btn-export" onclick="switchTab('analytics')">📈 PNL Analysis</button>` : ""}
         ` : ""}
       </div>
     </div>

@@ -21,54 +21,107 @@ function handleAdminLogout() {
 // Global Admin State
 let selectedUserForExpiry = null;
 let currentAdminTab = "overview";
+const ADMIN_LIFETIME_OWNER_EMAILS = new Set(["mehul26587@gmail.com"]);
+
+function isAdminLifetimeOwner(email) {
+  return ADMIN_LIFETIME_OWNER_EMAILS.has(String(email || "").trim().toLowerCase());
+}
 
 // ==========================================
 // 2. DATA LOADERS & METRICS
 // ==========================================
 function getAdminUsers() {
+  let list = [];
+  let hadStored = false;
   try {
     const raw = localStorage.getItem("liveipo_users_db");
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        list = parsed;
+        hadStored = true;
+      }
+    }
   } catch (e) {}
 
-  // Default seed users if none exist
-  const seedUsers = [
-    {
-      email: "trader.rahul@gmail.com",
-      name: "Rahul Sharma",
-      plan: "Gold Pro",
-      planId: "gold",
-      startDate: new Date().toISOString().split("T")[0],
-      expiryDate: new Date(Date.now() + 45 * 86400000).toISOString().split("T")[0],
-      subscriptionVerified: true,
-      status: "ACTIVE",
-      lastActive: new Date().toISOString()
-    },
-    {
-      email: "mehul.investor@gmail.com",
-      name: "Mehul Patel",
-      plan: "Premium Elite",
-      planId: "premium",
-      startDate: new Date().toISOString().split("T")[0],
-      expiryDate: new Date(Date.now() + 180 * 86400000).toISOString().split("T")[0],
-      subscriptionVerified: true,
-      status: "ACTIVE",
-      lastActive: new Date().toISOString()
-    },
-    {
-      email: "sanjay.options@yahoo.com",
-      name: "Sanjay Dave",
-      plan: "Basic Starter",
-      planId: "basic",
-      startDate: new Date(Date.now() - 32 * 86400000).toISOString().split("T")[0],
-      expiryDate: new Date(Date.now() - 2 * 86400000).toISOString().split("T")[0],
-      subscriptionVerified: true,
-      status: "EXPIRED",
-      lastActive: new Date().toISOString()
+  if (!hadStored) {
+    list = [
+      {
+        email: "trader.rahul@gmail.com",
+        name: "Rahul Sharma",
+        plan: "Gold Pro",
+        planId: "gold",
+        startDate: new Date().toISOString().split("T")[0],
+        expiryDate: new Date(Date.now() + 45 * 86400000).toISOString().split("T")[0],
+        subscriptionVerified: true,
+        status: "ACTIVE",
+        lastActive: new Date().toISOString()
+      },
+      {
+        email: "mehul.investor@gmail.com",
+        name: "Mehul Patel",
+        plan: "Premium Elite",
+        planId: "premium",
+        startDate: new Date().toISOString().split("T")[0],
+        expiryDate: new Date(Date.now() + 180 * 86400000).toISOString().split("T")[0],
+        subscriptionVerified: true,
+        status: "ACTIVE",
+        lastActive: new Date().toISOString()
+      },
+      {
+        email: "sanjay.options@yahoo.com",
+        name: "Sanjay Dave",
+        plan: "Basic Starter",
+        planId: "basic",
+        startDate: new Date(Date.now() - 32 * 86400000).toISOString().split("T")[0],
+        expiryDate: new Date(Date.now() - 2 * 86400000).toISOString().split("T")[0],
+        subscriptionVerified: true,
+        status: "EXPIRED",
+        lastActive: new Date().toISOString()
+      }
+    ];
+  }
+
+  let updatedLifetime = false;
+  ADMIN_LIFETIME_OWNER_EMAILS.forEach(ownerEmail => {
+    const idx = list.findIndex(u => u && String(u.email || "").trim().toLowerCase() === ownerEmail);
+    const todayIso = new Date().toISOString().split("T")[0];
+    if (idx >= 0) {
+      const u = list[idx];
+      if (u.planId !== "lifetime" || u.expiryDate !== "Lifetime" || u.subscriptionVerified !== true) {
+        list[idx] = {
+          ...u,
+          email: ownerEmail,
+          plan: "Lifetime Owner Access",
+          planId: "lifetime",
+          startDate: u.startDate || todayIso,
+          expiryDate: "Lifetime",
+          subscriptionVerified: true,
+          status: "LIFETIME"
+        };
+        updatedLifetime = true;
+      }
+    } else {
+      list.unshift({
+        email: ownerEmail,
+        name: "Mehul (Owner)",
+        provider: "Google",
+        plan: "Lifetime Owner Access",
+        planId: "lifetime",
+        startDate: todayIso,
+        expiryDate: "Lifetime",
+        subscriptionVerified: true,
+        status: "LIFETIME",
+        lastActive: new Date().toISOString()
+      });
+      updatedLifetime = true;
     }
-  ];
-  localStorage.setItem("liveipo_users_db", JSON.stringify(seedUsers));
-  return seedUsers;
+  });
+
+  if (!hadStored || updatedLifetime) {
+    localStorage.setItem("liveipo_users_db", JSON.stringify(list));
+  }
+  return list;
 }
 
 function getAdminTrades() {
@@ -125,6 +178,7 @@ function refreshAdminDashboard() {
 
   // Metrics
   const activeSubs = users.filter(u => {
+    if (isAdminLifetimeOwner(u.email) || u.planId === "lifetime" || String(u.expiryDate || "").toLowerCase() === "lifetime") return true;
     if (!u.subscriptionVerified || !u.expiryDate || u.planId === "free") return false;
     const diff = Math.ceil((new Date(u.expiryDate) - new Date()) / 86400000);
     return !isNaN(diff) && diff > 0;
@@ -168,13 +222,16 @@ function renderUsersTable(users) {
 
   const now = new Date();
   const buildUserRow = (u) => {
-    const hasSub = Boolean(u.expiryDate) && u.planId !== "free" && u.subscriptionVerified !== false;
-    const expDate = hasSub ? new Date(u.expiryDate) : null;
+    const isLifetime = isAdminLifetimeOwner(u.email) || u.planId === "lifetime" || String(u.expiryDate || "").toLowerCase() === "lifetime";
+    const hasSub = isLifetime || (Boolean(u.expiryDate) && u.planId !== "free" && u.subscriptionVerified !== false);
+    const expDate = (!isLifetime && hasSub) ? new Date(u.expiryDate) : null;
     const diffDays = expDate && !isNaN(expDate.getTime()) ? Math.ceil((expDate - now) / 86400000) : 0;
-    const isExpired = !hasSub || diffDays <= 0;
-    const badgeText = !hasSub
-      ? "Free (Not Purchased)"
-      : (diffDays <= 0 ? `Expired (${Math.abs(diffDays)}d ago)` : `${diffDays} Days Left`);
+    const isExpired = isLifetime ? false : (!hasSub || diffDays <= 0);
+    const badgeText = isLifetime
+      ? "∞ Lifetime Full Rights"
+      : (!hasSub
+          ? "Free (Not Purchased)"
+          : (diffDays <= 0 ? `Expired (${Math.abs(diffDays)}d ago)` : `${diffDays} Days Left`));
     return {
       isExpired,
       html: `
@@ -184,17 +241,17 @@ function renderUsersTable(users) {
             <div>${u.email}</div>
             ${u.provider ? `<div style="font-size: 10.5px; color: #64748b; margin-top: 2px;">via ${u.provider}</div>` : ''}
           </td>
-          <td><span style="font-weight: 600; color: #2563eb;">${u.plan || 'Free Plan'}</span></td>
-          <td>${u.expiryDate || '--'}</td>
+          <td><span style="font-weight: 600; color: ${isLifetime ? '#059669' : '#2563eb'};">${isLifetime ? 'Lifetime Owner Access' : (u.plan || 'Free Plan')}</span></td>
+          <td>${isLifetime ? '∞ Lifetime' : (u.expiryDate || '--')}</td>
           <td>
             <span class="${isExpired ? 'badge-expired' : 'badge-active'}">
               ${badgeText}
             </span>
           </td>
           <td>
-            <button class="admin-btn-primary" style="padding: 5px 10px; font-size: 11.5px;" onclick="openExtendModal('${u.email}')">
-              ⏳ Extend Expiry
-            </button>
+            ${isLifetime
+              ? `<span style="font-size: 11.5px; font-weight: 700; color: #059669;">✓ Owner Full Rights</span>`
+              : `<button class="admin-btn-primary" style="padding: 5px 10px; font-size: 11.5px;" onclick="openExtendModal('${u.email}')">⏳ Extend Expiry</button>`}
           </td>
         </tr>
       `
@@ -269,6 +326,11 @@ function applyCustomDateExtension() {
 
 function saveNewUserExpiry(email, newExpiryDate) {
   const cleanEmail = String(email || "").trim().toLowerCase();
+  if (isAdminLifetimeOwner(cleanEmail)) {
+    closeExtendModal();
+    alert("ℹ️ mehul26587@gmail.com પહેલેથી જ Lifetime Full Rights એકાઉન્ટ છે (તેને સબ્સ્ક્રિપ્શન કે એક્સપાયરીની જરૂર નથી).");
+    return;
+  }
   const todayIso = new Date().toISOString().split("T")[0];
   const users = getAdminUsers();
   const idx = users.findIndex(u => String(u.email || "").trim().toLowerCase() === cleanEmail);
