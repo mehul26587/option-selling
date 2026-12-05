@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261205-1">
-  <link rel="stylesheet" href="style.css?v=20261205-1">
+  <link rel="stylesheet" href="admin.css?v=20261205-2">
+  <link rel="stylesheet" href="style.css?v=20261205-2">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -192,6 +192,7 @@
                 <th>Net P&L</th>
                 <th style="width: 96px;">Total Profit</th>
                 <th style="width: 82px;">Status</th>
+                <th style="width: 92px;">Action</th>
               </tr>
             </thead>
             <tbody id="adminOverviewMultiStrikeTradeTableBody">
@@ -345,6 +346,7 @@
                 <th>Net P&L</th>
                 <th style="width: 96px;">Total Profit</th>
                 <th style="width: 82px;">Status</th>
+                <th style="width: 92px;">Action</th>
               </tr>
             </thead>
             <tbody id="adminMultiStrikeTradeTableBody">
@@ -916,9 +918,130 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: FULL EDIT TRADE BASKET ==================== -->
+  <div class="admin-modal-overlay" id="editBasketTradeModalOverlay">
+    <div class="admin-modal" style="max-width: 1080px; width: 96vw; max-height: 94vh; display: flex; flex-direction: column; background: #ffffff;">
+      <div class="admin-modal-header" style="background: #ffffff; border-bottom: 1px solid #e2e8f0; padding: 12px 18px; display: flex; align-items: center; justify-content: space-between;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 34px; height: 34px; background: #eff6ff; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 17px;">✏️</div>
+          <div>
+            <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #0f172a;">Edit Trade Details <span id="editModalTradeNoTitle" style="color: #2563eb;"></span></h3>
+            <p style="margin: 0; font-size: 12px; color: #64748b;">Modify any metadata, expiry date, strikes, CE/PE, action, lots, prices, P&amp;L, or status — updates Admin &amp; Frontend live.</p>
+          </div>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="closeEditBasketTradeModal()" style="color: #64748b; font-size: 20px; cursor: pointer; border: none; background: none;">✕</button>
+      </div>
+
+      <form id="editBasketTradeForm" onsubmit="handleEditBasketTradeSubmit(event)" style="display: flex; flex-direction: column; overflow: hidden; flex: 1;">
+        <div class="admin-modal-body" style="overflow-y: auto; padding: 16px 20px; background: #f8fafc; flex: 1;">
+          <input type="hidden" id="editOriginalTradeNo">
+
+          <!-- Trade Master Metadata -->
+          <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px;">
+            <div style="font-size: 12.5px; font-weight: 700; color: #1e3a8a; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.3px;">1. Basket Summary &amp; Dates</div>
+            <div class="admin-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px;">
+              <div class="admin-form-group">
+                <label>TRADE NO</label>
+                <input type="number" id="editTradeNo" required style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>ENTRY DATE (DD-MM-YYYY)</label>
+                <input type="text" id="editTradeDate" placeholder="e.g. 25-11-2026" required style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>INDEX</label>
+                <input type="text" id="editTradeIndex" list="editIndexDatalist" placeholder="NIFTY" required style="background: #ffffff;">
+                <datalist id="editIndexDatalist">
+                  <option value="NIFTY">
+                  <option value="BANKNIFTY">
+                  <option value="FINNIFTY">
+                  <option value="MIDCPNIFTY">
+                  <option value="SENSEX">
+                </datalist>
+              </div>
+              <div class="admin-form-group">
+                <label>STRATEGY NAME</label>
+                <input type="text" id="editTradeStrategy" placeholder="LiveIPO Pro" required style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>TRADE SUBTITLE / NAME</label>
+                <input type="text" id="editTradeName" placeholder="e.g. NIFTY Weekly Ratio Put Spread" style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>EXPIRY DATE</label>
+                <input type="text" id="editTradeExpiry" placeholder="e.g. 08-Dec-2026" style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>STATUS</label>
+                <select id="editTradeStatus" onchange="onEditTradeStatusChange()" style="background: #ffffff; font-weight: 600;">
+                  <option value="LIVE">LIVE</option>
+                  <option value="CLOSED">CLOSED</option>
+                </select>
+              </div>
+              <div class="admin-form-group">
+                <label>TOTAL PROFIT / P&amp;L (₹)</label>
+                <input type="number" id="editTradeTotalProfit" required style="background: #f0fdf4; font-weight: 700; color: #0f172a; border-color: #86efac;">
+              </div>
+              <div class="admin-form-group">
+                <label>ENTRY DATE &amp; TIME</label>
+                <input type="text" id="editEntryDateTime" placeholder="25-11-2026 09:25" style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>EXIT DATE &amp; TIME (IF CLOSED)</label>
+                <input type="text" id="editExitDateTime" placeholder="05-12-2026 15:15" style="background: #ffffff;">
+              </div>
+            </div>
+          </div>
+
+          <!-- Editable Legs Section -->
+          <div style="background: #ffffff; border: 1.5px solid #93c5fd; border-radius: 10px; padding: 14px 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+              <div>
+                <div style="font-size: 13px; font-weight: 700; color: #1e3a8a;">2. Option Legs (Strikes, CE/PE, Action, Lots, Prices &amp; Leg P&amp;L)</div>
+                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: #475569; margin-top: 4px; cursor: pointer;">
+                  <input type="checkbox" id="editAutoCalcPnl" checked>
+                  Auto-recalculate Leg Net P&amp;L &amp; Total Profit when Entry / LTP / Lots / Action changes
+                </label>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn-export" onclick="recalcAllEditLegsPnl()" style="font-size: 11.5px; padding: 5px 10px;">🔄 Recalculate All P&amp;L</button>
+                <button type="button" class="admin-btn-primary" onclick="addEditableTradeLegRow()" style="font-size: 11.5px; padding: 5px 11px;">➕ Add Leg</button>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table class="custom-table" style="margin: 0; min-width: 820px;">
+                <thead>
+                  <tr>
+                    <th style="width: 56px;">Sr</th>
+                    <th style="width: 104px;">Trade ID</th>
+                    <th style="width: 96px;">Strike</th>
+                    <th style="width: 82px;">CE/PE</th>
+                    <th style="width: 96px;">Action</th>
+                    <th style="width: 74px;">Lots</th>
+                    <th style="width: 102px;">Entry (₹)</th>
+                    <th style="width: 102px;">LTP / Exit (₹)</th>
+                    <th style="width: 110px;">Net P&amp;L (₹)</th>
+                    <th style="width: 46px;">Del</th>
+                  </tr>
+                </thead>
+                <tbody id="editTradeLegsContainer"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="admin-modal-footer" style="padding: 12px 20px; background: #ffffff; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 10px;">
+          <button type="button" class="btn-export" onclick="closeEditBasketTradeModal()">Cancel</button>
+          <button type="submit" class="admin-btn-primary" style="background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); font-weight: 600; padding: 8px 20px;">💾 Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261205-1"></script>
-  <script src="script.js?v=20261205-1"></script>
-  <script src="admin.js?v=20261205-1"></script>
+  <script src="option-chain-engine.js?v=20261205-2"></script>
+  <script src="script.js?v=20261205-2"></script>
+  <script src="admin.js?v=20261205-2"></script>
 </body>
 </html>

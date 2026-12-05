@@ -1533,9 +1533,10 @@ function sortBasketLegs(legs) {
   });
 }
 
-function getOrderedBasketLegs(legs) {
+function getOrderedBasketLegs(legs, preserveIds) {
   if (!Array.isArray(legs) || legs.length === 0) return [];
   const sorted = sortBasketLegs(legs);
+  if (preserveIds || sorted.every((l, i) => l === legs[i])) return sorted;
   const sortedIds = legs
     .map(l => String(l.tradeId || ""))
     .filter(Boolean)
@@ -1760,7 +1761,7 @@ function buildGroupedBasketRowsHtml(trades, opts) {
     showAdminButtons = false,
     showNewOnFirst = false,
     priceField = "ltp",
-    emptyColspan = 15,
+    emptyColspan = showAdminButtons ? 16 : 15,
     emptyMessage = "No trades available."
   } = opts || {};
 
@@ -1773,7 +1774,7 @@ function buildGroupedBasketRowsHtml(trades, opts) {
 
   trades.forEach((trade, tIdx) => {
     const isLive = String(trade.status || "").toUpperCase() === "LIVE";
-    const orderedLegs = getOrderedBasketLegs(trade.legs || []);
+    const orderedLegs = getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually));
     const legCount = orderedLegs.length || 1;
     const totalProfit = Math.round(
       typeof trade.totalProfit === "number"
@@ -1854,6 +1855,15 @@ function buildGroupedBasketRowsHtml(trades, opts) {
           ${isLive ? '<span class="badge-status-live"><span class="live-pulse-dot"></span> LIVE</span>' : '<span class="badge-status-closed">CLOSED</span>'}
           ${adminBtns}
         </td>`;
+
+        if (showAdminButtons) {
+          html += `<td rowspan="${legCount}" style="white-space:nowrap;">
+            <div style="display:flex; flex-direction:column; gap:5px; align-items:center; justify-content:center;">
+              <button type="button" class="oc-act-btn" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="openEditBasketTradeModal(${trade.tradeNo})" title="Edit Full Trade Details">✏️ Edit</button>
+              <button type="button" class="oc-act-btn" style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="deleteMultiStrikeTrade(${trade.tradeNo})" title="Delete Trade Permanently">🗑️ Delete</button>
+            </div>
+          </td>`;
+        }
       }
 
       html += `</tr>`;
@@ -1877,14 +1887,16 @@ function renderMultiStrikeTradeHistoryTable() {
     tbody.innerHTML = buildGroupedBasketRowsHtml(trades, {
       isSubscriber: isFrontendSubscriber,
       showAdminButtons: false,
-      priceField: "ltp"
+      priceField: "ltp",
+      emptyColspan: 15
     });
   }
   if (adminTbody || adminOverviewTbody) {
     const adminHtml = buildGroupedBasketRowsHtml(trades, {
       isSubscriber: true,
       showAdminButtons: true,
-      priceField: "ltp"
+      priceField: "ltp",
+      emptyColspan: 16
     });
     if (adminTbody) adminTbody.innerHTML = adminHtml;
     if (adminOverviewTbody) adminOverviewTbody.innerHTML = adminHtml;
@@ -1956,6 +1968,31 @@ function reopenMultiStrikeTrade(tradeNo) {
   if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
   if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
   showToast(`⚡ Trade #${tradeNo} reopened to LIVE mode!`);
+}
+
+function deleteMultiStrikeTrade(tradeNo) {
+  const trades = getMultiStrikeTrades();
+  const target = trades.find(t => t.tradeNo === tradeNo);
+  if (!target) return;
+
+  const label = `Trade #${tradeNo}${target.strategy ? ` (${target.strategy})` : ""}`;
+  if (!confirm(`⚠️ Are you sure you want to permanently DELETE ${label}?\n\nThis will completely remove it from Admin Panel, Frontend Trade History, and PNL Analysis.`)) {
+    return;
+  }
+
+  const nextTrades = trades.filter(t => t.tradeNo !== tradeNo);
+  saveMultiStrikeTrades(nextTrades);
+  if (typeof syncTradesToCloudWorker === "function") {
+    syncTradesToCloudWorker(nextTrades);
+  }
+  renderMultiStrikeTradeHistoryTable();
+  if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
+  if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+  if (typeof refreshAdminDashboard === "function") refreshAdminDashboard();
+  showToast(`🗑️ ${label} deleted permanently!`);
+}
+if (typeof window !== "undefined") {
+  window.deleteMultiStrikeTrade = deleteMultiStrikeTrade;
 }
 
 function exportMultiStrikeTradesCSV() {

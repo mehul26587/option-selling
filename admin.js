@@ -1990,3 +1990,285 @@ function renderAllSensibullChains() {
 function renderSensibullTableById() {
   if (window.OCEngine) window.OCEngine.renderAll();
 }
+
+// ========================================================
+// FULL EDIT TRADE BASKET MODAL (ADMIN ACTION COLUMN)
+// ========================================================
+function escapeHtmlAttr(val) {
+  return String(val === undefined || val === null ? "" : val)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function renderEditLegRowHtml(leg, idx) {
+  const actionVal = String(leg.action || "S").toUpperCase().startsWith("B") ? "B" : "S";
+  const typeVal = String(leg.type || "PE").toUpperCase() === "CE" ? "CE" : "PE";
+  const ltpOrExit = leg.exitPrice !== undefined ? leg.exitPrice : (leg.ltp !== undefined ? leg.ltp : leg.entry);
+  return `
+    <tr class="edit-leg-row">
+      <td><input type="number" class="edit-leg-sr" value="${Number(leg.srNo) || (idx + 1)}" required style="width:48px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; text-align:center;"></td>
+      <td><input type="text" class="edit-leg-id" value="${escapeHtmlAttr(leg.tradeId || `TRD-${101 + idx}`)}" required style="width:94px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; font-weight:600;"></td>
+      <td><input type="text" class="edit-leg-strike" value="${escapeHtmlAttr(leg.strike)}" oninput="onEditLegFieldChange(this, 'strike')" required style="width:86px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; font-weight:600;"></td>
+      <td>
+        <select class="edit-leg-type" onchange="onEditLegFieldChange(this, 'type')" style="padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px;">
+          <option value="PE" ${typeVal === "PE" ? "selected" : ""}>PE</option>
+          <option value="CE" ${typeVal === "CE" ? "selected" : ""}>CE</option>
+        </select>
+      </td>
+      <td>
+        <select class="edit-leg-action" onchange="onEditLegFieldChange(this, 'action')" style="padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; font-weight:600;">
+          <option value="B" ${actionVal === "B" ? "selected" : ""}>BUY (B)</option>
+          <option value="S" ${actionVal === "S" ? "selected" : ""}>SELL (S)</option>
+        </select>
+      </td>
+      <td><input type="number" min="1" class="edit-leg-lots" value="${Number(leg.lots) || 1}" oninput="onEditLegFieldChange(this, 'lots')" required style="width:62px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px;"></td>
+      <td><input type="number" step="0.01" class="edit-leg-entry" value="${Number(leg.entry || 0).toFixed(2)}" oninput="onEditLegFieldChange(this, 'entry')" required style="width:92px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px;"></td>
+      <td><input type="number" step="0.01" class="edit-leg-ltp" value="${Number(ltpOrExit || 0).toFixed(2)}" oninput="onEditLegFieldChange(this, 'ltp')" required style="width:92px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px;"></td>
+      <td><input type="number" step="1" class="edit-leg-pnl" value="${Math.round(Number(leg.netPnl) || 0)}" oninput="onEditLegFieldChange(this, 'netPnl')" required style="width:98px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; font-weight:700;"></td>
+      <td><button type="button" onclick="removeEditableTradeLegRow(this)" title="Remove Leg" style="border:none; background:#fee2e2; color:#dc2626; width:26px; height:26px; border-radius:5px; font-weight:700; cursor:pointer;">✕</button></td>
+    </tr>
+  `;
+}
+
+function openEditBasketTradeModal(tradeNo) {
+  const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
+  const trade = trades.find(t => t.tradeNo === tradeNo);
+  if (!trade) return;
+
+  const titleEl = document.getElementById("editModalTradeNoTitle");
+  if (titleEl) titleEl.textContent = `#${trade.tradeNo}`;
+
+  document.getElementById("editOriginalTradeNo").value = String(trade.tradeNo);
+  document.getElementById("editTradeNo").value = trade.tradeNo;
+  document.getElementById("editTradeDate").value = trade.date || "";
+  document.getElementById("editTradeIndex").value = trade.index || "NIFTY";
+  document.getElementById("editTradeStrategy").value = trade.strategy || "LiveIPO Pro";
+  document.getElementById("editTradeName").value = trade.tradeName || "";
+  const formattedExp = typeof formatTradeExpiryDate === "function"
+    ? (trade.expiry ? formatTradeExpiryDate(trade.expiry) : "")
+    : (trade.expiry || "");
+  document.getElementById("editTradeExpiry").value = formattedExp === "--" ? "" : formattedExp;
+  document.getElementById("editTradeStatus").value = String(trade.status || "LIVE").toUpperCase() === "CLOSED" ? "CLOSED" : "LIVE";
+  document.getElementById("editTradeTotalProfit").value = Math.round(Number(trade.totalProfit) || 0);
+  document.getElementById("editEntryDateTime").value = trade.entryDateTime || "";
+  document.getElementById("editExitDateTime").value = trade.exitDateTime || "";
+
+  const orderedLegs = (typeof getOrderedBasketLegs === "function")
+    ? getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually))
+    : (trade.legs || []);
+  const legsTbody = document.getElementById("editTradeLegsContainer");
+  if (legsTbody) {
+    legsTbody.innerHTML = orderedLegs.map((leg, i) => renderEditLegRowHtml(leg, i)).join("");
+  }
+
+  const overlay = document.getElementById("editBasketTradeModalOverlay");
+  if (overlay) overlay.classList.add("active");
+}
+
+function closeEditBasketTradeModal() {
+  const overlay = document.getElementById("editBasketTradeModalOverlay");
+  if (overlay) overlay.classList.remove("active");
+}
+
+function onEditTradeStatusChange() {
+  const statusEl = document.getElementById("editTradeStatus");
+  const exitEl = document.getElementById("editExitDateTime");
+  if (!statusEl || !exitEl) return;
+  if (statusEl.value === "CLOSED") {
+    if (!exitEl.value.trim()) {
+      const nowIst = typeof getISTNowParts === "function" ? getISTNowParts() : null;
+      exitEl.value = nowIst ? nowIst.dateTime : `${document.getElementById("editTradeDate").value || ""} 15:15`.trim();
+    }
+  } else {
+    exitEl.value = "";
+  }
+}
+
+function calcEditLegPnlValue(indexSym, entryVal, ltpVal, lotsVal, actionVal) {
+  if (window.OCEngine && typeof window.OCEngine.calcLegPnl === "function") {
+    return window.OCEngine.calcLegPnl(indexSym, entryVal, ltpVal, lotsVal, actionVal);
+  }
+  const diff = String(actionVal || "S").toUpperCase().startsWith("S") ? (entryVal - ltpVal) : (ltpVal - entryVal);
+  return Math.round(diff * (lotsVal || 1) * 65);
+}
+
+function syncEditTotalProfitFromLegInputs() {
+  const pnlInputs = document.querySelectorAll("#editTradeLegsContainer .edit-leg-pnl");
+  let sum = 0;
+  pnlInputs.forEach(inp => {
+    sum += parseFloat(inp.value) || 0;
+  });
+  const totalEl = document.getElementById("editTradeTotalProfit");
+  if (totalEl) totalEl.value = Math.round(sum);
+}
+
+function onEditLegFieldChange(inputEl, sourceField) {
+  const row = inputEl ? inputEl.closest("tr.edit-leg-row") : null;
+  if (!row) return;
+  const autoCalc = document.getElementById("editAutoCalcPnl");
+  if (sourceField === "netPnl") {
+    syncEditTotalProfitFromLegInputs();
+    return;
+  }
+  if (autoCalc && autoCalc.checked) {
+    const idxSym = (document.getElementById("editTradeIndex")?.value || "NIFTY").trim();
+    const actionVal = row.querySelector(".edit-leg-action")?.value || "S";
+    const lotsVal = parseFloat(row.querySelector(".edit-leg-lots")?.value) || 1;
+    const entryVal = parseFloat(row.querySelector(".edit-leg-entry")?.value) || 0;
+    const ltpVal = parseFloat(row.querySelector(".edit-leg-ltp")?.value) || 0;
+    const pnlInput = row.querySelector(".edit-leg-pnl");
+    if (pnlInput) {
+      pnlInput.value = calcEditLegPnlValue(idxSym, entryVal, ltpVal, lotsVal, actionVal);
+    }
+    syncEditTotalProfitFromLegInputs();
+  }
+}
+
+function recalcAllEditLegsPnl() {
+  const idxSym = (document.getElementById("editTradeIndex")?.value || "NIFTY").trim();
+  const rows = document.querySelectorAll("#editTradeLegsContainer tr.edit-leg-row");
+  rows.forEach(row => {
+    const actionVal = row.querySelector(".edit-leg-action")?.value || "S";
+    const lotsVal = parseFloat(row.querySelector(".edit-leg-lots")?.value) || 1;
+    const entryVal = parseFloat(row.querySelector(".edit-leg-entry")?.value) || 0;
+    const ltpVal = parseFloat(row.querySelector(".edit-leg-ltp")?.value) || 0;
+    const pnlInput = row.querySelector(".edit-leg-pnl");
+    if (pnlInput) {
+      pnlInput.value = calcEditLegPnlValue(idxSym, entryVal, ltpVal, lotsVal, actionVal);
+    }
+  });
+  syncEditTotalProfitFromLegInputs();
+}
+
+function addEditableTradeLegRow() {
+  const legsTbody = document.getElementById("editTradeLegsContainer");
+  if (!legsTbody) return;
+  const currentRows = legsTbody.querySelectorAll("tr.edit-leg-row").length;
+  const newLeg = {
+    srNo: currentRows + 1,
+    tradeId: `TRD-${101 + currentRows}`,
+    strike: "25500",
+    type: "PE",
+    action: "S",
+    lots: 1,
+    entry: 100.00,
+    ltp: 100.00,
+    netPnl: 0
+  };
+  legsTbody.insertAdjacentHTML("beforeend", renderEditLegRowHtml(newLeg, currentRows));
+  syncEditTotalProfitFromLegInputs();
+}
+
+function removeEditableTradeLegRow(btn) {
+  const legsTbody = document.getElementById("editTradeLegsContainer");
+  if (!legsTbody) return;
+  const rows = legsTbody.querySelectorAll("tr.edit-leg-row");
+  if (rows.length <= 1) {
+    alert("⚠️ At least 1 leg is required in a trade.");
+    return;
+  }
+  const row = btn.closest("tr.edit-leg-row");
+  if (row) row.remove();
+  syncEditTotalProfitFromLegInputs();
+}
+
+function handleEditBasketTradeSubmit(e) {
+  e.preventDefault();
+  const origNo = parseInt(document.getElementById("editOriginalTradeNo").value, 10);
+  const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
+  const tradeIdx = trades.findIndex(t => t.tradeNo === origNo);
+  if (tradeIdx < 0) return;
+
+  const newTradeNo = parseInt(document.getElementById("editTradeNo").value, 10) || origNo;
+  const dateVal = document.getElementById("editTradeDate").value.trim() || trades[tradeIdx].date;
+  const indexVal = document.getElementById("editTradeIndex").value.trim() || "NIFTY";
+  const strategyVal = document.getElementById("editTradeStrategy").value.trim() || "LiveIPO Pro";
+  const tradeNameVal = document.getElementById("editTradeName").value.trim();
+  const rawExp = document.getElementById("editTradeExpiry").value.trim();
+  const expiryVal = rawExp && typeof formatTradeExpiryDate === "function" ? formatTradeExpiryDate(rawExp) : rawExp;
+  const statusVal = document.getElementById("editTradeStatus").value === "CLOSED" ? "CLOSED" : "LIVE";
+  const totalProfitVal = Math.round(parseFloat(document.getElementById("editTradeTotalProfit").value) || 0);
+  const entryDtVal = document.getElementById("editEntryDateTime").value.trim();
+  let exitDtVal = document.getElementById("editExitDateTime").value.trim();
+
+  const legRows = Array.from(document.querySelectorAll("#editTradeLegsContainer tr.edit-leg-row"));
+  const rawLegs = legRows.map((row, idx) => {
+    const ltpVal = parseFloat(row.querySelector(".edit-leg-ltp")?.value) || 0;
+    const legObj = {
+      srNo: parseInt(row.querySelector(".edit-leg-sr")?.value, 10) || (idx + 1),
+      tradeId: (row.querySelector(".edit-leg-id")?.value || `TRD-${101 + idx}`).trim(),
+      strike: (row.querySelector(".edit-leg-strike")?.value || "").trim(),
+      type: row.querySelector(".edit-leg-type")?.value === "CE" ? "CE" : "PE",
+      action: row.querySelector(".edit-leg-action")?.value === "B" ? "B" : "S",
+      entry: parseFloat(row.querySelector(".edit-leg-entry")?.value) || 0,
+      ltp: ltpVal,
+      lots: parseInt(row.querySelector(".edit-leg-lots")?.value, 10) || 1,
+      netPnl: Math.round(parseFloat(row.querySelector(".edit-leg-pnl")?.value) || 0),
+      status: statusVal
+    };
+    if (statusVal === "CLOSED") {
+      legObj.exitPrice = ltpVal;
+    }
+    return legObj;
+  });
+
+  const sortedLegs = (typeof sortBasketLegs === "function") ? sortBasketLegs(rawLegs) : rawLegs;
+
+  const updatedTrade = {
+    ...trades[tradeIdx],
+    tradeNo: newTradeNo,
+    date: dateVal,
+    index: indexVal,
+    strategy: strategyVal,
+    tradeName: tradeNameVal,
+    expiry: expiryVal,
+    status: statusVal,
+    totalProfit: totalProfitVal,
+    entryDateTime: entryDtVal || trades[tradeIdx].entryDateTime || dateVal,
+    editedManually: true,
+    legs: sortedLegs
+  };
+
+  if (statusVal === "CLOSED") {
+    const nowParts = typeof getISTNowParts === "function" ? getISTNowParts() : { isoDate: "", dateTime: "" };
+    if (!exitDtVal) exitDtVal = trades[tradeIdx].exitDateTime || nowParts.dateTime || dateVal;
+    updatedTrade.exitDateTime = exitDtVal;
+    const rawDateToken = String(exitDtVal || dateVal).split(" ")[0];
+    updatedTrade.exitDateIso = (typeof normalizeTradeIsoDate === "function" ? normalizeTradeIsoDate(rawDateToken) : "") || nowParts.isoDate;
+  } else {
+    delete updatedTrade.exitDateTime;
+    delete updatedTrade.exitDateIso;
+  }
+
+  trades[tradeIdx] = updatedTrade;
+  if (typeof saveMultiStrikeTrades === "function") {
+    saveMultiStrikeTrades(trades);
+  } else {
+    localStorage.setItem("liveipo_multistrike_trades", JSON.stringify(trades));
+  }
+  if (typeof syncTradesToCloudWorker === "function") {
+    syncTradesToCloudWorker(trades);
+  }
+
+  closeEditBasketTradeModal();
+  if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
+  if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
+  if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+  if (typeof refreshAdminDashboard === "function") refreshAdminDashboard();
+  if (typeof showToast === "function") {
+    showToast(`✓ Trade #${updatedTrade.tradeNo} updated across Admin, Trade History & PNL Analysis!`);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.openEditBasketTradeModal = openEditBasketTradeModal;
+  window.closeEditBasketTradeModal = closeEditBasketTradeModal;
+  window.onEditTradeStatusChange = onEditTradeStatusChange;
+  window.onEditLegFieldChange = onEditLegFieldChange;
+  window.recalcAllEditLegsPnl = recalcAllEditLegsPnl;
+  window.addEditableTradeLegRow = addEditableTradeLegRow;
+  window.removeEditableTradeLegRow = removeEditableTradeLegRow;
+  window.handleEditBasketTradeSubmit = handleEditBasketTradeSubmit;
+}
