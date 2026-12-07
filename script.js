@@ -1959,7 +1959,7 @@ function renderDashboardAccessWidgets(ctx, liveCount) {
           <div style="font-size: 28px; margin-bottom: 8px;">⚠️</div>
           <h4 style="font-size: 16px; font-weight: 700; color: #991b1b; margin: 0 0 8px 0;">Subscription Expired (${ctx.plan})</h4>
           <p style="font-size: 13.5px; color: #7f1d1d; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
-            Your subscription for <strong>${ctx.email}</strong> expired on <strong>${ctx.expiryDate}</strong>. Free Option Chain &amp; Closed P&amp;L history remain available; renew to restore premium features.
+            Your subscription for <strong>${ctx.email}</strong> expired on <strong>${ctx.expiryDate}</strong>. Closed P&amp;L Analysis &amp; Trade History remain available; renew to restore premium features.
           </p>
           <button type="button" class="btn-select-plan" style="max-width:220px; padding:9px 16px; margin:0 auto;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
         </div>
@@ -1970,7 +1970,7 @@ function renderDashboardAccessWidgets(ctx, liveCount) {
           <div style="font-size: 28px; margin-bottom: 8px;">🔐</div>
           <h4 style="font-size: 16px; font-weight: 700; color: #92400e; margin: 0 0 8px 0;">Free Account &mdash; Upgrade to Unlock Premium Signals</h4>
           <p style="font-size: 13.5px; color: #78350f; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
-            Signed in as <strong>${ctx.email}</strong>. You have access to Free Option Chain &amp; Verified Trade History. ${ctx.pendingPayment ? `Payment <strong>${ctx.pendingPayment.invoiceId}</strong> is currently <strong>Pending Verification</strong>.` : "Purchase a subscription to unlock Live Trades &amp; Downloads."}
+            Signed in as <strong>${ctx.email}</strong>. You have access to PNL Analysis &amp; Closed Trade History. ${ctx.pendingPayment ? `Payment <strong>${ctx.pendingPayment.invoiceId}</strong> is currently <strong>Pending Verification</strong>.` : "Purchase a subscription to unlock Live Trades &amp; Downloads."}
           </p>
           <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
             <button type="button" class="btn-select-plan" style="max-width:200px; padding:9px 14px;" onclick="switchTab('pricing')">💳 Buy Subscription</button>
@@ -1990,11 +1990,11 @@ function renderDashboardAccessWidgets(ctx, liveCount) {
           <div style="font-size:12px; color:#475569; margin-top:3px;">Plan: <strong>${ctx.plan}</strong>${ctx.isLoggedIn && ctx.expiryDate !== "--" ? ` &bull; Expiry: <strong>${ctx.expiryDate}</strong>` : ""}</div>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('optionchain')">⚡ Free Option Chain</button>
           <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('analytics')">📈 Free PNL Analysis</button>
+          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('trades')">📑 Trade History</button>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('trades')">📑 Trade History</button>
+          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('subscription')">👑 My Subscription</button>
           <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('pricing')">💳 Plans &amp; Pricing</button>
         </div>
       </div>
@@ -2632,7 +2632,7 @@ function renderSubscriptionTab(userData) {
           <span style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; font-weight: 800; padding: 6px 14px; border-radius: 20px; font-size: 12.5px;">FREE USER (PREMIUM LOCKED)</span>
         </div>
         <p style="font-size: 13.5px; color: #475569; margin: 0 0 18px 0;">
-          Free Option Chain and Closed Trade History are unlocked. Purchase a verified subscription plan below to unlock Live Signals &amp; Downloads for <strong>${ctx.email}</strong>:
+          PNL Analysis and Closed Trade History are unlocked. Purchase a verified subscription plan below to unlock Live Signals &amp; Downloads for <strong>${ctx.email}</strong>:
         </p>
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:18px;">
           ${planPreviewCards}
@@ -2707,7 +2707,7 @@ function renderSubscriptionTab(userData) {
         ${!isExpired ? `
           <button class="btn-export" onclick="switchTab('trades')">🟢 View Live Signals</button>
           <button class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Trade CSV</button>
-          ${isLifetime ? `<button class="btn-export" onclick="switchTab('optionchain')">⚡ Live Option Chain</button><button class="btn-export" onclick="switchTab('analytics')">📈 PNL Analysis</button>` : ""}
+          ${isLifetime ? `<button class="btn-export" onclick="switchTab('analytics')">📈 PNL Analysis</button>` : ""}
         ` : ""}
       </div>
     </div>
@@ -2996,6 +2996,9 @@ Thank you for trading with LiveIPO!
 // 7. NAVIGATION & MODALS
 // ==========================================
 function switchTab(tabId) {
+  if (!tabId || tabId === "optionchain" || !document.getElementById(`tab-${tabId}`)) {
+    tabId = "dashboard";
+  }
   currentTab = tabId;
 
   document.querySelectorAll(".sidebar-menu li").forEach(li => {
@@ -3016,7 +3019,6 @@ function switchTab(tabId) {
 
   const titles = {
     dashboard: { title: "Dashboard", sub: "Overview workspace and portfolio layout" },
-    optionchain: { title: "Live Option Chain", sub: "Real-time NSE & BSE derivative chain synced with Admin Terminal" },
     analytics: { title: "PNL Analysis", sub: "Monthly, Quarterly, Yearly & Custom Date Range analysis structure" },
     trades: { title: "Trade History", sub: "Trade summary metrics & detailed historical trade log" },
     subscription: { title: "My Subscription", sub: "Current plan, dates, payment details & subscription status" },

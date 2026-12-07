@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261205-5">
+  <link rel="stylesheet" href="style.css?v=20261207-1">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -31,9 +31,6 @@
       <li class="menu-category">NAVIGATION</li>
       <li class="active" data-tab="dashboard">
         <a onclick="switchTab('dashboard')"><span class="icon">📊</span> Dashboard</a>
-      </li>
-      <li data-tab="optionchain">
-        <a onclick="switchTab('optionchain')"><span class="icon">⚡</span> Live Option Chain</a>
       </li>
       <li data-tab="analytics">
         <a onclick="switchTab('analytics')"><span class="icon">📈</span> PNL Analysis</a>
@@ -186,18 +183,7 @@
         </div>
       </section>
 
-      <!-- ==================== PAGE 2: LIVE OPTION CHAIN ==================== -->
-      <section class="tab-content" id="tab-optionchain">
-        <div class="phase-shell-header" style="margin-bottom: 16px;">
-          <div>
-            <h2>⚡ Live Option Chain (NSE &amp; BSE Indices)</h2>
-            <p>Uniform view synced directly with Admin Panel Live Option Chain engine</p>
-          </div>
-        </div>
-        <div id="ocHost-frontPage" data-allow-actions="false"></div>
-      </section>
-
-      <!-- ==================== PAGE 3: PNL ANALYSIS ==================== -->
+      <!-- ==================== PAGE 2: PNL ANALYSIS ==================== -->
       <section class="tab-content" id="tab-analytics">
         <div class="phase-shell-header">
           <div>
@@ -784,7 +770,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261205-5"></script>
-  <script src="script.js?v=20261205-5"></script>
+  <script src="option-chain-engine.js?v=20261207-1"></script>
+  <script src="script.js?v=20261207-1"></script>
 </body>
 </html>
