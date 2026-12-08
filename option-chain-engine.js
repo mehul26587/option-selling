@@ -985,7 +985,9 @@
       }
     }
 
-    renderAllMountedOptionChains(istNow, marketOpen);
+    if (_hosts.size > 0 && (shouldSimulate || Math.floor(nowMs / 1000) % 5 === 0)) {
+      renderAllMountedOptionChains(istNow, marketOpen);
+    }
     syncTradeManagementTerminal();
   }
 

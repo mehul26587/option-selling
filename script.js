@@ -3949,9 +3949,9 @@ function renderPnlAnalysisPage() {
 
 function openAuthModal() {
   clearAuthFormError();
-  ensureGoogleGsiInitialized();
   const modal = document.getElementById("authModalOverlay");
   if (modal) modal.classList.add("active");
+  ensureGoogleGsiInitialized();
 }
 
 function closeAuthModal() {
@@ -4525,9 +4525,11 @@ function ensureGoogleGsiInitialized() {
       _gsiInitialized = true;
     }
 
+    const authModal = document.getElementById("authModalOverlay");
+    const isModalVisible = Boolean(authModal && authModal.classList.contains("active"));
     const modalBtnCont = document.getElementById("modalGsiContainer");
     const fallbackGoogleBtn = document.getElementById("customGoogleFallbackBtn");
-    if (modalBtnCont && modalBtnCont.childElementCount === 0) {
+    if (isModalVisible && modalBtnCont && modalBtnCont.childElementCount === 0 && modalBtnCont.offsetParent !== null) {
       google.accounts.id.renderButton(modalBtnCont, {
         theme: "outline",
         size: "large",
@@ -4691,7 +4693,7 @@ setInterval(() => {
     return; // Outside IST 09:00-15:40 Mon-Fri unless Preview toggled ON
   }
   syncLiveMultiStrikeTrades();
-}, 1000);
+}, 4000);
 
 if (typeof window !== "undefined") {
   window.addEventListener("oc-upstox-updated", () => {
