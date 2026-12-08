@@ -1839,43 +1839,58 @@ function onBasketIndexOrExpiryChange() {
 // ========================================================
 function startLiveTradeTickEngine() {
   if (window._liveTradeTickTimer) return;
-  window._liveTradeTickTimer = setInterval(() => {
-    if (window.OCEngine && !window.OCEngine.isLiveActive()) return;
+  const runTick = () => {
+    if (!window.OCEngine || typeof window.OCEngine.getExactLiveOptionLtp !== "function") return;
     let trades = [];
     try {
       const raw = localStorage.getItem("liveipo_multistrike_trades");
       if (raw) trades = JSON.parse(raw);
-    } catch(e) {}
-    
-    let hasLiveTrades = false;
+    } catch (e) {}
+    if (!Array.isArray(trades) || trades.length === 0) return;
+
+    let modified = false;
     trades.forEach(trade => {
-      if (trade.status === "LIVE") {
-        hasLiveTrades = true;
+      if (trade && String(trade.status || "").toUpperCase() === "LIVE" && Array.isArray(trade.legs)) {
         let basketTotal = 0;
+        let anyLiveUpdated = false;
         const sym = trade.index || "NIFTY";
+
         trade.legs.forEach(leg => {
           // ENTRY PRICE IS NEVER CHANGED! IT STAYS 100% FIXED!
-          if (window.OCEngine) {
-            leg.ltp = window.OCEngine.getLiveLtp(sym, trade.expiry || null, leg.strike, leg.type);
-            leg.netPnl = window.OCEngine.calcLegPnl(sym, leg.entry, leg.ltp, leg.lots, leg.action);
-          } else {
-            const isSell = leg.action === "S" || leg.action === "SELL";
-            const pnlPerShare = isSell ? (leg.entry - leg.ltp) : (leg.ltp - leg.entry);
-            leg.netPnl = Math.round(pnlPerShare * (leg.lots || 1) * 65);
+          // LTP updates ONLY when real Upstox Option Chain returns a live price for this trade's exact symbol + expiry
+          const exact = window.OCEngine.getExactLiveOptionLtp(sym, trade.expiry || null, leg.strike, leg.type);
+          if (exact && exact.live && typeof exact.ltp === "number" && exact.ltp > 0) {
+            anyLiveUpdated = true;
+            const nextLtp = +exact.ltp.toFixed(2);
+            const nextNet = window.OCEngine.calcLegPnl(sym, leg.entry, nextLtp, leg.lots, leg.action);
+            if (Number(leg.ltp) !== nextLtp || Math.round(leg.netPnl || 0) !== nextNet) {
+              leg.ltp = nextLtp;
+              leg.netPnl = nextNet;
+              modified = true;
+            }
           }
-          basketTotal += leg.netPnl;
+          basketTotal += Math.round(leg.netPnl || 0);
         });
-        trade.totalProfit = basketTotal;
+
+        if (anyLiveUpdated && (Math.round(trade.totalProfit || 0) !== basketTotal || !trade._upstoxSynced)) {
+          trade.totalProfit = basketTotal;
+          trade._upstoxSynced = true;
+          modified = true;
+        }
       }
     });
 
-    if (hasLiveTrades) {
+    if (modified) {
       localStorage.setItem("liveipo_multistrike_trades", JSON.stringify(trades));
       if (typeof renderMultiStrikeTradeHistoryTable === "function") {
         renderMultiStrikeTradeHistoryTable();
       }
     }
-  }, 1500);
+  };
+  window._liveTradeTickTimer = setInterval(runTick, 1500);
+  if (typeof window !== "undefined") {
+    window.addEventListener("oc-upstox-updated", runTick);
+  }
 }
 
 // Start ticker on load

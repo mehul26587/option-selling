@@ -1102,6 +1102,58 @@ async function syncUserSubscriptionFromCloud() {
   } catch (e) {}
 }
 
+function areBasketLegsMetadataSame(aLegs, bLegs) {
+  if (!Array.isArray(aLegs) || !Array.isArray(bLegs) || aLegs.length !== bLegs.length) return false;
+  return aLegs.every((a, idx) => {
+    const b = bLegs[idx];
+    if (!a || !b) return false;
+    return String(a.tradeId || "") === String(b.tradeId || "") &&
+      String(a.strike || "") === String(b.strike || "") &&
+      String(a.type || "").toUpperCase() === String(b.type || "").toUpperCase() &&
+      String(a.action || "").toUpperCase() === String(b.action || "").toUpperCase() &&
+      Number(a.lots || 1) === Number(b.lots || 1) &&
+      Number(a.entry || 0) === Number(b.entry || 0);
+  });
+}
+
+function mergeCloudPublishedTrades(localTrades, cloudTrades) {
+  const localMap = new Map();
+  if (Array.isArray(localTrades)) {
+    localTrades.forEach(t => {
+      if (t && t.tradeNo !== undefined) localMap.set(String(t.tradeNo), t);
+    });
+  }
+  return cloudTrades.map(cTrade => {
+    if (!cTrade) return cTrade;
+    const lTrade = localMap.get(String(cTrade.tradeNo));
+    const isCloudLive = String(cTrade.status || "").toUpperCase() === "LIVE";
+    const isLocalLive = lTrade && String(lTrade.status || "").toUpperCase() === "LIVE";
+    if (
+      lTrade &&
+      isCloudLive &&
+      isLocalLive &&
+      lTrade._upstoxSynced === true &&
+      String(lTrade.expiry || "") === String(cTrade.expiry || "") &&
+      String(lTrade.index || "") === String(cTrade.index || "") &&
+      String(lTrade.strategy || "") === String(cTrade.strategy || "") &&
+      Boolean(lTrade.editedManually) === Boolean(cTrade.editedManually) &&
+      areBasketLegsMetadataSame(lTrade.legs, cTrade.legs)
+    ) {
+      return {
+        ...cTrade,
+        _upstoxSynced: true,
+        totalProfit: lTrade.totalProfit,
+        legs: cTrade.legs.map((leg, idx) => ({
+          ...leg,
+          ltp: lTrade.legs[idx].ltp,
+          netPnl: lTrade.legs[idx].netPnl
+        }))
+      };
+    }
+    return cTrade;
+  });
+}
+
 async function syncPublishedTradesFromCloud() {
   if (!_workerTradesSyncEnabled) return;
   try {
@@ -1111,9 +1163,18 @@ async function syncPublishedTradesFromCloud() {
     if (!json || json.status !== "ok" || !Array.isArray(json.trades) || json.trades.length === 0) return;
 
     const currentRaw = localStorage.getItem("liveipo_multistrike_trades") || "";
-    const nextRaw = JSON.stringify(json.trades);
+    let localTrades = [];
+    try {
+      if (currentRaw) localTrades = JSON.parse(currentRaw) || [];
+    } catch (_) {}
+
+    const mergedTrades = mergeCloudPublishedTrades(localTrades, json.trades);
+    const nextRaw = JSON.stringify(mergedTrades);
     if (currentRaw !== nextRaw) {
       localStorage.setItem("liveipo_multistrike_trades", nextRaw);
+      if (window.OCEngine && typeof window.OCEngine.syncLiveTradeChains === "function") {
+        window.OCEngine.syncLiveTradeChains();
+      }
       if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
       if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
       if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
@@ -4347,12 +4408,9 @@ function syncOptionChainToLiveStrategy(ocData) {
   strat.underlyingPrice = ocData.spotPrice;
 
   const findStrikeLtp = (strikeNum, optType) => {
-    const row = ocData.strikes.find(s => Number(s.strikePrice) === Number(strikeNum));
-    if (row) {
-      return optType === "CE" ? (row.ce && row.ce.ltp) : (row.pe && row.pe.ltp);
-    }
-    if (window.OCEngine && typeof window.OCEngine.getLiveLtp === "function") {
-      return window.OCEngine.getLiveLtp(strat.index || "NIFTY", null, strikeNum, optType);
+    if (window.OCEngine && typeof window.OCEngine.getExactLiveOptionLtp === "function") {
+      const exact = window.OCEngine.getExactLiveOptionLtp(strat.index || "NIFTY", strat.expiry || null, strikeNum, optType);
+      if (exact && exact.live) return exact.ltp;
     }
     return null;
   };
@@ -4380,37 +4438,11 @@ function syncOptionChainToLiveStrategy(ocData) {
   // Persist updated strategy
   localStorage.setItem("liveipo_multileg_strategies", JSON.stringify(strategies));
 
-  // Re-render Sensibull container if currently visible
+  // Re-render Sensibull container if currently visible (Live Multi-Strike trades update strictly via OCEngine real Upstox feed)
   if (currentTab === "dashboard") {
     renderSensibullInterface("sensibullDashboardContainer");
   } else if (currentTab === "trades") {
     renderSensibullInterface("sensibullTradeHistoryContainer");
-  }
-
-  // Dynamically update active LIVE multi-strike basket legs without assuming fixed indices
-  const multiTrades = getMultiStrikeTrades();
-  const liveTop = multiTrades.find(t => String(t.status || "").toUpperCase() === "LIVE");
-  if (liveTop && Array.isArray(liveTop.legs)) {
-    const sym = liveTop.index || "NIFTY";
-    liveTop.legs.forEach(leg => {
-      const liveLtp = findStrikeLtp(leg.strike, String(leg.type || "PE").toUpperCase());
-      if (liveLtp !== null && !isNaN(liveLtp)) {
-        leg.ltp = liveLtp;
-        if (window.OCEngine && typeof window.OCEngine.calcLegPnl === "function") {
-          leg.netPnl = window.OCEngine.calcLegPnl(sym, leg.entry, liveLtp, leg.lots, leg.action);
-        } else {
-          const isSell = String(leg.action || "").toUpperCase().startsWith("S");
-          const diff = isSell ? (leg.entry - liveLtp) : (liveLtp - leg.entry);
-          leg.netPnl = Math.round(diff * (leg.lots || 1) * 65);
-        }
-      }
-    });
-    liveTop.totalProfit = liveTop.legs.reduce((acc, l) => acc + (l.netPnl || 0), 0);
-    saveMultiStrikeTrades(multiTrades);
-    renderMultiStrikeTradeHistoryTable();
-    if (typeof renderFrontendTradeHistoryPage === "function" && currentTab === "trades") {
-      renderFrontendTradeHistoryPage();
-    }
   }
 
   // Update top banner metrics
@@ -4420,25 +4452,10 @@ function syncOptionChainToLiveStrategy(ocData) {
   }
 }
 
-// Real-Time Live Market Ticks (Respects IST Market Hours via OCEngine)
+// Real-Time Live Market Ticks (Driven exclusively by real Upstox Option Chain via OCEngine)
 function startRealtimeOptionChainTicks() {
   if (ocRefreshInterval) clearInterval(ocRefreshInterval);
-
-  ocRefreshInterval = setInterval(() => {
-    if (!ocAutoRefreshActive) return;
-    if (window.OCEngine && !window.OCEngine.isLiveActive()) return;
-
-    if (window.OCEngine) {
-      currentOcSpotPrice = window.OCEngine.getSpot(currentOcSymbol);
-    }
-    if (cachedOptionChainData) {
-      cachedOptionChainData.spotPrice = currentOcSpotPrice;
-      renderOptionChainTable(cachedOptionChainData);
-      syncOptionChainToLiveStrategy(cachedOptionChainData);
-    } else {
-      fetchNSEOptionChain();
-    }
-  }, 3000);
+  ocRefreshInterval = null;
 }
 
 function onOcSymbolChange(sym) {
@@ -4584,32 +4601,43 @@ function startLiveTradeTickEngine() {
   // Handled cleanly by the unified 1-second sync loop below
 }
 
-// Unified Option Chain Engine sync for Live Trades (Real Lot Sizes + Worker Sync)
+// Unified Option Chain Engine sync for Live Trades (Strictly driven by real Upstox Live Option Chain LTP for exact expiry)
 function syncLiveMultiStrikeTrades() {
+  if (!window.OCEngine || typeof window.OCEngine.getExactLiveOptionLtp !== "function") return;
   let trades = [];
   try {
     const raw = localStorage.getItem("liveipo_multistrike_trades");
     if (raw) trades = JSON.parse(raw);
   } catch (e) {}
+  if (!Array.isArray(trades) || trades.length === 0) return;
 
   let modified = false;
   trades.forEach(t => {
-    if (t.status === "LIVE") {
-      modified = true;
+    if (t && String(t.status || "").toUpperCase() === "LIVE" && Array.isArray(t.legs)) {
       let bTotal = 0;
+      let anyLiveUpdated = false;
       const sym = t.index || "NIFTY";
+
       t.legs.forEach(l => {
-        if (window.OCEngine) {
-          l.ltp = window.OCEngine.getLiveLtp(sym, t.expiry || null, l.strike, l.type);
-          l.netPnl = window.OCEngine.calcLegPnl(sym, l.entry, l.ltp, l.lots, l.action);
-        } else {
-          const isSell = l.action === "S" || l.action === "SELL";
-          const pnlPerShare = isSell ? (l.entry - l.ltp) : (l.ltp - l.entry);
-          l.netPnl = Math.round(pnlPerShare * (l.lots || 1) * 65);
+        const exact = window.OCEngine.getExactLiveOptionLtp(sym, t.expiry || null, l.strike, l.type);
+        if (exact && exact.live && typeof exact.ltp === "number" && exact.ltp > 0) {
+          anyLiveUpdated = true;
+          const nextLtp = +exact.ltp.toFixed(2);
+          const nextNet = window.OCEngine.calcLegPnl(sym, l.entry, nextLtp, l.lots, l.action);
+          if (Number(l.ltp) !== nextLtp || Math.round(l.netPnl || 0) !== nextNet) {
+            l.ltp = nextLtp;
+            l.netPnl = nextNet;
+            modified = true;
+          }
         }
-        bTotal += l.netPnl;
+        bTotal += Math.round(l.netPnl || 0);
       });
-      t.totalProfit = bTotal;
+
+      if (anyLiveUpdated && (Math.round(t.totalProfit || 0) !== bTotal || !t._upstoxSynced)) {
+        t.totalProfit = bTotal;
+        t._upstoxSynced = true;
+        modified = true;
+      }
     }
   });
 

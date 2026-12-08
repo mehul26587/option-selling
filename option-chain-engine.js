@@ -516,16 +516,80 @@
     } catch (_) {}
   }
 
-  let _fetchInFlight = false;
+  function normalizeExpiryToIso(symbol, rawExp) {
+    const s = String(rawExp || "").trim();
+    if (!s || s === "--") return "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
+    const sym = normalizeSymbolKey(symbol || _state.activeSymbol);
+    const idxState = _state.indices[sym];
+    if (idxState && Array.isArray(idxState.expiries)) {
+      const match = idxState.expiries.find(e => e.iso === s || e.key === s || e.short === s);
+      if (match && match.iso) return match.iso;
+    }
+
+    const monthsMap = {
+      jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+      jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12"
+    };
+    const mMon = s.match(/^(\d{1,2})[\s-]+([A-Za-z]{3})[\s-]+(\d{2,4})$/);
+    if (mMon) {
+      const monNum = monthsMap[mMon[2].toLowerCase()];
+      if (monNum) {
+        const dd = mMon[1].padStart(2, "0");
+        const yyyy = mMon[3].length === 2 ? `20${mMon[3]}` : mMon[3];
+        return `${yyyy}-${monNum}-${dd}`;
+      }
+    }
+    const mDmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+    if (mDmy) {
+      const dd = mDmy[1].padStart(2, "0");
+      const mm = mDmy[2].padStart(2, "0");
+      const yyyy = mDmy[3].length === 2 ? `20${mDmy[3]}` : mDmy[3];
+      return `${yyyy}-${mm}-${dd}`;
+    }
+    return "";
+  }
+
+  function getLiveTradeChainTargets() {
+    const targets = [];
+    const seen = new Set();
+    try {
+      if (typeof localStorage === "undefined") return targets;
+      const raw = localStorage.getItem("liveipo_multistrike_trades");
+      if (!raw) return targets;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return targets;
+      parsed.forEach(t => {
+        if (!t || String(t.status || "").toUpperCase() !== "LIVE") return;
+        const sym = normalizeSymbolKey(t.index || _state.activeSymbol);
+        const idxState = _state.indices[sym];
+        const expIso = normalizeExpiryToIso(sym, t.expiry) || (idxState && idxState.selectedExpiry) || "";
+        const key = `${sym}|${expIso}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          targets.push({ sym, expIso, key });
+        }
+      });
+    } catch (_) {}
+    return targets;
+  }
+
+  const _inFlightChains = new Set();
+  const _lastChainPollMap = {};
 
   async function fetchUpstoxOptionChainReadOnly(symbol, expiryIso) {
-    if (_fetchInFlight) return { ok: false, reason: "BUSY" };
-    _fetchInFlight = true;
+    const sym = normalizeSymbolKey(symbol || _state.activeSymbol);
+    const idxState = _state.indices[sym];
+    const requestedIso = normalizeExpiryToIso(sym, expiryIso);
+    const effectiveExp = requestedIso || (idxState && idxState.selectedExpiry) || "";
+    const chainKey = `${sym}|${effectiveExp}`;
+
+    if (_inFlightChains.has(chainKey)) return { ok: false, reason: "BUSY" };
+    _inFlightChains.add(chainKey);
+    _lastChainPollMap[chainKey] = Date.now();
 
     try {
-      const sym = normalizeSymbolKey(symbol || _state.activeSymbol);
-      const idxState = _state.indices[sym];
-      const exp = expiryIso || (idxState && idxState.selectedExpiry) || "";
       const workerBase = (_state.workerUrl || getStoredWorkerUrl() || "").trim().replace(/\/+$/, "");
 
       if (!workerBase) {
@@ -535,10 +599,9 @@
         return { ok: false, reason: "RATE_LIMIT_COOLDOWN", detail: "Upstox rate-limit cooldown active" };
       }
 
-      const effectiveExp = (idxState && idxState.selectedExpiry) || exp;
       try {
         const workerUrl = `${workerBase}/live/optionchain?symbol=${encodeURIComponent(sym)}&expiry=${encodeURIComponent(effectiveExp)}`;
-        const res = await fetch(workerUrl, { method: "GET" });
+        const res = await fetch(workerUrl, { method: "GET", cache: "no-store" });
         const json = await res.json();
 
         if (res.ok && json && json.status === "success" && json.data) {
@@ -551,18 +614,18 @@
             _state.officialExpiriesLoaded[sym] = true;
           }
 
-          ingestUpstoxResponse(sym, json.expiry || effectiveExp, json.data);
+          const resolvedExp = json.expiry || effectiveExp;
+          ingestUpstoxResponse(sym, resolvedExp, json.data);
           _state.upstoxLiveActive = true;
           _state.upstoxLastSync = new Date();
           _state.upstoxError = null;
           renderAllMountedOptionChains();
           if (typeof global.dispatchEvent === "function" && typeof CustomEvent === "function") {
-            global.dispatchEvent(new CustomEvent("oc-upstox-updated", { detail: { symbol: sym, expiry: json.expiry || effectiveExp } }));
+            global.dispatchEvent(new CustomEvent("oc-upstox-updated", { detail: { symbol: sym, expiry: resolvedExp } }));
           }
-          return { ok: true, data: json.data, source: "upstox-worker" };
+          return { ok: true, data: json.data, expiry: resolvedExp, source: "upstox-worker" };
         }
 
-        const errText = JSON.stringify(json || {});
         if (res.status === 429 || (json && json.reason === "RATE_LIMIT_COOLDOWN")) {
           const waitMs = ((json && json.retryAfterSec) ? json.retryAfterSec : 10) * 1000;
           _state.upstoxCooldownUntil = Date.now() + waitMs;
@@ -584,16 +647,15 @@
           return { ok: false, reason: "MISSING_CREDS", detail: json.detail };
         }
 
-        _state.upstoxLiveActive = false;
+        // Preserve any already-synced Upstox chain cache across transient API errors rather than triggering fake noise
         _state.upstoxError = (json && json.detail) || `Worker HTTP ${res.status}`;
         return { ok: false, reason: (json && json.reason) || "API_ERROR", detail: _state.upstoxError };
       } catch (err) {
-        _state.upstoxLiveActive = false;
         _state.upstoxError = `Worker unreachable (${err.message})`;
         return { ok: false, reason: "WORKER_UNREACHABLE", detail: _state.upstoxError };
       }
     } finally {
-      _fetchInFlight = false;
+      _inFlightChains.delete(chainKey);
     }
   }
 
@@ -602,8 +664,12 @@
     if (!idxState || !upstoxData) return;
 
     if (typeof upstoxData.last_price === "number" && upstoxData.last_price > 0) {
-      idxState.spot = +upstoxData.last_price.toFixed(2);
-      global._liveUpstoxSpot = idxState.spot;
+      if (symbol === _state.activeSymbol || !idxState.spot || expiryIso === idxState.selectedExpiry) {
+        idxState.spot = +upstoxData.last_price.toFixed(2);
+        if (symbol === _state.activeSymbol) {
+          global._liveUpstoxSpot = idxState.spot;
+        }
+      }
     }
     if (typeof upstoxData.spotPrevClose === "number" && upstoxData.spotPrevClose > 0) {
       idxState.prevClose = +upstoxData.spotPrevClose.toFixed(2);
@@ -855,18 +921,35 @@
     const marketOpen = isIndianMarketOpen(istNow);
     const hasActiveUpstox = _state.upstoxLiveActive || (_state.workerOnline && _state.workerTokenValid);
 
-    // 1. Poll real Upstox API every 4s strictly during IST market hours
+    // 1. Poll real Upstox API every 4s strictly during IST market hours (both mounted OC & active LIVE trades' expiries)
     const nowMs = Date.now();
-    if (hasActiveUpstox && marketOpen && nowMs >= (_state.upstoxCooldownUntil || 0) && (nowMs - _lastUpstoxPollMs >= 4000)) {
-      _lastUpstoxPollMs = nowMs;
+    if (hasActiveUpstox && marketOpen && nowMs >= (_state.upstoxCooldownUntil || 0)) {
       const idxState = _state.indices[_state.activeSymbol];
-      if (idxState) {
-        fetchUpstoxOptionChainReadOnly(_state.activeSymbol, idxState.selectedExpiry);
+      const pollTargets = [];
+      const seenKeys = new Set();
+
+      if (_hosts.size > 0 && idxState) {
+        const k = `${_state.activeSymbol}|${idxState.selectedExpiry}`;
+        seenKeys.add(k);
+        pollTargets.push({ sym: _state.activeSymbol, expIso: idxState.selectedExpiry, key: k });
       }
+      getLiveTradeChainTargets().forEach(t => {
+        if (!seenKeys.has(t.key)) {
+          seenKeys.add(t.key);
+          pollTargets.push(t);
+        }
+      });
+
+      pollTargets.forEach(t => {
+        const lastPoll = _lastChainPollMap[t.key] || 0;
+        if (nowMs - lastPoll >= 4000) {
+          fetchUpstoxOptionChainReadOnly(t.sym, t.expIso);
+        }
+      });
     }
 
-    // 2. Delta-coherent simulated fluctuations ONLY when NO live Upstox feed is active
-    const shouldSimulate = (marketOpen || _state.demoLivePreview) && !_state.upstoxLiveActive;
+    // 2. Simulated preview ticks run ONLY if explicitly requested via toggleDemoTicks() while Upstox is offline
+    const shouldSimulate = Boolean(_state.demoLivePreview) && !hasActiveUpstox;
     if (shouldSimulate) {
       Object.keys(_state.indices).forEach(sym => {
         const idxState = _state.indices[sym];
@@ -1415,15 +1498,59 @@
     },
     getLiveLtp(symbol, expiry, strike, type) {
       const sym = normalizeSymbolKey(symbol || _state.activeSymbol);
-      const data = computeActiveOptionChain(sym, expiry);
+      const exact = this.getExactLiveOptionLtp(sym, expiry, strike, type);
+      if (exact && exact.live) return exact.ltp;
+
+      const idxState = _state.indices[sym];
+      const expIso = normalizeExpiryToIso(sym, expiry) || (idxState && idxState.selectedExpiry);
+      const data = computeActiveOptionChain(sym, expIso);
       const numStrike = parseFloat(strike);
       const found = data.rows.find(r => r.strike === numStrike);
       if (found) return type === "CE" ? found.callLtp : found.putLtp;
-      const idxState = _state.indices[sym];
       const baseStrike = idxState && idxState.strikes && idxState.strikes[numStrike];
       if (baseStrike) return type === "CE" ? baseStrike.ceBaseLtp : baseStrike.peBaseLtp;
       const bs = calcBlackScholes(data.spot, numStrike || data.atm, data.expiry ? data.expiry.daysLeft : 3, data.cfg.baseIv, type);
       return bs.price;
+    },
+    getExactLiveOptionLtp(symbol, expiry, strike, type) {
+      const sym = normalizeSymbolKey(symbol || _state.activeSymbol);
+      const idxState = _state.indices[sym];
+      if (!idxState) return null;
+
+      const expIso = normalizeExpiryToIso(sym, expiry) || idxState.selectedExpiry;
+      const chainKey = `${sym}|${expIso}`;
+      const rawChain = _state.upstoxRawChain[chainKey];
+      const numStrike = Math.round(parseFloat(strike));
+      const optType = String(type || "PE").toUpperCase() === "CE" ? "CE" : "PE";
+
+      if (rawChain && rawChain[numStrike]) {
+        const node = rawChain[numStrike];
+        const val = optType === "CE" ? node.ceBaseLtp : node.peBaseLtp;
+        if (typeof val === "number" && !isNaN(val) && val > 0) {
+          return { ltp: +val.toFixed(2), live: true, symbol: sym, expiryIso: expIso };
+        }
+      }
+
+      // If Worker + Upstox token are valid and this exact expiry isn't cached yet, fetch it on demand
+      const hasActiveUpstox = _state.upstoxLiveActive || (_state.workerOnline && _state.workerTokenValid);
+      const nowMs = Date.now();
+      if (hasActiveUpstox && !rawChain && nowMs >= (_state.upstoxCooldownUntil || 0)) {
+        const lastPoll = _lastChainPollMap[chainKey] || 0;
+        if (nowMs - lastPoll >= 3000) {
+          fetchUpstoxOptionChainReadOnly(sym, expIso);
+        }
+      }
+      return null;
+    },
+    syncLiveTradeChains() {
+      const hasActiveUpstox = _state.upstoxLiveActive || (_state.workerOnline && _state.workerTokenValid);
+      if (!hasActiveUpstox) return;
+      getLiveTradeChainTargets().forEach(t => {
+        fetchUpstoxOptionChainReadOnly(t.sym, t.expIso);
+      });
+    },
+    normalizeExpiryToIso(symbol, exp) {
+      return normalizeExpiryToIso(symbol, exp);
     },
     getSpot(symbol) {
       const sym = normalizeSymbolKey(symbol || _state.activeSymbol);
@@ -1462,7 +1589,21 @@
     if (status && status.ok && status.tokenValid) {
       await fetchWorkerExpiries(_state.activeSymbol);
       const idxState = _state.indices[_state.activeSymbol];
-      await fetchUpstoxOptionChainReadOnly(_state.activeSymbol, idxState ? idxState.selectedExpiry : "");
+      const tasks = [];
+      if (_hosts.size > 0 && idxState) {
+        tasks.push(fetchUpstoxOptionChainReadOnly(_state.activeSymbol, idxState.selectedExpiry));
+      }
+      const seen = new Set(idxState && _hosts.size > 0 ? [`${_state.activeSymbol}|${idxState.selectedExpiry}`] : []);
+      getLiveTradeChainTargets().forEach(t => {
+        if (!seen.has(t.key)) {
+          seen.add(t.key);
+          tasks.push(fetchUpstoxOptionChainReadOnly(t.sym, t.expIso));
+        }
+      });
+      if (tasks.length === 0 && idxState) {
+        tasks.push(fetchUpstoxOptionChainReadOnly(_state.activeSymbol, idxState.selectedExpiry));
+      }
+      await Promise.all(tasks);
       renderAllMountedOptionChains();
     } else {
       renderAllMountedOptionChains();
