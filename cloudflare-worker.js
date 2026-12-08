@@ -440,6 +440,7 @@ export default {
         subscriptionSyncEnabled: Boolean(kv),
         tradesSyncEnabled: Boolean(kv),
         plansSyncEnabled: Boolean(kv),
+        userTradesSyncEnabled: Boolean(kv),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
         userIdMasked: maskId(creds.userId),
@@ -966,6 +967,66 @@ export default {
       const updatedAt = Date.now();
       await kv.put("plans_config", JSON.stringify({ plans: sanitizedPlans, updatedAt }));
       return jsonResponse({ status: "ok", updatedAt, count: Object.keys(sanitizedPlans).length });
+    }
+
+    // 9. Per-User Executed / Taken Trades Sync (Isolates User Personal P&L vs Common Overall P&L)
+    if (request.method === "GET" && path === "/user/trades") {
+      if (!kv) {
+        return jsonResponse({ status: "error", error: "User trades storage (KV) is not bound." }, 501);
+      }
+      const email = String(url.searchParams.get("email") || "").trim().toLowerCase();
+      if (!email || !email.includes("@")) {
+        return jsonResponse({ status: "error", error: "Valid email query param required." }, 400);
+      }
+      const rec = await kv.get(`user_trades:${email}`, { type: "json" });
+      return jsonResponse({
+        status: "ok",
+        email,
+        executedTrades: (rec && rec.executedTrades && typeof rec.executedTrades === "object") ? rec.executedTrades : {},
+        updatedAt: (rec && typeof rec.updatedAt === "number") ? rec.updatedAt : 0
+      }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (request.method === "POST" && path === "/user/trades/update") {
+      if (!kv) {
+        return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const email = String((body && body.email) || "").trim().toLowerCase();
+      if (!email || !email.includes("@")) {
+        return jsonResponse({ status: "error", error: "Valid email is required." }, 400);
+      }
+      const existing = (await kv.get(`user_trades:${email}`, { type: "json" })) || {};
+      let nextMap = {};
+      if (body && body.executedTrades && typeof body.executedTrades === "object" && !Array.isArray(body.executedTrades)) {
+        Object.keys(body.executedTrades).slice(0, 500).forEach(k => {
+          const cleanKey = String(k || "").trim().slice(0, 40);
+          if (cleanKey && body.executedTrades[k] === true) {
+            nextMap[cleanKey] = true;
+          }
+        });
+      } else if (body && body.tradeNo !== undefined && body.tradeNo !== null) {
+        if (existing.executedTrades && typeof existing.executedTrades === "object") {
+          Object.keys(existing.executedTrades).slice(0, 500).forEach(k => {
+            if (existing.executedTrades[k] === true) nextMap[String(k)] = true;
+          });
+        }
+        const tKey = String(body.tradeNo).trim().slice(0, 40);
+        if (tKey) {
+          if (body.taken === true) nextMap[tKey] = true;
+          else delete nextMap[tKey];
+        }
+      } else {
+        return jsonResponse({ status: "error", error: "tradeNo or executedTrades map is required." }, 400);
+      }
+      const updatedAt = Date.now();
+      await kv.put(`user_trades:${email}`, JSON.stringify({ email, executedTrades: nextMap, updatedAt }));
+      return jsonResponse({ status: "ok", email, executedTrades: nextMap, updatedAt });
     }
 
     // Block all other paths cleanly

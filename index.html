@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261207-1">
+  <link rel="stylesheet" href="style.css?v=20261208-1">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -115,20 +115,26 @@
         <div class="phase-shell-header">
           <div>
             <h2>Dashboard Overview</h2>
-            <p>Email-verified User Access System: Free Market Overview &amp; Premium Live Signals Control.</p>
+            <p>Email-verified User Access System: Personal Executed P&amp;L vs Overall Platform Record.</p>
           </div>
-          <span class="phase-stage-badge" id="dashStageBadge">Guest Access</span>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <div id="dashPnlScopeSwitcher" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
+              <button type="button" id="dashScopeMyBtn" onclick="setGlobalPnlScope('my')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">👤 My P&amp;L</button>
+              <button type="button" id="dashScopeOverallBtn" onclick="setGlobalPnlScope('overall')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">🌐 Overall P&amp;L</button>
+            </div>
+            <span class="phase-stage-badge" id="dashStageBadge">Guest Access</span>
+          </div>
         </div>
 
         <!-- KPI Summary Row -->
         <div class="stats-grid phase-kpi-grid" id="dashboardMetricsSlot">
           <div class="stat-card">
             <div class="stat-header">
-              <span class="stat-label">Verified Closed P&amp;L</span>
+              <span class="stat-label" id="dashClosedPnlLabel">Verified Closed P&amp;L</span>
               <div class="stat-icon icon-green">₹</div>
             </div>
             <div class="stat-value" id="dashClosedPnlVal" style="color: #059669;">₹0</div>
-            <span class="stat-subtext">Free historical performance record</span>
+            <span class="stat-subtext" id="dashClosedPnlSubtext">Free historical performance record</span>
           </div>
 
           <div class="stat-card">
@@ -146,7 +152,7 @@
               <div class="stat-icon icon-purple">🎯</div>
             </div>
             <div class="stat-value" id="dashAccuracyVal">--</div>
-            <span class="stat-subtext">Closed basket success rate</span>
+            <span class="stat-subtext" id="dashAccuracySubtext">Closed basket success rate</span>
           </div>
 
           <div class="stat-card">
@@ -188,10 +194,18 @@
         <div class="phase-shell-header">
           <div>
             <h2>PNL Analysis</h2>
-            <p>Interactive calendar P&amp;L heatmap, period summary, and range-filtered breakdown table.</p>
+            <p>Switch between Your Taken Trades P&amp;L and Overall Platform P&amp;L, with heatmap &amp; range breakdown.</p>
           </div>
-          <span class="pnl-range-pill" id="pnlActiveRangeBadge">🕒 2026-01-01 to 2026-12-31</span>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <div id="pnlPageScopeSwitcher" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
+              <button type="button" id="pnlScopeMyBtn" onclick="setGlobalPnlScope('my')" style="border: none; border-radius: 999px; padding: 6px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer;">👤 My Executed P&amp;L</button>
+              <button type="button" id="pnlScopeOverallBtn" onclick="setGlobalPnlScope('overall')" style="border: none; border-radius: 999px; padding: 6px 14px; font-size: 12.5px; font-weight: 700; cursor: pointer;">🌐 Overall Platform P&amp;L</button>
+            </div>
+            <span class="pnl-range-pill" id="pnlActiveRangeBadge">🕒 2026-01-01 to 2026-12-31</span>
+          </div>
         </div>
+
+        <div id="pnlUserNoticeBanner" style="margin-bottom: 14px;"></div>
 
         <!-- Period Filter Toolbar -->
         <div class="pnl-toolbar-card">
@@ -314,6 +328,7 @@
                   <th>Index / Symbol</th>
                   <th>Strategy</th>
                   <th>Status</th>
+                  <th>My Trade (Taken?)</th>
                   <th>Net P&amp;L (₹)</th>
                 </tr>
               </thead>
@@ -380,8 +395,12 @@
         </div>
 
         <!-- Section A: Trade Summary Cards (6 Required Metrics from Closed Trades) -->
-        <div class="section-head" style="margin-bottom: 12px;">
-          <h3 style="font-size: 15px; font-weight: 700; color: #1e293b;">A. Trade Summary (Closed / Exited Trades)</h3>
+        <div class="section-head" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <h3 id="thSummaryHeading" style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0;">A. Trade Summary (Closed / Exited Trades)</h3>
+          <div id="tradeHistoryScopeSwitcher" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
+            <button type="button" id="thScopeOverallBtn" onclick="setTradeHistoryScope('overall')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">🌐 Overall Trades (Mark Taken)</button>
+            <button type="button" id="thScopeMyBtn" onclick="setTradeHistoryScope('my')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">👤 My Taken Trades Only</button>
+          </div>
         </div>
         <div class="trade-summary-grid-6" id="tradeSummaryGrid">
           <div class="stat-card">
@@ -770,7 +789,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261207-1"></script>
-  <script src="script.js?v=20261207-1"></script>
+  <script src="option-chain-engine.js?v=20261208-1"></script>
+  <script src="script.js?v=20261208-1"></script>
 </body>
 </html>

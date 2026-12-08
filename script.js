@@ -248,6 +248,9 @@ let _workerPaymentSyncEnabled = false;
 let _workerSubscriptionSyncEnabled = false;
 let _workerTradesSyncEnabled = false;
 let _workerPlansSyncEnabled = false;
+let _workerUserTradesSyncEnabled = false;
+let _pnlScopePreference = "my"; // "my" (only trades marked Taken) or "overall" (all Admin common trades)
+let _tradeHistoryScopePreference = "overall"; // "overall" (shows all + Taken button) or "my" (only Taken)
 let uploadedPaymentScreenshotDataUrl = "";
 window._pendingPlanAfterAuth = "";
 
@@ -727,11 +730,15 @@ function getUserIsolatedData(email) {
       subscriptionVerified: false,
       verifiedInvoiceId: "",
       payments: [],
+      executedTrades: {},
       customNotes: []
     };
   }
 
   if (!Array.isArray(data.payments)) data.payments = [];
+  if (!data.executedTrades || typeof data.executedTrades !== "object" || Array.isArray(data.executedTrades)) {
+    data.executedTrades = {};
+  }
 
   // Reconcile verified payments from liveipo_payments_db for this exact Email ID
   try {
@@ -905,7 +912,159 @@ async function checkWorkerAuthSupport() {
       _workerPlansSyncEnabled = true;
       syncPlansFromCloud();
     }
+    if (data && data.userTradesSyncEnabled === true) {
+      _workerUserTradesSyncEnabled = true;
+      syncUserExecutedTradesFromCloud();
+    }
   } catch (e) {}
+}
+
+function getEffectivePnlScope() {
+  const ctx = getUserAccessContext();
+  if (!ctx.isLoggedIn) return "overall";
+  return _pnlScopePreference === "overall" ? "overall" : "my";
+}
+
+function getEffectiveTradeHistoryScope() {
+  const ctx = getUserAccessContext();
+  if (!ctx.isLoggedIn) return "overall";
+  return _tradeHistoryScopePreference === "my" ? "my" : "overall";
+}
+
+function styleScopePillButtons(myBtnId, overallBtnId, activeScope) {
+  if (typeof document === "undefined") return;
+  const myBtn = document.getElementById(myBtnId);
+  const ovBtn = document.getElementById(overallBtnId);
+  const applyStyle = (btn, isActive) => {
+    if (!btn || !btn.style) return;
+    btn.style.background = isActive ? "#2563eb" : "transparent";
+    btn.style.color = isActive ? "#ffffff" : "#475569";
+    btn.style.boxShadow = isActive ? "0 2px 6px rgba(37, 99, 235, 0.28)" : "none";
+  };
+  applyStyle(myBtn, activeScope === "my");
+  applyStyle(ovBtn, activeScope === "overall");
+}
+
+function getUserExecutedTradesMap(emailOpt) {
+  const user = emailOpt ? { email: emailOpt } : (typeof getCurrentUser === "function" ? getCurrentUser() : currentUser);
+  if (!user || !user.email) return {};
+  const data = getUserIsolatedData(user.email);
+  return (data && data.executedTrades && typeof data.executedTrades === "object") ? data.executedTrades : {};
+}
+
+function isTradeExecutedByUser(tradeNo, emailOpt) {
+  const map = getUserExecutedTradesMap(emailOpt);
+  return map[String(tradeNo)] === true;
+}
+
+function setGlobalPnlScope(mode) {
+  const ctx = getUserAccessContext();
+  if (mode === "my" && !ctx.isLoggedIn) {
+    showToast("🔐 Login કરીને તમારા Personal Executed P&L (લીધેલા ટ્રેડ્સ) જુઓ.");
+    openAuthModal();
+    return;
+  }
+  _pnlScopePreference = mode === "overall" ? "overall" : "my";
+  loadDashboardData();
+}
+
+function setTradeHistoryScope(mode) {
+  const ctx = getUserAccessContext();
+  if (mode === "my" && !ctx.isLoggedIn) {
+    showToast("🔐 Login કરીને તમારા Personal Taken Trades જુઓ.");
+    openAuthModal();
+    return;
+  }
+  _tradeHistoryScopePreference = mode === "my" ? "my" : "overall";
+  renderFrontendTradeHistoryPage();
+}
+
+async function syncUserTradeExecutionToCloud(email, tradeNo, taken, fullMap) {
+  if (!_workerUserTradesSyncEnabled || !email) return;
+  try {
+    const cleanEmail = String(email).trim().toLowerCase();
+    const res = await fetch(`${AUTH_WORKER_URL}/user/trades/update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: cleanEmail,
+        tradeNo: String(tradeNo),
+        taken: Boolean(taken),
+        executedTrades: fullMap
+      })
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json && typeof json.updatedAt === "number") {
+        localStorage.setItem(`liveipo_user_${cleanEmail}_trades_updated_at`, String(json.updatedAt));
+      }
+    }
+  } catch (e) {}
+}
+
+async function syncUserExecutedTradesFromCloud() {
+  const user = getCurrentUser();
+  if (!user || !user.email || !_workerUserTradesSyncEnabled) return;
+  try {
+    const cleanEmail = String(user.email).trim().toLowerCase();
+    const res = await fetch(`${AUTH_WORKER_URL}/user/trades?email=${encodeURIComponent(cleanEmail)}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (!json || json.status !== "ok" || !json.executedTrades || typeof json.executedTrades !== "object") return;
+
+    const cloudTs = Number(json.updatedAt || 0);
+    const localTsKey = `liveipo_user_${cleanEmail}_trades_updated_at`;
+    const localTs = Number(localStorage.getItem(localTsKey) || 0);
+    if (localTs > cloudTs) return;
+
+    const userData = getUserIsolatedData(cleanEmail);
+    const prevRaw = JSON.stringify(userData.executedTrades || {});
+    const nextRaw = JSON.stringify(json.executedTrades);
+    if (prevRaw !== nextRaw && (cloudTs > 0 || localTs === 0)) {
+      userData.executedTrades = json.executedTrades;
+      saveUserIsolatedData(cleanEmail, userData);
+      if (cloudTs > 0) localStorage.setItem(localTsKey, String(cloudTs));
+      loadDashboardData();
+    }
+  } catch (e) {}
+}
+
+function toggleUserTradeExecution(tradeNo) {
+  const user = getCurrentUser();
+  if (!user || !user.email) {
+    showToast("🔐 Login કરીને તમે લીધેલા ટ્રેડ્સને Mark કરો!");
+    openAuthModal();
+    return;
+  }
+  const cleanEmail = String(user.email).trim().toLowerCase();
+  const userData = getUserIsolatedData(cleanEmail);
+  if (!userData.executedTrades || typeof userData.executedTrades !== "object") {
+    userData.executedTrades = {};
+  }
+  const tKey = String(tradeNo);
+  const nextTaken = !Boolean(userData.executedTrades[tKey]);
+  if (nextTaken) {
+    userData.executedTrades[tKey] = true;
+  } else {
+    delete userData.executedTrades[tKey];
+  }
+  localStorage.setItem(`liveipo_user_${cleanEmail}_trades_updated_at`, String(Date.now()));
+  saveUserIsolatedData(cleanEmail, userData);
+  syncUserTradeExecutionToCloud(cleanEmail, tKey, nextTaken, userData.executedTrades);
+  loadDashboardData();
+  showToast(
+    nextTaken
+      ? `✓ Trade #${tKey} Marked as Taken (હવે તમારા My P&L માં ગણાશે)`
+      : `Trade #${tKey} Removed from My P&L (હવે ફક્ત Overall P&L માં રહેશે)`
+  );
+}
+
+if (typeof window !== "undefined") {
+  window.setGlobalPnlScope = setGlobalPnlScope;
+  window.setTradeHistoryScope = setTradeHistoryScope;
+  window.toggleUserTradeExecution = toggleUserTradeExecution;
+  window.isTradeExecutedByUser = isTradeExecutedByUser;
+  window.getUserExecutedTradesMap = getUserExecutedTradesMap;
 }
 
 async function syncUserSubscriptionFromCloud() {
@@ -1041,6 +1200,7 @@ function completeAuthSession(userObj, welcomeMessage) {
   loadDashboardData();
   if (_workerPaymentSyncEnabled) syncUserPaymentsFromCloud();
   if (_workerSubscriptionSyncEnabled) syncUserSubscriptionFromCloud();
+  if (_workerUserTradesSyncEnabled) syncUserExecutedTradesFromCloud();
   showToast(welcomeMessage || `✓ Welcome ${currentUser.name}! Logged in via ${currentUser.provider || "Email"}.`);
 
   if (window._pendingPlanAfterAuth) {
@@ -1850,27 +2010,57 @@ function loadDashboardData() {
   if (expirySpan) expirySpan.textContent = ctx.expiryDate;
   if (daysLeftSpan) daysLeftSpan.textContent = ctx.statusLabel;
 
-  // Compute Closed + Live metrics for Dashboard KPIs
+  // Compute Closed + Live metrics (Per-User Taken vs Overall Platform P&L)
   const allBaskets = getMultiStrikeTrades();
   const closedBaskets = allBaskets.filter(t => String(t.status || "").toUpperCase() !== "LIVE");
   const liveBaskets = allBaskets.filter(t => String(t.status || "").toUpperCase() === "LIVE");
-  const closedPnlTotal = closedBaskets.reduce((s, t) => s + Math.round(t.totalProfit || 0), 0);
-  const closedWins = closedBaskets.filter(t => Math.round(t.totalProfit || 0) > 0).length;
-  const accuracyPct = closedBaskets.length > 0 ? Math.round((closedWins / closedBaskets.length) * 100) : 0;
 
+  const overallClosedPnl = closedBaskets.reduce((s, t) => s + Math.round(t.totalProfit || 0), 0);
+  const overallClosedWins = closedBaskets.filter(t => Math.round(t.totalProfit || 0) > 0).length;
+  const overallAccPct = closedBaskets.length > 0 ? Math.round((overallClosedWins / closedBaskets.length) * 100) : 0;
+
+  const pnlScope = getEffectivePnlScope();
+  styleScopePillButtons("dashScopeMyBtn", "dashScopeOverallBtn", pnlScope);
+
+  const dashClosedLabelEl = document.getElementById("dashClosedPnlLabel");
   const dashClosedEl = document.getElementById("dashClosedPnlVal");
-  if (dashClosedEl) {
-    dashClosedEl.textContent = formatSignedInr(closedPnlTotal);
-    dashClosedEl.style.color = closedPnlTotal >= 0 ? "#059669" : "#dc2626";
+  const dashClosedSubEl = document.getElementById("dashClosedPnlSubtext");
+  const dashAccEl = document.getElementById("dashAccuracyVal");
+  const dashAccSubEl = document.getElementById("dashAccuracySubtext");
+
+  if (ctx.isLoggedIn && pnlScope === "my") {
+    const myTakenClosed = closedBaskets.filter(t => isTradeExecutedByUser(t.tradeNo, ctx.email));
+    const myClosedPnl = myTakenClosed.reduce((s, t) => s + Math.round(t.totalProfit || 0), 0);
+    const myWins = myTakenClosed.filter(t => Math.round(t.totalProfit || 0) > 0).length;
+    const myAccPct = myTakenClosed.length > 0 ? Math.round((myWins / myTakenClosed.length) * 100) : null;
+
+    if (dashClosedLabelEl) dashClosedLabelEl.textContent = "My Executed Closed P&L";
+    if (dashClosedEl) {
+      dashClosedEl.textContent = formatSignedInr(myClosedPnl);
+      dashClosedEl.style.color = myClosedPnl >= 0 ? "#059669" : "#dc2626";
+    }
+    if (dashClosedSubEl) {
+      dashClosedSubEl.textContent = `${myTakenClosed.length} Taken Trade${myTakenClosed.length === 1 ? "" : "s"} • Overall: ${formatSignedInr(overallClosedPnl)}`;
+    }
+    if (dashAccEl) dashAccEl.textContent = myAccPct === null ? "--" : `${myAccPct}%`;
+    if (dashAccSubEl) dashAccSubEl.textContent = `My taken accuracy • Overall: ${overallAccPct}%`;
+  } else {
+    if (dashClosedLabelEl) dashClosedLabelEl.textContent = "Overall Platform Closed P&L";
+    if (dashClosedEl) {
+      dashClosedEl.textContent = formatSignedInr(overallClosedPnl);
+      dashClosedEl.style.color = overallClosedPnl >= 0 ? "#059669" : "#dc2626";
+    }
+    if (dashClosedSubEl) dashClosedSubEl.textContent = "All common Admin closed trades";
+    if (dashAccEl) dashAccEl.textContent = `${overallAccPct}%`;
+    if (dashAccSubEl) dashAccSubEl.textContent = "Overall closed basket success rate";
   }
+
   const dashLiveEl = document.getElementById("dashLiveSignalsVal");
   if (dashLiveEl) dashLiveEl.textContent = String(liveBaskets.length);
   const dashLiveSub = document.getElementById("dashLiveSignalsSub");
   if (dashLiveSub) {
     dashLiveSub.textContent = ctx.isPremium ? "Unlocked for your account" : "🔒 Login & subscription required";
   }
-  const dashAccEl = document.getElementById("dashAccuracyVal");
-  if (dashAccEl) dashAccEl.textContent = `${accuracyPct}%`;
 
   const dashPlanSlot = document.getElementById("dashPlanSlot");
   const dashPlanSub = document.getElementById("dashPlanSubtext");
@@ -2283,6 +2473,8 @@ function buildGroupedBasketRowsHtml(trades, opts) {
     isSubscriber = true,
     showAdminButtons = false,
     showNewOnFirst = false,
+    showExecutionToggle = false,
+    executedMap = null,
     priceField = "ltp",
     emptyColspan = showAdminButtons ? 16 : 15,
     emptyMessage = "No trades available."
@@ -2374,9 +2566,17 @@ function buildGroupedBasketRowsHtml(trades, opts) {
               : `<br><button class="oc-act-btn btn-b" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="reopenMultiStrikeTrade(${trade.tradeNo})" title="Re-open Live">Reopen</button>`)
           : "";
 
+        let execToggleBtn = "";
+        if (!showAdminButtons && showExecutionToggle && (!isLive || isSubscriber)) {
+          const isTaken = Boolean(executedMap && executedMap[String(trade.tradeNo)] === true);
+          execToggleBtn = isTaken
+            ? `<div style="margin-top:5px;"><button type="button" onclick="toggleUserTradeExecution('${trade.tradeNo}')" title="Click to remove from My P&L" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:999px; padding:2px 8px; font-size:10.5px; font-weight:700; cursor:pointer;">✅ Trade Taken</button></div>`
+            : `<div style="margin-top:5px;"><button type="button" onclick="toggleUserTradeExecution('${trade.tradeNo}')" title="Click if you took this trade (adds to My P&L)" style="background:#f8fafc; color:#475569; border:1px dashed #94a3b8; border-radius:999px; padding:2px 8px; font-size:10.5px; font-weight:600; cursor:pointer;">⬜ Mark Taken</button></div>`;
+        }
+
         html += `<td rowspan="${legCount}" style="white-space:nowrap;">
           ${isLive ? '<span class="badge-status-live"><span class="live-pulse-dot"></span> LIVE</span>' : '<span class="badge-status-closed">CLOSED</span>'}
-          ${adminBtns}
+          ${adminBtns}${execToggleBtn}
         </td>`;
 
         if (showAdminButtons) {
@@ -3069,6 +3269,7 @@ function getNormalizedPnlTrades() {
         ? t.totalProfit
         : (Array.isArray(t.legs) ? t.legs.reduce((sum, l) => sum + (Number(l.netPnl) || 0), 0) : 0);
       return {
+        tradeNo: t.tradeNo,
         isoDate,
         rawDate: t.date || isoDate,
         tradeLabel: `Trade #${t.tradeNo}`,
@@ -3151,6 +3352,16 @@ function renderFrontendTradeHistoryPage() {
   }
 
   // 1. Render "Live Trade / New Trade" section using screenshot 3-row grouped format
+  const executedMap = ctx.isLoggedIn ? getUserExecutedTradesMap(ctx.email) : {};
+  const thScope = getEffectiveTradeHistoryScope();
+  styleScopePillButtons("thScopeMyBtn", "thScopeOverallBtn", thScope);
+  const thHeading = document.getElementById("thSummaryHeading");
+  const thMyBtnEl = document.getElementById("thScopeMyBtn");
+  const myTakenCount = closedTrades.filter(t => executedMap[String(t.tradeNo)] === true).length;
+  if (thMyBtnEl) {
+    thMyBtnEl.textContent = ctx.isLoggedIn ? `👤 My Taken Trades (${myTakenCount})` : "👤 My Taken Trades Only";
+  }
+
   if (liveBadge) {
     liveBadge.textContent = `${liveTrades.length} Active Trade${liveTrades.length === 1 ? "" : "s"}`;
   }
@@ -3159,18 +3370,29 @@ function renderFrontendTradeHistoryPage() {
       isSubscriber,
       showAdminButtons: false,
       showNewOnFirst: true,
+      showExecutionToggle: ctx.isLoggedIn,
+      executedMap,
       priceField: "ltp",
       emptyColspan: 15,
       emptyMessage: "No active LIVE trade right now &mdash; any new trade published from Admin Panel will appear here automatically."
     });
   }
 
-  // 2. Compute A. Trade Summary from Closed Trades
+  // 2. Compute A. Trade Summary from either My Taken Trades or Overall Platform Closed Trades
+  const scopedClosedTrades = (ctx.isLoggedIn && thScope === "my")
+    ? closedTrades.filter(t => executedMap[String(t.tradeNo)] === true)
+    : closedTrades;
+  if (thHeading) {
+    thHeading.textContent = (ctx.isLoggedIn && thScope === "my")
+      ? `A. My Executed Trade Summary (${scopedClosedTrades.length} Taken)`
+      : `A. Overall Platform Trade Summary (${closedTrades.length} Common Trades)`;
+  }
+
   let sumProfit = 0;
   let sumLoss = 0;
   let wins = 0;
   let losses = 0;
-  closedTrades.forEach(t => {
+  scopedClosedTrades.forEach(t => {
     const p = Math.round(t.totalProfit || 0);
     if (p > 0) {
       sumProfit += p;
@@ -3188,7 +3410,7 @@ function renderFrontendTradeHistoryPage() {
     el.textContent = text;
     if (color) el.style.color = color;
   };
-  setSum("thSumTotalTrades", String(closedTrades.length));
+  setSum("thSumTotalTrades", String(scopedClosedTrades.length));
   setSum("thSumTotalProfit", `+₹${sumProfit.toLocaleString("en-IN")}`, "#059669");
   setSum("thSumTotalLoss", sumLoss < 0 ? `-₹${Math.abs(sumLoss).toLocaleString("en-IN")}` : "₹0", "#dc2626");
   setSum("thSumNetPnl", formatSignedInr(sumNet), sumNet > 0 ? "#059669" : (sumNet < 0 ? "#dc2626" : "#0f172a"));
@@ -3201,7 +3423,7 @@ function renderFrontendTradeHistoryPage() {
   const filterOutcome = document.getElementById("thFilterOutcome")?.value || "all";
   const sortBy = document.getElementById("thSortBy")?.value || "date_desc";
 
-  let filtered = closedTrades.map(t => {
+  let filtered = scopedClosedTrades.map(t => {
     const closeIso = normalizeTradeIsoDate(String(t.exitDateIso || t.exitDateTime || t.date || "").split(" ")[0]);
     return {
       raw: t,
@@ -3230,15 +3452,21 @@ function renderFrontendTradeHistoryPage() {
   });
 
   const orderedClosed = filtered.map(item => item.raw);
+  const emptyHistoryMsg = (ctx.isLoggedIn && thScope === "my" && closedTrades.length > 0 && myTakenCount === 0)
+    ? `You haven't marked any trade as Taken yet (My P&amp;L is ₹0). <button type="button" class="btn-select-plan" style="padding:4px 12px; font-size:12px; margin-left:6px;" onclick="setTradeHistoryScope('overall')">Mark Trades You Executed</button>`
+    : (closedTrades.length === 0
+        ? "No closed trades yet &mdash; once Admin closes a LIVE trade, it moves here automatically."
+        : "No closed trades match your selected Date / Profit-Loss filter.");
+
   histBody.innerHTML = buildGroupedBasketRowsHtml(orderedClosed, {
     isSubscriber: true,
     showAdminButtons: false,
     showNewOnFirst: false,
+    showExecutionToggle: true,
+    executedMap,
     priceField: "exitPrice",
     emptyColspan: 15,
-    emptyMessage: closedTrades.length === 0
-      ? "No closed trades yet &mdash; once Admin closes a LIVE trade, it moves here automatically."
-      : "No closed trades match your selected Date / Profit-Loss filter."
+    emptyMessage: emptyHistoryMsg
   });
 }
 
@@ -3404,6 +3632,11 @@ function renderPnlAnalysisPage() {
   const gridEl = document.getElementById("pnlHeatmapGrid");
   if (!gridEl) return;
 
+  const accessCtx = getUserAccessContext();
+  const pnlScope = getEffectivePnlScope();
+  styleScopePillButtons("pnlScopeMyBtn", "pnlScopeOverallBtn", pnlScope);
+  const executedMap = accessCtx.isLoggedIn ? getUserExecutedTradesMap(accessCtx.email) : {};
+
   const bounds = computePnlDateBounds();
   const rangeBadge = document.getElementById("pnlActiveRangeBadge");
   const periodLabel = document.getElementById("pnlSelectedPeriodLabel");
@@ -3411,8 +3644,49 @@ function renderPnlAnalysisPage() {
   if (periodLabel) periodLabel.textContent = bounds.label;
 
   const allTrades = getNormalizedPnlTrades();
-  const closedPnlTrades = allTrades.filter(t => t.status !== "LIVE" && t.status !== "OPEN");
-  const liveOpenTrades = allTrades.filter(t => t.status === "LIVE" || t.status === "OPEN");
+  const allClosedPnl = allTrades.filter(t => t.status !== "LIVE" && t.status !== "OPEN");
+  const allLivePnl = allTrades.filter(t => t.status === "LIVE" || t.status === "OPEN");
+  const overallRangeTotal = allClosedPnl
+    .filter(t => t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso)
+    .reduce((sum, t) => sum + t.pnl, 0);
+
+  const isMyScope = accessCtx.isLoggedIn && pnlScope === "my";
+  const closedPnlTrades = isMyScope
+    ? allClosedPnl.filter(t => executedMap[String(t.tradeNo)] === true)
+    : allClosedPnl;
+  const liveOpenTrades = isMyScope
+    ? allLivePnl.filter(t => executedMap[String(t.tradeNo)] === true)
+    : allLivePnl;
+
+  const noticeBanner = document.getElementById("pnlUserNoticeBanner");
+  if (noticeBanner) {
+    if (!accessCtx.isLoggedIn) {
+      noticeBanner.innerHTML = `
+        <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #334155;">
+          <span>🌐 <strong>Overall Platform P&amp;L (Common Record):</strong> Login with your email to track your personal Executed (Taken) Trades P&amp;L separately.</span>
+          <button type="button" class="btn-select-plan" style="max-width: 170px; padding: 6px 12px; font-size: 12px;" onclick="openAuthModal()">🔐 Login / Sign Up</button>
+        </div>
+      `;
+    } else if (isMyScope) {
+      const takenTotalCount = allClosedPnl.filter(t => executedMap[String(t.tradeNo)] === true).length;
+      noticeBanner.innerHTML = `
+        <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #1e3a8a;">
+          <span>👤 <strong>My Executed P&amp;L (${accessCtx.email}):</strong> Shows ONLY trades you marked as <em>Taken</em> (<strong>${takenTotalCount}</strong> of ${allClosedPnl.length} trades) &bull; Overall Range P&amp;L: <strong>${formatSignedInr(overallRangeTotal)}</strong></span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="switchTab('trades')">✅ Mark / Edit Taken Trades</button>
+            <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="setGlobalPnlScope('overall')">🌐 View Overall</button>
+          </div>
+        </div>
+      `;
+    } else {
+      noticeBanner.innerHTML = `
+        <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #065f46;">
+          <span>🌐 <strong>Overall Platform P&amp;L:</strong> All Admin trades are listed below. Click <strong>⬜ Mark Taken</strong> on any trade you executed to include it in your personal <strong>My P&amp;L</strong>.</span>
+          <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="setGlobalPnlScope('my')">👤 Switch to My P&amp;L</button>
+        </div>
+      `;
+    }
+  }
 
   // Heatmap squares & Realised Breakdown reflect CLOSED trades from Trade History in range
   const rangeTrades = closedPnlTrades
@@ -3482,7 +3756,6 @@ function renderPnlAnalysisPage() {
   };
   setStrip("stripRealisedPnl", realisedPnl, true);
   setStrip("stripNetRealisedPnl", realisedPnl, true);
-  const accessCtx = getUserAccessContext();
   if (accessCtx.isPremium) {
     setStrip("stripUnrealisedPnl", unrealisedPnl, true);
   } else {
@@ -3561,10 +3834,13 @@ function renderPnlAnalysisPage() {
 
   if (tbody) {
     if (rangeTrades.length === 0) {
+      const emptyMsg = isMyScope
+        ? `No <strong>Taken</strong> trades in your Personal P&amp;L between <strong>${bounds.startIso}</strong> and <strong>${bounds.endIso}</strong> (My P&amp;L = ₹0). <button type="button" class="btn-export" style="margin-left:8px; padding:4px 10px; font-size:12px;" onclick="setGlobalPnlScope('overall')">🌐 View Overall &amp; Mark Trades</button>`
+        : `No trades recorded between <strong>${bounds.startIso}</strong> and <strong>${bounds.endIso}</strong>.`;
       tbody.innerHTML = `
         <tr>
-          <td colspan="6" style="text-align: center; padding: 32px 16px; color: #64748b;">
-            No trades recorded between <strong>${bounds.startIso}</strong> and <strong>${bounds.endIso}</strong>.
+          <td colspan="7" style="text-align: center; padding: 32px 16px; color: #64748b;">
+            ${emptyMsg}
           </td>
         </tr>
       `;
@@ -3576,6 +3852,10 @@ function renderPnlAnalysisPage() {
         const statusCls = (t.status === "LIVE" || t.status === "OPEN")
           ? "background:#dcfce7; color:#166534;"
           : "background:#f1f5f9; color:#475569;";
+        const isTaken = executedMap[String(t.tradeNo)] === true;
+        const takenCellBtn = isTaken
+          ? `<button type="button" onclick="toggleUserTradeExecution('${t.tradeNo}')" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; cursor:pointer;">✅ Taken</button>`
+          : `<button type="button" onclick="toggleUserTradeExecution('${t.tradeNo}')" style="background:#f8fafc; color:#475569; border:1px dashed #94a3b8; border-radius:999px; padding:3px 9px; font-size:11px; font-weight:600; cursor:pointer;">⬜ Mark Taken</button>`;
         return `
           <tr>
             <td><strong>${t.isoDate}</strong></td>
@@ -3583,6 +3863,7 @@ function renderPnlAnalysisPage() {
             <td><strong>${t.symbol}</strong></td>
             <td>${t.strategy}</td>
             <td><span style="${statusCls} padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700;">${t.status}</span></td>
+            <td>${takenCellBtn}</td>
             <td style="font-weight: 700; color: ${pnlColor};">${formatSignedInr(t.pnl)}</td>
           </tr>
         `;
@@ -3594,8 +3875,8 @@ function renderPnlAnalysisPage() {
     const netColor = netPnl > 0 ? "#16a34a" : (netPnl < 0 ? "#dc2626" : "#0f172a");
     tfoot.innerHTML = `
       <tr style="background: #f8fafc; border-top: 2px solid #cbd5e1;">
-        <td colspan="5" style="text-align: right; font-weight: 700; color: #0f172a; padding: 12px 16px;">
-          Selected Range Total P&amp;L (${bounds.startIso} to ${bounds.endIso}):
+        <td colspan="6" style="text-align: right; font-weight: 700; color: #0f172a; padding: 12px 16px;">
+          ${isMyScope ? "My Executed Total P&amp;L" : "Overall Range Total P&amp;L"} (${bounds.startIso} to ${bounds.endIso}):
         </td>
         <td style="font-size: 15px; font-weight: 800; color: ${netColor}; padding: 12px 16px;">
           ${formatSignedInr(netPnl)}
@@ -4357,6 +4638,7 @@ setInterval(() => {
   if (user && user.email) {
     if (_workerPaymentSyncEnabled) syncUserPaymentsFromCloud();
     if (_workerSubscriptionSyncEnabled) syncUserSubscriptionFromCloud();
+    if (_workerUserTradesSyncEnabled) syncUserExecutedTradesFromCloud();
   }
 }, 8000);
 

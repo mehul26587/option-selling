@@ -222,6 +222,7 @@ function renderUsersTable(users) {
 
   const now = new Date();
   const buildUserRow = (u) => {
+    const cleanEmail = String(u.email || "").trim().toLowerCase();
     const isLifetime = isAdminLifetimeOwner(u.email) || u.planId === "lifetime" || String(u.expiryDate || "").toLowerCase() === "lifetime";
     const hasSub = isLifetime || (Boolean(u.expiryDate) && u.planId !== "free" && u.subscriptionVerified !== false);
     const expDate = (!isLifetime && hasSub) ? new Date(u.expiryDate) : null;
@@ -232,6 +233,8 @@ function renderUsersTable(users) {
       : (!hasSub
           ? "Free (Not Purchased)"
           : (diffDays <= 0 ? `Expired (${Math.abs(diffDays)}d ago)` : `${diffDays} Days Left`));
+    const execMap = getAdminUserExecutedTrades(cleanEmail);
+    const takenCount = Object.keys(execMap).filter(k => execMap[k] === true).length;
     return {
       isExpired,
       html: `
@@ -249,9 +252,12 @@ function renderUsersTable(users) {
             </span>
           </td>
           <td>
-            ${isLifetime
-              ? `<span style="font-size: 11.5px; font-weight: 700; color: #059669;">✓ Owner Full Rights</span>`
-              : `<button class="admin-btn-primary" style="padding: 5px 10px; font-size: 11.5px;" onclick="openExtendModal('${u.email}')">⏳ Extend Expiry</button>`}
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              ${isLifetime
+                ? `<span style="font-size: 11.5px; font-weight: 700; color: #059669;">✓ Owner Full Rights</span>`
+                : `<button class="admin-btn-primary" style="padding: 5px 9px; font-size: 11px;" onclick="openExtendModal('${escapeHtmlAttr(u.email)}')">⏳ Extend Expiry</button>`}
+              <button type="button" class="btn-extend" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 5px 9px; font-size: 11px; font-weight: 600; cursor: pointer;" onclick="openAdminUserTradesModal('${escapeHtmlAttr(u.email)}')">📊 Trades (${takenCount})</button>
+            </div>
           </td>
         </tr>
       `
@@ -2676,4 +2682,167 @@ if (typeof window !== "undefined") {
   window.getAdminPlansConfig = getAdminPlansConfig;
   window.loadAdminUpiAndPlans = loadAdminUpiAndPlans;
   window.saveAdminUpiAndPlans = saveAdminUpiAndPlans;
+}
+
+// ========================================================
+// PER-USER TRADE PARTICIPATION MANAGER (ADMIN CONTROL)
+// ========================================================
+function getAdminUserExecutedTrades(email) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanEmail) return {};
+  try {
+    const raw = localStorage.getItem(`liveipo_user_${cleanEmail}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.executedTrades && typeof parsed.executedTrades === "object" && !Array.isArray(parsed.executedTrades)) {
+        return parsed.executedTrades;
+      }
+    }
+  } catch (e) {}
+  return {};
+}
+
+function updateAdminUserTradesSelectionSummary() {
+  const label = document.getElementById("adminUserTradesSummaryLabel");
+  if (!label) return;
+  const boxes = Array.from(document.querySelectorAll(".admin-user-trade-chk"));
+  const checked = boxes.filter(b => b.checked).length;
+  label.textContent = `${checked} of ${boxes.length} Trades Marked as Taken`;
+}
+
+async function openAdminUserTradesModal(email) {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanEmail) return;
+
+  const titleSpan = document.getElementById("adminUserTradesEmailTitle");
+  if (titleSpan) titleSpan.textContent = `(${cleanEmail})`;
+  const emailInput = document.getElementById("adminUserTradesTargetEmail");
+  if (emailInput) emailInput.value = cleanEmail;
+
+  let execMap = getAdminUserExecutedTrades(cleanEmail);
+  const { workerUrl } = getWorkerCredsForPayments();
+  if (workerUrl) {
+    try {
+      const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
+      const stJson = await stRes.json();
+      if (stJson && stJson.userTradesSyncEnabled === true) {
+        const res = await fetch(`${workerUrl}/user/trades?email=${encodeURIComponent(cleanEmail)}`, { cache: "no-store" });
+        if (res.ok) {
+          const json = await res.json();
+          const localTs = Number(localStorage.getItem(`liveipo_user_${cleanEmail}_trades_updated_at`) || 0);
+          if (json && json.status === "ok" && json.executedTrades && Number(json.updatedAt || 0) > localTs) {
+            execMap = json.executedTrades;
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
+  const tbody = document.getElementById("adminUserTradesListBody");
+  if (tbody) {
+    if (trades.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px; color:#64748b;">No basket trades found yet.</td></tr>`;
+    } else {
+      tbody.innerHTML = trades.map(t => {
+        const tNo = String(t.tradeNo);
+        const isTaken = execMap[tNo] === true;
+        const pnl = Math.round(t.totalProfit || 0);
+        const pnlStr = `${pnl >= 0 ? "+" : "-"}₹${Math.abs(pnl).toLocaleString("en-IN")}`;
+        const statusStr = String(t.status || "CLOSED").toUpperCase();
+        return `
+          <tr>
+            <td style="text-align: center;">
+              <input type="checkbox" class="admin-user-trade-chk" data-trade-no="${escapeHtmlAttr(tNo)}" ${isTaken ? "checked" : ""} onchange="updateAdminUserTradesSelectionSummary()" style="width: 17px; height: 17px; cursor: pointer;">
+            </td>
+            <td><strong>Trade #${escapeHtmlAttr(tNo)}</strong></td>
+            <td style="white-space: nowrap;">${escapeHtmlAttr(t.date || "--")}</td>
+            <td><strong>${escapeHtmlAttr(t.index || "NIFTY")}</strong> &bull; <span style="font-size: 12px; color: #475569;">${escapeHtmlAttr(t.strategy || "LiveIPO Pro")}</span></td>
+            <td><span style="padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; background: ${statusStr === "LIVE" ? "#dcfce7" : "#f1f5f9"}; color: ${statusStr === "LIVE" ? "#15803d" : "#475569"};">${statusStr}</span></td>
+            <td style="font-weight: 700; color: ${pnl >= 0 ? "#059669" : "#dc2626"};">${pnlStr}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+  }
+
+  updateAdminUserTradesSelectionSummary();
+  const overlay = document.getElementById("adminUserTradesModalOverlay");
+  if (overlay) overlay.classList.add("active");
+}
+
+function closeAdminUserTradesModal() {
+  const overlay = document.getElementById("adminUserTradesModalOverlay");
+  if (overlay) overlay.classList.remove("active");
+}
+
+function setAllAdminUserTradesCheckboxes(checked) {
+  document.querySelectorAll(".admin-user-trade-chk").forEach(chk => {
+    chk.checked = Boolean(checked);
+  });
+  updateAdminUserTradesSelectionSummary();
+}
+
+async function handleAdminUserTradesSubmit(event) {
+  if (event) event.preventDefault();
+  const cleanEmail = String(document.getElementById("adminUserTradesTargetEmail").value || "").trim().toLowerCase();
+  if (!cleanEmail) return;
+
+  const nextMap = {};
+  document.querySelectorAll(".admin-user-trade-chk").forEach(chk => {
+    if (chk.checked) {
+      const no = String(chk.getAttribute("data-trade-no") || "").trim();
+      if (no) nextMap[no] = true;
+    }
+  });
+
+  const userKey = `liveipo_user_${cleanEmail}`;
+  let isoData = { email: cleanEmail, payments: [], customNotes: [], executedTrades: {} };
+  try {
+    const raw = localStorage.getItem(userKey);
+    if (raw) isoData = JSON.parse(raw) || isoData;
+  } catch (e) {}
+  isoData.email = cleanEmail;
+  isoData.executedTrades = nextMap;
+  localStorage.setItem(userKey, JSON.stringify(isoData));
+  localStorage.setItem(`${userKey}_trades_updated_at`, String(Date.now()));
+
+  const { workerUrl } = getWorkerCredsForPayments();
+  if (workerUrl) {
+    try {
+      const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
+      const stJson = await stRes.json();
+      if (stJson && stJson.userTradesSyncEnabled === true) {
+        const upRes = await fetch(`${workerUrl}/user/trades/update`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: cleanEmail, executedTrades: nextMap })
+        });
+        if (upRes.ok) {
+          const upJson = await upRes.json();
+          if (upJson && typeof upJson.updatedAt === "number") {
+            localStorage.setItem(`${userKey}_trades_updated_at`, String(upJson.updatedAt));
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  closeAdminUserTradesModal();
+  refreshAdminDashboard();
+  const count = Object.keys(nextMap).length;
+  if (typeof showToast === "function") {
+    showToast(`✓ Updated ${cleanEmail}: ${count} trade(s) marked as Taken in My P&L`);
+  } else {
+    alert(`✓ ${cleanEmail} માટે ${count} ટ્રેડ Taken સેવ થઈ ગયા છે!`);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.getAdminUserExecutedTrades = getAdminUserExecutedTrades;
+  window.updateAdminUserTradesSelectionSummary = updateAdminUserTradesSelectionSummary;
+  window.openAdminUserTradesModal = openAdminUserTradesModal;
+  window.closeAdminUserTradesModal = closeAdminUserTradesModal;
+  window.setAllAdminUserTradesCheckboxes = setAllAdminUserTradesCheckboxes;
+  window.handleAdminUserTradesSubmit = handleAdminUserTradesSubmit;
 }
