@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261208-3">
+  <link rel="stylesheet" href="style.css?v=20261209-1">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -206,6 +206,7 @@
         </div>
 
         <div id="pnlUserNoticeBanner" style="margin-bottom: 14px;"></div>
+        <div id="pnlBifurcationSummary" style="margin-bottom: 14px;"></div>
 
         <!-- Period Filter Toolbar -->
         <div class="pnl-toolbar-card">
@@ -315,9 +316,19 @@
 
         <!-- Selected Range Trades Breakdown Table -->
         <div class="table-card" id="pnlBreakdownContainer" style="margin-top: 18px;">
-          <div class="trade-filter-bar">
-            <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">Selected Range P&amp;L Breakdown Table</h3>
-            <span id="pnlTableCountBadge" style="font-size: 12px; font-weight: 600; color: #64748b;">0 Trades in Range</span>
+          <div class="trade-filter-bar" style="flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">Selected Range P&amp;L Breakdown (Executed vs Not Executed Bifurcation)</h3>
+              <span style="font-size: 11.5px; color: #64748b;">માર્ક કરો કે તમે કયો ટ્રેડ એક્ઝિક્યુટ કર્યો છે અને કયો નથી કર્યો — My Executed P&amp;L અને Admin પેનલમાં બંને જગ્યાએ તરત અપડેટ થશે.</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <div id="pnlBreakdownExecFilterGroup" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
+                <button type="button" id="pnlExecFilterAllBtn" onclick="setPnlBreakdownExecFilter('all')" style="border: none; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;">📋 All Trades</button>
+                <button type="button" id="pnlExecFilterTakenBtn" onclick="setPnlBreakdownExecFilter('executed')" style="border: none; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;">✅ Executed</button>
+                <button type="button" id="pnlExecFilterMissedBtn" onclick="setPnlBreakdownExecFilter('not_executed')" style="border: none; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;">❌ Not Executed</button>
+              </div>
+              <span id="pnlTableCountBadge" style="font-size: 12px; font-weight: 600; color: #64748b;">0 Trades in Range</span>
+            </div>
           </div>
           <div class="table-responsive">
             <table class="custom-table">
@@ -328,7 +339,8 @@
                   <th>Index / Symbol</th>
                   <th>Strategy</th>
                   <th>Status</th>
-                  <th>My Trade (Taken?)</th>
+                  <th>Executed / Not Executed?</th>
+                  <th>P&amp;L Scope</th>
                   <th>Net P&amp;L (₹)</th>
                 </tr>
               </thead>
@@ -398,8 +410,8 @@
         <div class="section-head" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
           <h3 id="thSummaryHeading" style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0;">A. Trade Summary (Closed / Exited Trades)</h3>
           <div id="tradeHistoryScopeSwitcher" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
-            <button type="button" id="thScopeOverallBtn" onclick="setTradeHistoryScope('overall')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">🌐 Overall Trades (Mark Taken)</button>
-            <button type="button" id="thScopeMyBtn" onclick="setTradeHistoryScope('my')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">👤 My Taken Trades Only</button>
+            <button type="button" id="thScopeOverallBtn" onclick="setTradeHistoryScope('overall')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">🌐 Overall Trades (Mark Executed)</button>
+            <button type="button" id="thScopeMyBtn" onclick="setTradeHistoryScope('my')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">👤 My Executed Trades Only</button>
           </div>
         </div>
         <div class="trade-summary-grid-6" id="tradeSummaryGrid">
@@ -789,7 +801,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261208-3"></script>
-  <script src="script.js?v=20261208-3"></script>
+  <script src="option-chain-engine.js?v=20261209-1"></script>
+  <script src="script.js?v=20261209-1"></script>
 </body>
 </html>

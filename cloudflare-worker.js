@@ -133,6 +133,53 @@ function constantTimeEqual(a, b) {
   return diff === 0;
 }
 
+async function listKvEmailsByPrefix(kv, prefix) {
+  if (!kv || typeof kv.list !== "function") return [];
+  const emails = [];
+  let cursor = undefined;
+  for (let page = 0; page < 4; page++) {
+    const res = await kv.list({ prefix, cursor });
+    if (res && Array.isArray(res.keys)) {
+      res.keys.forEach(k => {
+        const name = String((k && k.name) || "");
+        if (name.startsWith(prefix)) {
+          const email = name.slice(prefix.length).trim().toLowerCase();
+          if (email && email.includes("@")) emails.push(email);
+        }
+      });
+    }
+    if (!res || res.list_complete || !res.cursor) break;
+    cursor = res.cursor;
+  }
+  return emails;
+}
+
+async function upsertCloudUserDirectoryEntry(kv, entry) {
+  if (!kv || !entry || !entry.email) return;
+  const email = String(entry.email).trim().toLowerCase();
+  if (!email.includes("@")) return;
+  const dir = (await kv.get("users_directory", { type: "json" })) || [];
+  const list = Array.isArray(dir) ? dir : [];
+  const idx = list.findIndex(u => u && String(u.email || "").toLowerCase() === email);
+  const prev = idx >= 0 ? list[idx] : {};
+  const nextRec = {
+    ...prev,
+    email,
+    name: String(entry.name || prev.name || email.split("@")[0]).trim(),
+    provider: String(entry.provider || prev.provider || "Email").trim(),
+    plan: entry.plan !== undefined ? String(entry.plan) : (prev.plan || undefined),
+    planId: entry.planId !== undefined ? String(entry.planId) : (prev.planId || undefined),
+    startDate: entry.startDate !== undefined ? String(entry.startDate) : (prev.startDate || undefined),
+    expiryDate: entry.expiryDate !== undefined ? String(entry.expiryDate) : (prev.expiryDate || undefined),
+    subscriptionVerified: entry.subscriptionVerified !== undefined ? Boolean(entry.subscriptionVerified) : prev.subscriptionVerified,
+    status: entry.status !== undefined ? String(entry.status) : (prev.status || undefined),
+    updatedAt: new Date().toISOString()
+  };
+  if (idx >= 0) list[idx] = nextRec;
+  else list.unshift(nextRec);
+  await kv.put("users_directory", JSON.stringify(list.slice(0, 300)));
+}
+
 function verifyAdminAuth(request, env) {
   const expected = String(env.ADMIN_UPDATE_KEY || "").trim();
   if (!expected) {
@@ -441,6 +488,7 @@ export default {
         tradesSyncEnabled: Boolean(kv),
         plansSyncEnabled: Boolean(kv),
         userTradesSyncEnabled: Boolean(kv),
+        usersDirectorySyncEnabled: Boolean(kv),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
         userIdMasked: maskId(creds.userId),
@@ -588,6 +636,7 @@ export default {
         createdAt: new Date().toISOString()
       };
       await kv.put(kvKey, JSON.stringify(userRecord));
+      await upsertCloudUserDirectoryEntry(kv, userRecord);
       return jsonResponse({
         status: "ok",
         user: { id: userRecord.id, email: userRecord.email, name: userRecord.name, provider: userRecord.provider }
@@ -617,6 +666,7 @@ export default {
       if (!constantTimeEqual(existing.passwordHash || "", passwordHash)) {
         return jsonResponse({ status: "error", error: "Incorrect password. Please try again." }, 401);
       }
+      await upsertCloudUserDirectoryEntry(kv, existing);
 
       return jsonResponse({
         status: "ok",
@@ -649,6 +699,7 @@ export default {
         updatedAt: new Date().toISOString()
       };
       await kv.put(kvKey, JSON.stringify(record));
+      await upsertCloudUserDirectoryEntry(kv, record);
       return jsonResponse({
         status: "ok",
         user: { id: record.id, email: record.email, name: record.name, provider: record.provider }
@@ -762,6 +813,16 @@ export default {
           updatedAt: new Date().toISOString()
         };
         await kv.put(`sub_user:${buyerEmail}`, JSON.stringify(subRecord));
+        await upsertCloudUserDirectoryEntry(kv, {
+          email: buyerEmail,
+          name: approvedTarget.userName,
+          plan: subRecord.plan,
+          planId: subRecord.planId,
+          startDate: subRecord.startDate,
+          expiryDate: subRecord.expiryDate,
+          subscriptionVerified: true,
+          status: subRecord.status
+        });
       }
 
       return jsonResponse({ status: "ok", invoiceId, updatedStatus: newStatus });
@@ -888,6 +949,15 @@ export default {
         updatedAt: new Date().toISOString()
       };
       await kv.put(`sub_user:${email}`, JSON.stringify(record));
+      await upsertCloudUserDirectoryEntry(kv, {
+        email,
+        plan: record.plan,
+        planId: record.planId,
+        startDate: record.startDate,
+        expiryDate: record.expiryDate,
+        subscriptionVerified: record.subscriptionVerified,
+        status: record.status
+      });
       return jsonResponse({ status: "ok", email, subscription: record });
     }
 
@@ -987,6 +1057,102 @@ export default {
       }, 200, { "Cache-Control": "no-store" });
     }
 
+    if (request.method === "GET" && path === "/user/trades/all") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+
+      const emailSet = new Set(["mehul26587@gmail.com"]);
+      const extraEmailsRaw = String(url.searchParams.get("emails") || "").trim();
+      if (extraEmailsRaw) {
+        extraEmailsRaw.split(",").forEach(e => {
+          const clean = String(e || "").trim().toLowerCase();
+          if (clean && clean.includes("@")) emailSet.add(clean);
+        });
+      }
+
+      const dirList = (await kv.get("users_directory", { type: "json" })) || [];
+      const dirMap = {};
+      if (Array.isArray(dirList)) {
+        dirList.forEach(item => {
+          if (!item || !item.email) return;
+          const clean = String(item.email).trim().toLowerCase();
+          if (!clean.includes("@")) return;
+          emailSet.add(clean);
+          dirMap[clean] = item;
+        });
+      }
+
+      const tradesIndex = (await kv.get("user_trades_index", { type: "json" })) || {};
+      const safeIndex = (tradesIndex && typeof tradesIndex === "object" && !Array.isArray(tradesIndex)) ? tradesIndex : {};
+      Object.keys(safeIndex).forEach(k => {
+        const clean = String(k || "").trim().toLowerCase();
+        if (clean.includes("@")) emailSet.add(clean);
+      });
+
+      const discoveredKvEmails = [
+        ...(await listKvEmailsByPrefix(kv, "user_trades:")),
+        ...(await listKvEmailsByPrefix(kv, "auth_user:")),
+        ...(await listKvEmailsByPrefix(kv, "sub_user:"))
+      ];
+      discoveredKvEmails.forEach(e => emailSet.add(e));
+
+      const targetEmails = Array.from(emailSet).slice(0, 60);
+      const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+      const LIFETIME_OWNERS = new Set(["mehul26587@gmail.com"]);
+      let indexChanged = false;
+
+      const usersOut = [];
+      let subFetchBudget = 20;
+      for (const email of targetEmails) {
+        const dirInfo = dirMap[email] || {};
+        let tEntry = safeIndex[email];
+        if (!tEntry && subFetchBudget > 0) {
+          subFetchBudget -= 1;
+          const rec = await kv.get(`user_trades:${email}`, { type: "json" });
+          if (rec && rec.executedTrades) {
+            tEntry = { executedTrades: rec.executedTrades, updatedAt: Number(rec.updatedAt || 0) };
+            safeIndex[email] = tEntry;
+            indexChanged = true;
+          }
+        }
+        let subInfo = null;
+        if (!LIFETIME_OWNERS.has(email) && !dirInfo.expiryDate && subFetchBudget > 0) {
+          subFetchBudget -= 1;
+          subInfo = await kv.get(`sub_user:${email}`, { type: "json" });
+        }
+        const isLifetime = LIFETIME_OWNERS.has(email);
+        const expiryDate = isLifetime ? "Lifetime" : String((subInfo && subInfo.expiryDate) || dirInfo.expiryDate || "");
+        const plan = isLifetime ? "Lifetime Owner Access" : String((subInfo && subInfo.plan) || dirInfo.plan || "Free Plan");
+        const planId = isLifetime ? "lifetime" : String((subInfo && subInfo.planId) || dirInfo.planId || "free");
+        const subscriptionVerified = isLifetime || Boolean((subInfo && subInfo.subscriptionVerified) || dirInfo.subscriptionVerified);
+        let status = isLifetime ? "LIFETIME" : String((subInfo && subInfo.status) || dirInfo.status || "FREE");
+        if (!isLifetime && subscriptionVerified && expiryDate) {
+          status = istToday > expiryDate ? "EXPIRED" : "ACTIVE";
+        }
+        usersOut.push({
+          email,
+          name: dirInfo.name || email.split("@")[0],
+          provider: dirInfo.provider || "Email",
+          plan,
+          planId,
+          startDate: (subInfo && subInfo.startDate) || dirInfo.startDate || (isLifetime ? istToday : ""),
+          expiryDate,
+          subscriptionVerified,
+          status,
+          executedTrades: (tEntry && tEntry.executedTrades && typeof tEntry.executedTrades === "object") ? tEntry.executedTrades : {},
+          tradesUpdatedAt: (tEntry && typeof tEntry.updatedAt === "number") ? tEntry.updatedAt : 0,
+          updatedAt: dirInfo.updatedAt || ""
+        });
+      }
+
+      if (indexChanged) {
+        await kv.put("user_trades_index", JSON.stringify(safeIndex));
+      }
+
+      return jsonResponse({ status: "ok", users: usersOut }, 200, { "Cache-Control": "no-store" });
+    }
+
     if (request.method === "POST" && path === "/user/trades/update") {
       if (!kv) {
         return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
@@ -1026,6 +1192,15 @@ export default {
       }
       const updatedAt = Date.now();
       await kv.put(`user_trades:${email}`, JSON.stringify({ email, executedTrades: nextMap, updatedAt }));
+      const tradesIndex = (await kv.get("user_trades_index", { type: "json" })) || {};
+      const nextIndex = (tradesIndex && typeof tradesIndex === "object" && !Array.isArray(tradesIndex)) ? tradesIndex : {};
+      nextIndex[email] = { executedTrades: nextMap, updatedAt };
+      await kv.put("user_trades_index", JSON.stringify(nextIndex));
+      await upsertCloudUserDirectoryEntry(kv, {
+        email,
+        name: body && body.userName ? String(body.userName) : undefined,
+        provider: body && body.provider ? String(body.provider) : undefined
+      });
       return jsonResponse({ status: "ok", email, executedTrades: nextMap, updatedAt });
     }
 

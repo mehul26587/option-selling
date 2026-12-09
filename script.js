@@ -979,7 +979,7 @@ function setTradeHistoryScope(mode) {
   renderFrontendTradeHistoryPage();
 }
 
-async function syncUserTradeExecutionToCloud(email, tradeNo, taken, fullMap) {
+async function syncUserTradeExecutionToCloud(email, tradeNo, taken, fullMap, metaOpt) {
   if (!_workerUserTradesSyncEnabled || !email) return;
   try {
     const cleanEmail = String(email).trim().toLowerCase();
@@ -990,6 +990,8 @@ async function syncUserTradeExecutionToCloud(email, tradeNo, taken, fullMap) {
         email: cleanEmail,
         tradeNo: String(tradeNo),
         taken: Boolean(taken),
+        userName: (metaOpt && metaOpt.name) || "",
+        provider: (metaOpt && metaOpt.provider) || "",
         executedTrades: fullMap
       })
     });
@@ -1029,10 +1031,10 @@ async function syncUserExecutedTradesFromCloud() {
   } catch (e) {}
 }
 
-function toggleUserTradeExecution(tradeNo) {
+function setUserTradeExecution(tradeNo, executedFlag) {
   const user = getCurrentUser();
   if (!user || !user.email) {
-    showToast("🔐 Login કરીને તમે લીધેલા ટ્રેડ્સને Mark કરો!");
+    showToast("🔐 Login કરીને તમે કયા ટ્રેડ્સ એક્ઝિક્યુટ કર્યા છે તે Mark કરો!");
     openAuthModal();
     return;
   }
@@ -1042,7 +1044,7 @@ function toggleUserTradeExecution(tradeNo) {
     userData.executedTrades = {};
   }
   const tKey = String(tradeNo);
-  const nextTaken = !Boolean(userData.executedTrades[tKey]);
+  const nextTaken = Boolean(executedFlag);
   if (nextTaken) {
     userData.executedTrades[tKey] = true;
   } else {
@@ -1050,19 +1052,52 @@ function toggleUserTradeExecution(tradeNo) {
   }
   localStorage.setItem(`liveipo_user_${cleanEmail}_trades_updated_at`, String(Date.now()));
   saveUserIsolatedData(cleanEmail, userData);
-  syncUserTradeExecutionToCloud(cleanEmail, tKey, nextTaken, userData.executedTrades);
+  syncUserTradeExecutionToCloud(cleanEmail, tKey, nextTaken, userData.executedTrades, {
+    name: user.name || "",
+    provider: user.provider || ""
+  });
   loadDashboardData();
   showToast(
     nextTaken
-      ? `✓ Trade #${tKey} Marked as Taken (હવે તમારા My P&L માં ગણાશે)`
-      : `Trade #${tKey} Removed from My P&L (હવે ફક્ત Overall P&L માં રહેશે)`
+      ? `✓ Trade #${tKey} → Executed Marked (હવે તમારા My Executed P&L અને Admin માં દેખાશે)`
+      : `Trade #${tKey} → Not Executed Marked (હવે ફક્ત Overall Platform P&L માં રહેશે)`
   );
+}
+
+function toggleUserTradeExecution(tradeNo) {
+  const user = getCurrentUser();
+  if (!user || !user.email) {
+    setUserTradeExecution(tradeNo, true);
+    return;
+  }
+  const currentlyTaken = isTradeExecutedByUser(tradeNo, user.email);
+  setUserTradeExecution(tradeNo, !currentlyTaken);
+}
+
+function buildTradeExecutionToggleHtml(tradeNo, isTaken, opts) {
+  const compact = Boolean(opts && opts.compact);
+  const pad = compact ? "2px 7px" : "4px 10px";
+  const fontSz = compact ? "10px" : "11px";
+  const yesStyle = isTaken
+    ? `background:#16a34a; color:#ffffff; border:1px solid #15803d; font-weight:700; box-shadow:0 1px 3px rgba(22,163,74,0.28);`
+    : `background:#ffffff; color:#475569; border:1px solid #cbd5e1; font-weight:600;`;
+  const noStyle = !isTaken
+    ? `background:#fef2f2; color:#b91c1c; border:1px solid #fca5a5; font-weight:700;`
+    : `background:#ffffff; color:#64748b; border:1px solid #e2e8f0; font-weight:500;`;
+  return `
+    <div style="display:inline-flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px; margin-top:${compact ? "5px" : "0"};">
+      <button type="button" onclick="setUserTradeExecution('${tradeNo}', true)" title="મેં આ ટ્રેડ એક્ઝિક્યુટ કર્યો છે (Add to My Executed P&L)" style="${yesStyle} border-radius:999px; padding:${pad}; font-size:${fontSz}; cursor:pointer; white-space:nowrap;">${isTaken ? "✅ Executed" : "Executed"}</button>
+      <button type="button" onclick="setUserTradeExecution('${tradeNo}', false)" title="મેં આ ટ્રેડ એક્ઝિક્યુટ નથી કર્યો (Keep in Overall Only)" style="${noStyle} border-radius:999px; padding:${pad}; font-size:${fontSz}; cursor:pointer; white-space:nowrap;">${!isTaken ? "❌ Not Executed" : "Not Executed"}</button>
+    </div>
+  `;
 }
 
 if (typeof window !== "undefined") {
   window.setGlobalPnlScope = setGlobalPnlScope;
   window.setTradeHistoryScope = setTradeHistoryScope;
+  window.setUserTradeExecution = setUserTradeExecution;
   window.toggleUserTradeExecution = toggleUserTradeExecution;
+  window.buildTradeExecutionToggleHtml = buildTradeExecutionToggleHtml;
   window.isTradeExecutedByUser = isTradeExecutedByUser;
   window.getUserExecutedTradesMap = getUserExecutedTradesMap;
 }
@@ -2091,6 +2126,8 @@ function loadDashboardData() {
 
   if (ctx.isLoggedIn && pnlScope === "my") {
     const myTakenClosed = closedBaskets.filter(t => isTradeExecutedByUser(t.tradeNo, ctx.email));
+    const myTakenLive = liveBaskets.filter(t => isTradeExecutedByUser(t.tradeNo, ctx.email));
+    const totalNotTaken = allBaskets.length - (myTakenClosed.length + myTakenLive.length);
     const myClosedPnl = myTakenClosed.reduce((s, t) => s + Math.round(t.totalProfit || 0), 0);
     const myWins = myTakenClosed.filter(t => Math.round(t.totalProfit || 0) > 0).length;
     const myAccPct = myTakenClosed.length > 0 ? Math.round((myWins / myTakenClosed.length) * 100) : null;
@@ -2101,17 +2138,17 @@ function loadDashboardData() {
       dashClosedEl.style.color = myClosedPnl >= 0 ? "#059669" : "#dc2626";
     }
     if (dashClosedSubEl) {
-      dashClosedSubEl.textContent = `${myTakenClosed.length} Taken Trade${myTakenClosed.length === 1 ? "" : "s"} • Overall: ${formatSignedInr(overallClosedPnl)}`;
+      dashClosedSubEl.textContent = `✅ ${myTakenClosed.length} Closed${myTakenLive.length ? ` + ${myTakenLive.length} Live` : ""} Executed • ❌ ${Math.max(0, totalNotTaken)} Not Executed • Overall: ${formatSignedInr(overallClosedPnl)}`;
     }
     if (dashAccEl) dashAccEl.textContent = myAccPct === null ? "--" : `${myAccPct}%`;
-    if (dashAccSubEl) dashAccSubEl.textContent = `My taken accuracy • Overall: ${overallAccPct}%`;
+    if (dashAccSubEl) dashAccSubEl.textContent = `My executed accuracy • Overall: ${overallAccPct}%`;
   } else {
     if (dashClosedLabelEl) dashClosedLabelEl.textContent = "Overall Platform Closed P&L";
     if (dashClosedEl) {
       dashClosedEl.textContent = formatSignedInr(overallClosedPnl);
       dashClosedEl.style.color = overallClosedPnl >= 0 ? "#059669" : "#dc2626";
     }
-    if (dashClosedSubEl) dashClosedSubEl.textContent = "All common Admin closed trades";
+    if (dashClosedSubEl) dashClosedSubEl.textContent = `All ${closedBaskets.length} Admin closed trades`;
     if (dashAccEl) dashAccEl.textContent = `${overallAccPct}%`;
     if (dashAccSubEl) dashAccSubEl.textContent = "Overall closed basket success rate";
   }
@@ -2120,7 +2157,12 @@ function loadDashboardData() {
   if (dashLiveEl) dashLiveEl.textContent = String(liveBaskets.length);
   const dashLiveSub = document.getElementById("dashLiveSignalsSub");
   if (dashLiveSub) {
-    dashLiveSub.textContent = ctx.isPremium ? "Unlocked for your account" : "🔒 Login & subscription required";
+    if (ctx.isPremium) {
+      const liveTakenCnt = liveBaskets.filter(t => isTradeExecutedByUser(t.tradeNo, ctx.email)).length;
+      dashLiveSub.textContent = `Unlocked • ✅ ${liveTakenCnt} Executed / ❌ ${Math.max(0, liveBaskets.length - liveTakenCnt)} Not Executed`;
+    } else {
+      dashLiveSub.textContent = "🔒 Login & subscription required";
+    }
   }
 
   const dashPlanSlot = document.getElementById("dashPlanSlot");
@@ -2630,9 +2672,7 @@ function buildGroupedBasketRowsHtml(trades, opts) {
         let execToggleBtn = "";
         if (!showAdminButtons && showExecutionToggle && (!isLive || isSubscriber)) {
           const isTaken = Boolean(executedMap && executedMap[String(trade.tradeNo)] === true);
-          execToggleBtn = isTaken
-            ? `<div style="margin-top:5px;"><button type="button" onclick="toggleUserTradeExecution('${trade.tradeNo}')" title="Click to remove from My P&L" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:999px; padding:2px 8px; font-size:10.5px; font-weight:700; cursor:pointer;">✅ Trade Taken</button></div>`
-            : `<div style="margin-top:5px;"><button type="button" onclick="toggleUserTradeExecution('${trade.tradeNo}')" title="Click if you took this trade (adds to My P&L)" style="background:#f8fafc; color:#475569; border:1px dashed #94a3b8; border-radius:999px; padding:2px 8px; font-size:10.5px; font-weight:600; cursor:pointer;">⬜ Mark Taken</button></div>`;
+          execToggleBtn = buildTradeExecutionToggleHtml(trade.tradeNo, isTaken, { compact: true });
         }
 
         html += `<td rowspan="${legCount}" style="white-space:nowrap;">
@@ -2641,6 +2681,10 @@ function buildGroupedBasketRowsHtml(trades, opts) {
         </td>`;
 
         if (showAdminButtons) {
+          const execSummaryCell = typeof window.getAdminTradeExecutionCellHtml === "function"
+            ? window.getAdminTradeExecutionCellHtml(trade.tradeNo)
+            : `<button type="button" class="oc-act-btn" style="background:#f8fafc; color:#334155; border:1px solid #cbd5e1; font-size:11px; padding:4px 8px; border-radius:6px; font-weight:600; cursor:pointer;" onclick="if(typeof openAdminTradeExecutionBreakdownModal==='function') openAdminTradeExecutionBreakdownModal('${trade.tradeNo}')">👥 View Traders</button>`;
+          html += `<td rowspan="${legCount}" style="white-space:nowrap;">${execSummaryCell}</td>`;
           html += `<td rowspan="${legCount}" style="white-space:nowrap;">
             <div style="display:flex; flex-direction:column; gap:5px; align-items:center; justify-content:center;">
               <button type="button" class="oc-act-btn" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="openEditBasketTradeModal(${trade.tradeNo})" title="Edit Full Trade Details">✏️ Edit</button>
@@ -2679,7 +2723,7 @@ function renderMultiStrikeTradeHistoryTable() {
       isSubscriber: true,
       showAdminButtons: true,
       priceField: "ltp",
-      emptyColspan: 16
+      emptyColspan: 17
     });
     if (adminTbody) adminTbody.innerHTML = adminHtml;
     if (adminOverviewTbody) adminOverviewTbody.innerHTML = adminHtml;
@@ -3301,6 +3345,15 @@ const pnlAnalysisState = {
   customFrom: "2026-04-01",
   customTo: "2026-12-04"
 };
+let pnlBreakdownExecFilter = "all"; // "all" | "executed" | "not_executed"
+
+function setPnlBreakdownExecFilter(mode) {
+  pnlBreakdownExecFilter = ["executed", "not_executed"].includes(mode) ? mode : "all";
+  renderPnlAnalysisPage();
+}
+if (typeof window !== "undefined") {
+  window.setPnlBreakdownExecFilter = setPnlBreakdownExecFilter;
+}
 
 function normalizeTradeIsoDate(raw) {
   const s = String(raw || "").trim();
@@ -3418,9 +3471,13 @@ function renderFrontendTradeHistoryPage() {
   styleScopePillButtons("thScopeMyBtn", "thScopeOverallBtn", thScope);
   const thHeading = document.getElementById("thSummaryHeading");
   const thMyBtnEl = document.getElementById("thScopeMyBtn");
-  const myTakenCount = closedTrades.filter(t => executedMap[String(t.tradeNo)] === true).length;
+  const myTakenClosedCount = closedTrades.filter(t => executedMap[String(t.tradeNo)] === true).length;
+  const myTakenLiveCount = liveTrades.filter(t => executedMap[String(t.tradeNo)] === true).length;
+  const myTakenCount = myTakenClosedCount + myTakenLiveCount;
   if (thMyBtnEl) {
-    thMyBtnEl.textContent = ctx.isLoggedIn ? `👤 My Taken Trades (${myTakenCount})` : "👤 My Taken Trades Only";
+    thMyBtnEl.textContent = ctx.isLoggedIn
+      ? `👤 My Executed Trades (${myTakenClosedCount} Closed${myTakenLiveCount ? ` + ${myTakenLiveCount} Live` : ""})`
+      : "👤 My Executed Trades Only";
   }
 
   if (liveBadge) {
@@ -3513,8 +3570,8 @@ function renderFrontendTradeHistoryPage() {
   });
 
   const orderedClosed = filtered.map(item => item.raw);
-  const emptyHistoryMsg = (ctx.isLoggedIn && thScope === "my" && closedTrades.length > 0 && myTakenCount === 0)
-    ? `You haven't marked any trade as Taken yet (My P&amp;L is ₹0). <button type="button" class="btn-select-plan" style="padding:4px 12px; font-size:12px; margin-left:6px;" onclick="setTradeHistoryScope('overall')">Mark Trades You Executed</button>`
+  const emptyHistoryMsg = (ctx.isLoggedIn && thScope === "my" && closedTrades.length > 0 && myTakenClosedCount === 0)
+    ? `You haven't marked any Closed trade as Executed yet (My Closed P&amp;L is ₹0). <button type="button" class="btn-select-plan" style="padding:4px 12px; font-size:12px; margin-left:6px;" onclick="setTradeHistoryScope('overall')">Mark Trades Executed / Not</button>`
     : (closedTrades.length === 0
         ? "No closed trades yet &mdash; once Admin closes a LIVE trade, it moves here automatically."
         : "No closed trades match your selected Date / Profit-Loss filter.");
@@ -3705,36 +3762,49 @@ function renderPnlAnalysisPage() {
   if (periodLabel) periodLabel.textContent = bounds.label;
 
   const allTrades = getNormalizedPnlTrades();
-  const allClosedPnl = allTrades.filter(t => t.status !== "LIVE" && t.status !== "OPEN");
-  const allLivePnl = allTrades.filter(t => t.status === "LIVE" || t.status === "OPEN");
-  const overallRangeTotal = allClosedPnl
-    .filter(t => t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso)
-    .reduce((sum, t) => sum + t.pnl, 0);
+  const allClosedInRange = allTrades
+    .filter(t => t.status !== "LIVE" && t.status !== "OPEN" && t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso)
+    .sort((a, b) => (a.isoDate < b.isoDate ? 1 : (b.tradeNo || 0) - (a.tradeNo || 0)));
+  const allLiveInRange = allTrades
+    .filter(t => (t.status === "LIVE" || t.status === "OPEN") && t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso)
+    .sort((a, b) => (b.tradeNo || 0) - (a.tradeNo || 0));
+
+  const executedClosedInRange = allClosedInRange.filter(t => executedMap[String(t.tradeNo)] === true);
+  const notExecutedClosedInRange = allClosedInRange.filter(t => executedMap[String(t.tradeNo)] !== true);
+  const executedLiveInRange = allLiveInRange.filter(t => executedMap[String(t.tradeNo)] === true);
+  const notExecutedLiveInRange = allLiveInRange.filter(t => executedMap[String(t.tradeNo)] !== true);
+
+  const sumPnl = list => list.reduce((sum, t) => sum + t.pnl, 0);
+  const overallClosedNet = sumPnl(allClosedInRange);
+  const overallLiveNet = sumPnl(allLiveInRange);
+  const executedClosedNet = sumPnl(executedClosedInRange);
+  const executedLiveNet = sumPnl(executedLiveInRange);
+  const notExecutedClosedNet = sumPnl(notExecutedClosedInRange);
+  const notExecutedLiveNet = sumPnl(notExecutedLiveInRange);
 
   const isMyScope = accessCtx.isLoggedIn && pnlScope === "my";
-  const closedPnlTrades = isMyScope
-    ? allClosedPnl.filter(t => executedMap[String(t.tradeNo)] === true)
-    : allClosedPnl;
-  const liveOpenTrades = isMyScope
-    ? allLivePnl.filter(t => executedMap[String(t.tradeNo)] === true)
-    : allLivePnl;
+  const rangeTrades = isMyScope ? executedClosedInRange : allClosedInRange;
+  const liveOpenTrades = isMyScope ? executedLiveInRange : allLiveInRange;
+
+  const totalExecCount = executedClosedInRange.length + executedLiveInRange.length;
+  const totalMissedCount = notExecutedClosedInRange.length + notExecutedLiveInRange.length;
 
   const noticeBanner = document.getElementById("pnlUserNoticeBanner");
   if (noticeBanner) {
     if (!accessCtx.isLoggedIn) {
       noticeBanner.innerHTML = `
         <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #334155;">
-          <span>🌐 <strong>Overall Platform P&amp;L (Common Record):</strong> Login with your email to track your personal Executed (Taken) Trades P&amp;L separately.</span>
+          <span>🌐 <strong>Overall Platform P&amp;L (Common Record):</strong> Login with your email to separate <strong>My Executed Trades</strong> vs <strong>Not Executed Trades</strong>.</span>
           <button type="button" class="btn-select-plan" style="max-width: 170px; padding: 6px 12px; font-size: 12px;" onclick="openAuthModal()">🔐 Login / Sign Up</button>
         </div>
       `;
     } else if (isMyScope) {
-      const takenTotalCount = allClosedPnl.filter(t => executedMap[String(t.tradeNo)] === true).length;
+      const liveText = accessCtx.isPremium ? ` | Live: <strong>${formatSignedInr(executedLiveNet)}</strong>` : "";
       noticeBanner.innerHTML = `
         <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #1e3a8a;">
-          <span>👤 <strong>My Executed P&amp;L (${accessCtx.email}):</strong> Shows ONLY trades you marked as <em>Taken</em> (<strong>${takenTotalCount}</strong> of ${allClosedPnl.length} trades) &bull; Overall Range P&amp;L: <strong>${formatSignedInr(overallRangeTotal)}</strong></span>
+          <span>👤 <strong>My Executed P&amp;L (${accessCtx.email}):</strong> ✅ <strong>${totalExecCount} Executed</strong> (${executedClosedInRange.length} Closed, ${executedLiveInRange.length} Live — Realised: <strong>${formatSignedInr(executedClosedNet)}</strong>${liveText}) &bull; ❌ <strong>${totalMissedCount} Not Executed</strong> (Overall Only)</span>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="switchTab('trades')">✅ Mark / Edit Taken Trades</button>
+            <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="switchTab('trades')">✅ Go to Trade History</button>
             <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="setGlobalPnlScope('overall')">🌐 View Overall</button>
           </div>
         </div>
@@ -3742,19 +3812,50 @@ function renderPnlAnalysisPage() {
     } else {
       noticeBanner.innerHTML = `
         <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #065f46;">
-          <span>🌐 <strong>Overall Platform P&amp;L:</strong> All Admin trades are listed below. Click <strong>⬜ Mark Taken</strong> on any trade you executed to include it in your personal <strong>My P&amp;L</strong>.</span>
-          <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="setGlobalPnlScope('my')">👤 Switch to My P&amp;L</button>
+          <span>🌐 <strong>Overall Platform P&amp;L (${accessCtx.email}):</strong> ✅ <strong>${totalExecCount} Executed</strong> &bull; ❌ <strong>${totalMissedCount} Not Executed</strong>. નીચે ટેબલમાં <strong>Executed</strong> / <strong>Not Executed</strong> બટનથી સીધું માર્ક કરી શકાય છે.</span>
+          <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="setGlobalPnlScope('my')">👤 Switch to My Executed P&amp;L</button>
         </div>
       `;
     }
   }
 
-  // Heatmap squares & Realised Breakdown reflect CLOSED trades from Trade History in range
-  const rangeTrades = closedPnlTrades
-    .filter(t => t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso)
-    .sort((a, b) => (a.isoDate < b.isoDate ? 1 : -1));
+  const bifurSummaryEl = document.getElementById("pnlBifurcationSummary");
+  if (bifurSummaryEl) {
+    if (accessCtx.isLoggedIn) {
+      const execLiveDisplay = accessCtx.isPremium ? formatSignedInr(executedLiveNet) : "🔒 Locked";
+      const missedLiveDisplay = accessCtx.isPremium ? formatSignedInr(notExecutedLiveNet) : "🔒 Locked";
+      const allLiveDisplay = accessCtx.isPremium ? formatSignedInr(overallLiveNet) : "🔒 Locked";
+      bifurSummaryEl.innerHTML = `
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px;">
+          <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:10px; padding:12px 14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <span style="font-size:12px; font-weight:700; color:#15803d;">✅ Executed Trades (My P&amp;L)</span>
+              <span style="background:#dcfce7; color:#166534; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">${totalExecCount} Trade${totalExecCount === 1 ? "" : "s"}</span>
+            </div>
+            <div style="font-size:12.5px; color:#1e293b;">Closed (${executedClosedInRange.length}): <strong>${formatSignedInr(executedClosedNet)}</strong> &bull; Live (${executedLiveInRange.length}): <strong>${execLiveDisplay}</strong></div>
+          </div>
+          <div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:10px; padding:12px 14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <span style="font-size:12px; font-weight:700; color:#c2410c;">❌ Not Executed (Overall Only)</span>
+              <span style="background:#ffedd5; color:#9a3412; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">${totalMissedCount} Trade${totalMissedCount === 1 ? "" : "s"}</span>
+            </div>
+            <div style="font-size:12.5px; color:#1e293b;">Closed (${notExecutedClosedInRange.length}): <strong>${formatSignedInr(notExecutedClosedNet)}</strong> &bull; Live (${notExecutedLiveInRange.length}): <strong>${missedLiveDisplay}</strong></div>
+          </div>
+          <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:12px 14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <span style="font-size:12px; font-weight:700; color:#334155;">🌐 Overall Platform Total</span>
+              <span style="background:#e2e8f0; color:#1e293b; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">${allClosedInRange.length + allLiveInRange.length} Total</span>
+            </div>
+            <div style="font-size:12.5px; color:#1e293b;">Closed (${allClosedInRange.length}): <strong>${formatSignedInr(overallClosedNet)}</strong> &bull; Live (${allLiveInRange.length}): <strong>${allLiveDisplay}</strong></div>
+          </div>
+        </div>
+      `;
+    } else {
+      bifurSummaryEl.innerHTML = "";
+    }
+  }
 
-  // Aggregate daily Realised P&L inside selected range
+  // Aggregate daily Realised P&L inside selected range (strictly obeys active scope)
   const dailyMap = {};
   let totalProfit = 0;
   let totalLoss = 0;
@@ -3762,9 +3863,7 @@ function renderPnlAnalysisPage() {
   let unrealisedPnl = 0;
 
   liveOpenTrades.forEach(t => {
-    if (t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso) {
-      unrealisedPnl += t.pnl;
-    }
+    unrealisedPnl += t.pnl;
   });
 
   rangeTrades.forEach(t => {
@@ -3885,47 +3984,78 @@ function renderPnlAnalysisPage() {
     `;
   }).join("");
 
-  // Render Range Breakdown Table & Footer PNL
+  // Render Range Breakdown Table (always shows Closed + Live trades clearly bifurcated between Executed vs Not Executed)
   const tbody = document.getElementById("pnlRangeTableBody");
   const tfoot = document.getElementById("pnlRangeTableFoot");
   const countBadge = document.getElementById("pnlTableCountBadge");
+  const combinedInRange = [...allLiveInRange, ...allClosedInRange];
+  const filteredBreakdown = combinedInRange.filter(t => {
+    const isTaken = executedMap[String(t.tradeNo)] === true;
+    if (pnlBreakdownExecFilter === "executed") return isTaken;
+    if (pnlBreakdownExecFilter === "not_executed") return !isTaken;
+    return true;
+  });
+
+  const allFilterBtn = document.getElementById("pnlExecFilterAllBtn");
+  const takenFilterBtn = document.getElementById("pnlExecFilterTakenBtn");
+  const missedFilterBtn = document.getElementById("pnlExecFilterMissedBtn");
+  const styleBreakdownFilter = (btn, active, label) => {
+    if (!btn) return;
+    btn.textContent = label;
+    btn.style.background = active ? "#0f172a" : "transparent";
+    btn.style.color = active ? "#ffffff" : "#475569";
+  };
+  styleBreakdownFilter(allFilterBtn, pnlBreakdownExecFilter === "all", `📋 All Trades (${combinedInRange.length})`);
+  styleBreakdownFilter(takenFilterBtn, pnlBreakdownExecFilter === "executed", `✅ Executed (${totalExecCount})`);
+  styleBreakdownFilter(missedFilterBtn, pnlBreakdownExecFilter === "not_executed", `❌ Not Executed (${totalMissedCount})`);
+
   if (countBadge) {
-    countBadge.textContent = `${rangeTrades.length} Trade${rangeTrades.length === 1 ? "" : "s"} in Range`;
+    countBadge.textContent = `${filteredBreakdown.length} Trade${filteredBreakdown.length === 1 ? "" : "s"} Shown`;
   }
 
   if (tbody) {
-    if (rangeTrades.length === 0) {
-      const emptyMsg = isMyScope
-        ? `No <strong>Taken</strong> trades in your Personal P&amp;L between <strong>${bounds.startIso}</strong> and <strong>${bounds.endIso}</strong> (My P&amp;L = ₹0). <button type="button" class="btn-export" style="margin-left:8px; padding:4px 10px; font-size:12px;" onclick="setGlobalPnlScope('overall')">🌐 View Overall &amp; Mark Trades</button>`
+    if (filteredBreakdown.length === 0) {
+      const emptyMsg = pnlBreakdownExecFilter === "executed"
+        ? `No <strong>Executed</strong> trades in this range yet (My P&amp;L = ₹0). <button type="button" class="btn-export" style="margin-left:8px; padding:4px 10px; font-size:12px;" onclick="setPnlBreakdownExecFilter('all')">📋 View All &amp; Mark Executed</button>`
         : `No trades recorded between <strong>${bounds.startIso}</strong> and <strong>${bounds.endIso}</strong>.`;
       tbody.innerHTML = `
         <tr>
-          <td colspan="7" style="text-align: center; padding: 32px 16px; color: #64748b;">
+          <td colspan="8" style="text-align: center; padding: 32px 16px; color: #64748b;">
             ${emptyMsg}
           </td>
         </tr>
       `;
     } else {
-      tbody.innerHTML = rangeTrades.map(t => {
+      tbody.innerHTML = filteredBreakdown.map(t => {
+        const isLiveRow = t.status === "LIVE" || t.status === "OPEN";
+        const isLockedLive = isLiveRow && !accessCtx.isPremium;
         const isPos = t.pnl > 0;
         const isNeg = t.pnl < 0;
         const pnlColor = isPos ? "#16a34a" : (isNeg ? "#dc2626" : "#475569");
-        const statusCls = (t.status === "LIVE" || t.status === "OPEN")
+        const statusCls = isLiveRow
           ? "background:#dcfce7; color:#166534;"
           : "background:#f1f5f9; color:#475569;";
         const isTaken = executedMap[String(t.tradeNo)] === true;
-        const takenCellBtn = isTaken
-          ? `<button type="button" onclick="toggleUserTradeExecution('${t.tradeNo}')" style="background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; cursor:pointer;">✅ Taken</button>`
-          : `<button type="button" onclick="toggleUserTradeExecution('${t.tradeNo}')" style="background:#f8fafc; color:#475569; border:1px dashed #94a3b8; border-radius:999px; padding:3px 9px; font-size:11px; font-weight:600; cursor:pointer;">⬜ Mark Taken</button>`;
+        const takenCellBtn = (!isLiveRow || accessCtx.isPremium)
+          ? buildTradeExecutionToggleHtml(t.tradeNo, isTaken, { compact: false })
+          : `<span style="color:#b45309; font-size:11px; font-weight:600; cursor:pointer;" onclick="handleLockedFeatureClick()">🔒 Unlock to Mark</span>`;
+        const scopeBadgeHtml = isTaken
+          ? `<span style="display:inline-block; background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:6px; padding:3px 8px; font-size:11px; font-weight:700;">✅ In My Executed P&amp;L</span>`
+          : `<span style="display:inline-block; background:#fff7ed; color:#c2410c; border:1px solid #fed7aa; border-radius:6px; padding:3px 8px; font-size:11px; font-weight:600;">🌐 Overall Only (Not Executed)</span>`;
+        const pnlCellHtml = isLockedLive
+          ? `<span style="color:#b45309; font-size:12px; font-weight:700; cursor:pointer;" onclick="handleLockedFeatureClick()">🔒 Locked Live P&amp;L</span>`
+          : `<span style="font-weight:700; color:${pnlColor};">${formatSignedInr(t.pnl)}</span>${(!isTaken && isMyScope) ? `<div style="font-size:10px; color:#94a3b8; font-weight:600;">(Not in My P&amp;L)</div>` : ""}`;
+        const rowBg = isTaken ? "#ffffff" : (isMyScope ? "#fafafa" : "#ffffff");
         return `
-          <tr>
+          <tr style="background:${rowBg};">
             <td><strong>${t.isoDate}</strong></td>
             <td>${t.tradeLabel}</td>
             <td><strong>${t.symbol}</strong></td>
             <td>${t.strategy}</td>
-            <td><span style="${statusCls} padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700;">${t.status}</span></td>
+            <td><span style="${statusCls} padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700;">${t.status} (${isLiveRow ? "Unrealised" : "Realised"})</span></td>
             <td>${takenCellBtn}</td>
-            <td style="font-weight: 700; color: ${pnlColor};">${formatSignedInr(t.pnl)}</td>
+            <td>${scopeBadgeHtml}</td>
+            <td>${pnlCellHtml}</td>
           </tr>
         `;
       }).join("");
@@ -3934,15 +4064,29 @@ function renderPnlAnalysisPage() {
 
   if (tfoot) {
     const netColor = netPnl > 0 ? "#16a34a" : (netPnl < 0 ? "#dc2626" : "#0f172a");
+    const liveNote = (accessCtx.isPremium && liveOpenTrades.length > 0)
+      ? ` &bull; Unrealised Live: ${formatSignedInr(unrealisedPnl)}`
+      : "";
+    const overallRefRow = isMyScope
+      ? `<tr style="background: #ffffff; border-top: 1px solid #e2e8f0;">
+           <td colspan="7" style="text-align: right; font-weight: 600; color: #64748b; padding: 9px 16px; font-size: 12.5px;">
+             🌐 Overall Platform Closed P&amp;L Reference (${allClosedInRange.length} Total Closed):
+           </td>
+           <td style="font-size: 13px; font-weight: 700; color: #334155; padding: 9px 16px;">
+             ${formatSignedInr(overallClosedNet)}
+           </td>
+         </tr>`
+      : "";
     tfoot.innerHTML = `
       <tr style="background: #f8fafc; border-top: 2px solid #cbd5e1;">
-        <td colspan="6" style="text-align: right; font-weight: 700; color: #0f172a; padding: 12px 16px;">
-          ${isMyScope ? "My Executed Total P&amp;L" : "Overall Range Total P&amp;L"} (${bounds.startIso} to ${bounds.endIso}):
+        <td colspan="7" style="text-align: right; font-weight: 700; color: #0f172a; padding: 12px 16px;">
+          ${isMyScope ? "👤 My Executed Realised P&amp;L" : "🌐 Overall Range Realised P&amp;L"} (${bounds.startIso} to ${bounds.endIso}${liveNote}):
         </td>
         <td style="font-size: 15px; font-weight: 800; color: ${netColor}; padding: 12px 16px;">
           ${formatSignedInr(netPnl)}
         </td>
       </tr>
+      ${overallRefRow}
     `;
   }
 }
