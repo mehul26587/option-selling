@@ -2742,13 +2742,13 @@ function buildGroupedBasketRowsHtml(trades, opts) {
 
       if (isFirst) {
         const exitSub = (!isLive && trade.exitDateTime)
-          ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">Exit: ${trade.exitDateTime}</div>`
+          ? `<div style="font-size:9.5px;color:#64748b;margin-top:2px;white-space:normal;line-height:1.15;">Exit: ${trade.exitDateTime}</div>`
           : "";
-        html += `<td rowspan="${legCount}" style="white-space: nowrap;">${trade.date || "--"}${exitSub}</td>`;
+        html += `<td rowspan="${legCount}" style="white-space:normal; min-width:74px;"><span style="white-space:nowrap;">${trade.date || "--"}</span>${exitSub}</td>`;
         html += `<td rowspan="${legCount}"><strong>${trade.index || "NIFTY"}</strong></td>`;
-        html += `<td rowspan="${legCount}"><strong>${trade.strategy || "LiveIPO Pro"}</strong>${trade.tradeName ? `<br><span style="font-size:11px; color:#64748b; font-weight:500;">${trade.tradeName}</span>` : ""}</td>`;
+        html += `<td rowspan="${legCount}" style="min-width:110px;"><strong>${trade.strategy || "LiveIPO Pro"}</strong>${trade.tradeName ? `<br><span style="font-size:10.5px; color:#64748b; font-weight:500;">${trade.tradeName}</span>` : ""}</td>`;
         const expiryDisplay = formatTradeExpiryDate(trade.expiry);
-        html += `<td rowspan="${legCount}" style="white-space: nowrap;"><span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:3px 8px; border-radius:6px; font-size:11.5px; font-weight:600;">${expiryDisplay}</span></td>`;
+        html += `<td rowspan="${legCount}" style="white-space: nowrap;"><span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:2px 6px; border-radius:6px; font-size:10.5px; font-weight:600;">${expiryDisplay}</span></td>`;
       }
 
       if (isLive && !isSubscriber) {
@@ -3559,8 +3559,8 @@ function renderFrontendTradeHistoryPage() {
       lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#fffbeb; border-bottom:1px solid #fde68a; color:#92400e; font-size:13px;";
       lockBanner.innerHTML = `
         <span>🔒 <strong>Guest User:</strong> To access premium features and exclusive content, please login and purchase a subscription.</span>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn-select-plan" style="padding:6px 12px; font-size:12px;" onclick="openAuthModal()">🔐 Login / Sign Up</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button type="button" class="btn-select-plan" style="width:auto; padding:6px 12px; font-size:12px;" onclick="openAuthModal()">🔐 Login / Sign Up</button>
           <button type="button" class="btn-export" style="padding:6px 12px; font-size:12px;" onclick="switchTab('pricing')">💳 Plans &amp; Pricing</button>
         </div>
       `;
@@ -3569,14 +3569,14 @@ function renderFrontendTradeHistoryPage() {
       lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#fef2f2; border-bottom:1px solid #fecaca; color:#991b1b; font-size:13px;";
       lockBanner.innerHTML = `
         <span>⚠️ <strong>Subscription Expired (${ctx.expiryDate}):</strong> Your premium access is paused. Free closed history stays visible — renew to unlock Live Trades.</span>
-        <button type="button" class="btn-select-plan" style="padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
+        <button type="button" class="btn-select-plan" style="width:auto; padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
       `;
     } else {
       lockBanner.style.display = "flex";
       lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#eff6ff; border-bottom:1px solid #bfdbfe; color:#1e3a8a; font-size:13px;";
       lockBanner.innerHTML = `
         <span>🔐 <strong>Free Account (${ctx.email}):</strong> ${ctx.pendingPayment ? `Payment <code>${ctx.pendingPayment.invoiceId}</code> is awaiting verification.` : "Live Trades &amp; Entry prices are locked for Free users."}</span>
-        <button type="button" class="btn-select-plan" style="padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">💳 Buy Subscription</button>
+        <button type="button" class="btn-select-plan" style="width:auto; padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">💳 Buy Subscription</button>
       `;
     }
   }
@@ -3687,7 +3687,7 @@ function renderFrontendTradeHistoryPage() {
 
   const orderedClosed = filtered.map(item => item.raw);
   const emptyHistoryMsg = (ctx.isLoggedIn && thScope === "my" && closedTrades.length > 0 && myTakenClosedCount === 0)
-    ? `You haven't marked any Closed trade as Executed yet (My Closed P&amp;L is ₹0). <button type="button" class="btn-select-plan" style="padding:4px 12px; font-size:12px; margin-left:6px;" onclick="setTradeHistoryScope('overall')">Mark Trades Executed / Not</button>`
+    ? `You haven't marked any Closed trade as Executed yet (My Closed P&amp;L is ₹0). <button type="button" class="btn-select-plan" style="width:auto; display:inline-block; padding:4px 12px; font-size:12px; margin-left:6px;" onclick="setTradeHistoryScope('overall')">Mark Trades Executed / Not</button>`
     : (closedTrades.length === 0
         ? "No closed trades yet &mdash; once Admin closes a LIVE trade, it moves here automatically."
         : "No closed trades match your selected Date / Profit-Loss filter.");

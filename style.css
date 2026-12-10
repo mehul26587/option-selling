@@ -1614,23 +1614,23 @@ select.filter-control-input {
   align-items: flex-end;
   justify-content: space-between;
   width: 100%;
-  gap: 10px;
-  min-width: max-content;
+  gap: 6px;
+  min-width: 0;
 }
 
 .pnl-month-block {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: 7px;
 }
 
 .pnl-month-grid {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 13px);
-  grid-auto-columns: 13px;
-  gap: 3px;
+  grid-template-rows: repeat(7, 11px);
+  grid-auto-columns: 11px;
+  gap: 2px;
 }
 
 .pnl-month-label {
@@ -1642,11 +1642,33 @@ select.filter-control-input {
 }
 
 .pnl-cell {
-  width: 13px;
-  height: 13px;
-  border-radius: 2.5px;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
   display: inline-block;
   transition: transform 0.1s ease, outline 0.1s ease;
+}
+
+@media (min-width: 1480px) {
+  .pnl-heatmap-months {
+    gap: 10px;
+  }
+  .pnl-month-grid {
+    grid-template-rows: repeat(7, 13px);
+    grid-auto-columns: 13px;
+    gap: 3px;
+  }
+  .pnl-cell {
+    width: 13px;
+    height: 13px;
+    border-radius: 2.5px;
+  }
+}
+
+@media (max-width: 960px) {
+  .pnl-heatmap-months {
+    min-width: max-content;
+  }
 }
 
 .pnl-cell.spacer {
@@ -2689,10 +2711,15 @@ select.filter-control-input {
   margin-top: 16px;
 }
 
+.live-trade-box .btn-select-plan,
+#tradeHistoryAccessBanner .btn-select-plan {
+  width: auto;
+}
+
 .trade-history-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -2700,19 +2727,20 @@ select.filter-control-input {
   background: #f8fafc;
   color: #475569;
   font-weight: 600;
-  font-size: 10.5px;
-  padding: 8px 5px;
+  font-size: 9.5px;
+  padding: 7px 3px;
   border: 1px solid #cbd5e1;
   text-transform: uppercase;
-  letter-spacing: 0.25px;
-  white-space: nowrap;
+  letter-spacing: 0.1px;
+  white-space: normal;
+  line-height: 1.15;
 }
 
 .trade-history-table td {
-  padding: 7px 5px;
+  padding: 6px 3px;
   border: 1px solid #e2e8f0;
   color: #334155;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 400;
   vertical-align: middle;
 }
@@ -2738,9 +2766,14 @@ select.filter-control-input {
   gap: 3px;
   margin-top: 5px;
   width: 100%;
-  max-width: 106px;
+  max-width: 90px;
   margin-left: auto;
   margin-right: auto;
+}
+
+.trade-exec-pill-group.compact button {
+  padding: 2px 5px !important;
+  font-size: 9.5px !important;
 }
 
 .trade-history-table tr.trade-group-start {
