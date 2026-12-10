@@ -1095,7 +1095,7 @@ function buildTradeExecutionToggleHtml(tradeNo, isTaken, opts) {
     ? `background:#fef2f2; color:#b91c1c; border:1px solid #fca5a5; font-weight:700;`
     : `background:#ffffff; color:#64748b; border:1px solid #e2e8f0; font-weight:500;`;
   return `
-    <div style="display:inline-flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px; margin-top:${compact ? "5px" : "0"};">
+    <div class="trade-exec-pill-group${compact ? " compact" : ""}"${compact ? "" : ' style="margin-top:0;"'}>
       <button type="button" onclick="setUserTradeExecution('${tradeNo}', true)" title="મેં આ ટ્રેડ એક્ઝિક્યુટ કર્યો છે (Add to My Executed P&L)" style="${yesStyle} border-radius:999px; padding:${pad}; font-size:${fontSz}; cursor:pointer; white-space:nowrap;">${isTaken ? "✅ Executed" : "Executed"}</button>
       <button type="button" onclick="setUserTradeExecution('${tradeNo}', false)" title="મેં આ ટ્રેડ એક્ઝિક્યુટ નથી કર્યો (Keep in Overall Only)" style="${noStyle} border-radius:999px; padding:${pad}; font-size:${fontSz}; cursor:pointer; white-space:nowrap;">${!isTaken ? "❌ Not Executed" : "Not Executed"}</button>
     </div>
@@ -1731,7 +1731,7 @@ function renderAuthUI() {
       const sPlan = document.getElementById("sidebarUserPlan");
       if (sPlan) {
         sPlan.textContent = ctx.isLifetime
-          ? "👑 Lifetime Owner (Full Rights)"
+          ? "👑 Lifetime Owner"
           : (ctx.mode === "ACTIVE_SUBSCRIBER"
               ? `${ctx.plan} (${ctx.daysLeft}d Left)`
               : (ctx.mode === "EXPIRED_SUBSCRIBER" ? `${ctx.plan} • EXPIRED` : "Free Account"));
@@ -3154,7 +3154,8 @@ function renderPaymentsTab(userData) {
   }
 
   container.innerHTML = `
-    <table class="custom-table">
+    <div class="table-responsive">
+      <table class="custom-table">
       <thead>
         <tr>
           <th>Invoice ID</th>
@@ -3193,6 +3194,7 @@ function renderPaymentsTab(userData) {
         }).join("")}
       </tbody>
     </table>
+    </div>
   `;
 }
 
