@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261210-4">
+  <link rel="stylesheet" href="style.css?v=20261210-5">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -386,9 +386,8 @@
             <table class="trade-history-table">
               <thead>
                 <tr>
-                  <th style="width: 34px;">Sr.No</th>
-                  <th style="width: 48px;">Trade No</th>
-                  <th>Trade ID</th>
+                  <th style="width: 36px;">Sr.No</th>
+                  <th style="width: 78px;">Trade ID</th>
                   <th>Date</th>
                   <th>Index</th>
                   <th>Strategy</th>
@@ -452,6 +451,7 @@
               <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">B. Trade History Table</h3>
             </div>
             <div class="trade-filter-controls">
+              <input type="text" id="thSearchTradeId" class="filter-control-input" placeholder="Trade ID (TRD-101)" aria-label="Search or View Trade ID" oninput="renderFrontendTradeHistoryPage()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); if(typeof lookupAndOpenTradeById==='function') lookupAndOpenTradeById('thSearchTradeId'); }" style="width: 148px;">
               <input type="date" id="thFilterDate" class="filter-control-input" aria-label="Filter by date" onchange="renderFrontendTradeHistoryPage()">
               <button type="button" class="btn-export" style="padding: 5px 10px; font-size: 11.5px;" onclick="resetTradeHistoryFilters()">Clear Date</button>
               <select id="thFilterOutcome" class="filter-control-input" aria-label="Filter Profit or Loss" onchange="renderFrontendTradeHistoryPage()">
@@ -472,9 +472,8 @@
             <table class="trade-history-table">
               <thead>
                 <tr>
-                  <th style="width: 34px;">Sr.No</th>
-                  <th style="width: 48px;">Trade No</th>
-                  <th>Trade ID</th>
+                  <th style="width: 36px;">Sr.No</th>
+                  <th style="width: 78px;">Trade ID</th>
                   <th>Date</th>
                   <th>Index</th>
                   <th>Strategy</th>
@@ -805,7 +804,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261210-4"></script>
-  <script src="script.js?v=20261210-4"></script>
+  <script src="option-chain-engine.js?v=20261210-5"></script>
+  <script src="script.js?v=20261210-5"></script>
 </body>
 </html>

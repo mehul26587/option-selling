@@ -1215,19 +1215,29 @@ export default {
             nextMap[cleanKey] = true;
           }
         });
-      } else if (body && body.tradeNo !== undefined && body.tradeNo !== null) {
+      } else if (body && ((body.tradeId !== undefined && body.tradeId !== null) || (body.tradeNo !== undefined && body.tradeNo !== null))) {
         if (existing.executedTrades && typeof existing.executedTrades === "object") {
           Object.keys(existing.executedTrades).slice(0, 500).forEach(k => {
             if (existing.executedTrades[k] === true) nextMap[String(k)] = true;
           });
         }
-        const tKey = String(body.tradeNo).trim().slice(0, 40);
-        if (tKey) {
-          if (body.taken === true) nextMap[tKey] = true;
-          else delete nextMap[tKey];
+        const rawPrimary = (body.tradeId !== undefined && body.tradeId !== null && String(body.tradeId).trim() !== "")
+          ? body.tradeId
+          : body.tradeNo;
+        const primaryKey = String(rawPrimary || "").trim().slice(0, 40);
+        const aliasKey = body.aliasKey
+          ? String(body.aliasKey).trim().slice(0, 40)
+          : (body.tradeNo !== undefined && body.tradeNo !== null ? String(body.tradeNo).trim().slice(0, 40) : "");
+        if (primaryKey) {
+          if (body.taken === true) {
+            nextMap[primaryKey] = true;
+          } else {
+            delete nextMap[primaryKey];
+            if (aliasKey && aliasKey !== primaryKey) delete nextMap[aliasKey];
+          }
         }
       } else {
-        return jsonResponse({ status: "error", error: "tradeNo or executedTrades map is required." }, 400);
+        return jsonResponse({ status: "error", error: "tradeId, tradeNo or executedTrades map is required." }, 400);
       }
       const updatedAt = Date.now();
       await kv.put(`user_trades:${email}`, JSON.stringify({ email, executedTrades: nextMap, updatedAt }));

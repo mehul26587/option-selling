@@ -237,31 +237,47 @@ function renderUsersTable(users) {
           ? "Free (Not Purchased)"
           : (diffDays <= 0 ? `Expired (${Math.abs(diffDays)}d ago)` : `${diffDays} Days Left`));
     const execMap = getAdminUserExecutedTrades(cleanEmail);
-    const takenCount = tradesList.filter(t => execMap[String(t.tradeNo)] === true).length;
+    const takenCount = tradesList.filter(t => (
+      typeof isTradeExecutedInMap === "function"
+        ? isTradeExecutedInMap(execMap, t)
+        : execMap[String(t.tradeNo)] === true
+    )).length;
     const notTakenCount = Math.max(0, totalTradesCount - takenCount);
+    const safeEmail = escapeHtmlAttr(u.email);
+
+    let execStatusHtml = `<span class="admin-exec-pill neutral">No Trades</span>`;
+    if (totalTradesCount > 0) {
+      if (takenCount === 0) {
+        execStatusHtml = `<button type="button" class="admin-exec-pill missed" onclick="openAdminUserTradesModal('${safeEmail}')" title="User has not executed any trade yet — click to view or mark"><span>❌ Not Taken</span><span>(0/${totalTradesCount})</span></button>`;
+      } else if (takenCount >= totalTradesCount) {
+        execStatusHtml = `<button type="button" class="admin-exec-pill all-taken" onclick="openAdminUserTradesModal('${safeEmail}')" title="All trades executed — click to view details"><span>✅ All Taken</span><span>(${takenCount}/${totalTradesCount})</span></button>`;
+      } else {
+        execStatusHtml = `<button type="button" class="admin-exec-pill partial" onclick="openAdminUserTradesModal('${safeEmail}')" title="Click to view which trades were executed vs missed"><span class="admin-exec-taken-tag">✓ ${takenCount} Taken</span><span class="admin-exec-sep">|</span><span class="admin-exec-missed-tag">✕ ${notTakenCount} Missed</span></button>`;
+      }
+    }
+
+    const planClass = isLifetime ? "lifetime" : (hasSub && !isExpired ? "paid" : "free");
     return {
       isExpired,
       html: `
         <tr>
-          <td><strong>${u.name || 'User'}</strong></td>
-          <td>
-            <div>${u.email}</div>
-            ${u.provider ? `<div style="font-size: 10.5px; color: #64748b; margin-top: 2px;">via ${u.provider}</div>` : ''}
+          <td class="admin-user-name-cell" title="${escapeHtmlAttr(u.name || "User")}">${escapeHtmlAttr(u.name || "User")}</td>
+          <td class="admin-user-email-cell">
+            <div>${escapeHtmlAttr(u.email)}</div>
+            <div class="admin-user-provider-sub">via ${escapeHtmlAttr(u.provider || "Email")}</div>
           </td>
-          <td><span style="font-weight: 600; color: ${isLifetime ? '#059669' : '#2563eb'};">${isLifetime ? 'Lifetime Owner Access' : (u.plan || 'Free Plan')}</span></td>
-          <td>${isLifetime ? '∞ Lifetime' : (u.expiryDate || '--')}</td>
+          <td><span class="admin-user-plan-pill ${planClass}">${escapeHtmlAttr(isLifetime ? "Lifetime Owner Access" : (u.plan || "Free Plan"))}</span></td>
+          <td class="admin-user-expiry-cell">${escapeHtmlAttr(isLifetime ? "∞ Lifetime" : (u.expiryDate || "--"))}</td>
           <td>
-            <span class="${isExpired ? 'badge-expired' : 'badge-active'}">
+            <span class="${isExpired ? "badge-expired" : "badge-active"}">
               ${badgeText}
             </span>
           </td>
+          <td>${execStatusHtml}</td>
           <td>
-            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-              ${isLifetime
-                ? `<span style="font-size: 11.5px; font-weight: 700; color: #059669;">✓ Owner Full Rights</span>`
-                : `<button class="admin-btn-primary" style="padding: 5px 9px; font-size: 11px;" onclick="openExtendModal('${escapeHtmlAttr(u.email)}')">⏳ Extend Expiry</button>`}
-              <button type="button" class="btn-extend" style="background: #0f172a; color: #ffffff; border: none; border-radius: 6px; padding: 5px 9px; font-size: 11px; font-weight: 600; cursor: pointer;" onclick="openAdminUserTradesModal('${escapeHtmlAttr(u.email)}')">📊 ✅ ${takenCount} / ❌ ${notTakenCount}</button>
-            </div>
+            ${isLifetime
+              ? `<span class="admin-owner-action-pill">✓ Owner Full Rights</span>`
+              : `<button class="admin-btn-primary admin-extend-btn" onclick="openExtendModal('${safeEmail}')">⏳ Extend Expiry</button>`}
           </td>
         </tr>
       `
@@ -278,15 +294,17 @@ function renderUsersTable(users) {
   if (activeTbody) {
     activeTbody.innerHTML = activeRows.length
       ? activeRows.join("")
-      : `<tr><td colspan="6" style="text-align: center; color: #64748b; padding: 14px;">No active users</td></tr>`;
+      : `<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 14px;">No active users</td></tr>`;
   }
   if (inactiveTbody) {
     inactiveTbody.innerHTML = inactiveRows.length
       ? inactiveRows.join("")
-      : `<tr><td colspan="6" style="text-align: center; color: #64748b; padding: 14px;">No non-active users</td></tr>`;
+      : `<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 14px;">No non-active users</td></tr>`;
   }
   if (detailedTbody) {
-    detailedTbody.innerHTML = rows.map(r => r.html).join("");
+    detailedTbody.innerHTML = rows.length
+      ? rows.map(r => r.html).join("")
+      : `<tr><td colspan="7" style="text-align: center; color: #64748b; padding: 14px;">No registered users yet</td></tr>`;
   }
 }
 
@@ -1839,6 +1857,93 @@ document.addEventListener("DOMContentLoaded", () => {
 // ========================================================
 // 3-STRIKE BASKET TRADE PUBLISHING MODAL HANDLERS
 // ========================================================
+function populatePublishTradeIdControls() {
+  const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
+  const nextId = typeof getNextCommonTradeId === "function"
+    ? getNextCommonTradeId(trades)
+    : `TRD-${101 + trades.length}`;
+  const idInput = document.getElementById("basketCommonTradeId");
+  if (idInput) idInput.value = nextId;
+
+  const sel = document.getElementById("publishSourceTradeIdSelect");
+  if (sel) {
+    sel.innerHTML = `<option value="">-- Select Existing Trade ID --</option>` + trades.map(t => {
+      const cid = typeof getCommonTradeId === "function" ? getCommonTradeId(t) : `TRD-${100 + (t.tradeNo || 1)}`;
+      const strikesSummary = Array.isArray(t.legs) ? t.legs.map(l => `${l.strike}${l.type}`).join("/") : "";
+      return `<option value="${escapeHtmlAttr(cid)}">${escapeHtmlAttr(cid)} &bull; ${escapeHtmlAttr(t.index || "NIFTY")} ${escapeHtmlAttr(t.strategy || "")}${strikesSummary ? ` (${strikesSummary})` : ""}</option>`;
+    }).join("");
+  }
+  const srcInput = document.getElementById("publishSourceTradeIdInput");
+  if (srcInput) srcInput.value = "";
+}
+
+function loadBasketTemplateFromTradeId(explicitIdOpt) {
+  const srcInput = document.getElementById("publishSourceTradeIdInput");
+  const sel = document.getElementById("publishSourceTradeIdSelect");
+  const rawQuery = explicitIdOpt || (srcInput && srcInput.value.trim()) || (sel && sel.value) || "";
+  if (!rawQuery) {
+    alert("⚠️ લોડ કરવા માટે કોઈ Trade ID પસંદ કરો અથવા ટાઈપ કરો (દા.ત. TRD-101).");
+    return false;
+  }
+  const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
+  const template = (typeof findMultiStrikeTradeById === "function")
+    ? findMultiStrikeTradeById(rawQuery, trades)
+    : trades.find(t => String(t.tradeId || "").toUpperCase() === String(rawQuery).toUpperCase());
+  if (!template) {
+    alert(`⚠️ Trade ID "${rawQuery}" મળ્યો નથી.`);
+    return false;
+  }
+
+  const cid = typeof getCommonTradeId === "function" ? getCommonTradeId(template) : String(template.tradeId || rawQuery);
+  if (srcInput) srcInput.value = cid;
+  if (sel) sel.value = cid;
+
+  const idxEl = document.getElementById("basketIndex");
+  const expEl = document.getElementById("basketExpiry");
+  const expBadge = document.getElementById("modalSelectedExpiryBadge");
+  const stratEl = document.getElementById("basketStrategyName");
+  const nameEl = document.getElementById("basketTradeName");
+  const sym = String(template.index || "NIFTY").toUpperCase();
+  const formattedExp = typeof formatTradeExpiryDate === "function" && template.expiry
+    ? formatTradeExpiryDate(template.expiry)
+    : (template.expiry || "08-Dec-2026");
+
+  if (idxEl) idxEl.value = sym;
+  if (expEl) expEl.value = formattedExp;
+  if (expBadge) expBadge.textContent = `Exp: ${formattedExp}`;
+  if (stratEl) stratEl.value = template.strategy || "LiveIPO Pro";
+  if (nameEl) nameEl.value = template.tradeName || `${sym} Ratio Strategy`;
+
+  const legs = (typeof getOrderedBasketLegs === "function")
+    ? getOrderedBasketLegs(template.legs || [], Boolean(template.editedManually))
+    : (template.legs || []);
+  for (let i = 1; i <= 3; i++) {
+    const leg = legs[i - 1];
+    if (!leg) continue;
+    const sEl = document.getElementById(`leg${i}Strike`);
+    const tEl = document.getElementById(`leg${i}Type`);
+    const aEl = document.getElementById(`leg${i}Action`);
+    const lEl = document.getElementById(`leg${i}Lots`);
+    const eEl = document.getElementById(`leg${i}Entry`);
+    const pEl = document.getElementById(`leg${i}LtpVal`);
+    if (sEl) sEl.value = leg.strike || "";
+    if (tEl) tEl.value = String(leg.type || "PE").toUpperCase() === "CE" ? "CE" : "PE";
+    if (aEl) aEl.value = String(leg.action || "S").toUpperCase().startsWith("B") ? "B" : "S";
+    if (lEl) lEl.value = Number(leg.lots) || 1;
+    if (eEl) eEl.value = Number(leg.entry || 0).toFixed(2);
+    if (pEl) pEl.value = Number(leg.ltp !== undefined ? leg.ltp : (leg.entry || 0)).toFixed(2);
+  }
+  if (typeof showToast === "function") {
+    showToast(`🧬 ${cid} માંથી પૂરો 3-Leg ટ્રેડ લોડ થઈ ગયો — હવે નવા ID સાથે Publish કરી શકો છો!`);
+  }
+  return true;
+}
+
+function buildNewTradeFromTradeId(tradeId) {
+  openPublishBasketTradeModal();
+  loadBasketTemplateFromTradeId(tradeId);
+}
+
 function openPublishBasketTradeModal() {
   const overlay = document.getElementById("publishBasketTradeModalOverlay");
   if (overlay) {
@@ -1852,6 +1957,7 @@ function openPublishBasketTradeModal() {
     
     const dateInput = document.getElementById("basketTradeDate");
     if (dateInput) dateInput.value = formattedDate;
+    populatePublishTradeIdControls();
   }
 }
 
@@ -1911,19 +2017,25 @@ function handlePublishBasketTradeSubmit(e) {
     if (raw) trades = JSON.parse(raw);
   } catch (err) {}
 
-  // Find next Trade No
+  // Find next internal Trade No + SrNo and resolve Common Master Trade ID
   let maxTradeNo = 0;
   let maxSrNo = 0;
   trades.forEach(t => {
-    if (t.tradeNo > maxTradeNo) maxTradeNo = t.tradeNo;
+    if ((Number(t.tradeNo) || 0) > maxTradeNo) maxTradeNo = Number(t.tradeNo) || 0;
     if (t.legs) {
       t.legs.forEach(l => {
-        if (l.srNo > maxSrNo) maxSrNo = l.srNo;
+        if ((Number(l.srNo) || 0) > maxSrNo) maxSrNo = Number(l.srNo) || 0;
       });
     }
   });
 
   const nextTradeNo = maxTradeNo + 1;
+  const rawCommonIdInput = (document.getElementById("basketCommonTradeId")?.value || "").trim().toUpperCase();
+  let commonTradeId = rawCommonIdInput || (typeof getNextCommonTradeId === "function" ? getNextCommonTradeId(trades) : `TRD-${100 + nextTradeNo}`);
+  const idAlreadyExists = trades.some(t => (typeof getCommonTradeId === "function" ? getCommonTradeId(t) : String(t.tradeId || "").toUpperCase()) === commonTradeId);
+  if (idAlreadyExists) {
+    commonTradeId = typeof getNextCommonTradeId === "function" ? getNextCommonTradeId(trades) : `TRD-${100 + nextTradeNo}`;
+  }
 
   // Calculate initial net P&Ls using exact exchange lot sizes from OCEngine
   const calcPnl = (sym, leg) => {
@@ -1938,7 +2050,7 @@ function handlePublishBasketTradeSubmit(e) {
     const sr = maxSrNo + idx + 1;
     return {
       srNo: sr,
-      tradeId: `TRD-${100 + sr}`,
+      tradeId: commonTradeId,
       strike: leg.strike,
       type: leg.type,
       action: leg.action,
@@ -1956,6 +2068,7 @@ function handlePublishBasketTradeSubmit(e) {
     : { dateTime: `${tradeDate} ${new Date().toTimeString().slice(0, 5)}` };
 
   const newTrade = {
+    tradeId: commonTradeId,
     tradeNo: nextTradeNo,
     date: tradeDate,
     entryDateTime: nowIst.dateTime,
@@ -2005,7 +2118,7 @@ function handlePublishBasketTradeSubmit(e) {
   renderMultiStrikeTradeHistoryTable();
   if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
   if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
-  alert(`✓ Trade #${nextTradeNo} (${strategyName} - 3 Strikes) Published LIVE successfully!\nTotal Basket P&L: ₹${totalPnl.toLocaleString("en-IN")}`);
+  alert(`✓ ${commonTradeId} (${strategyName} - ${formattedLegs.length} Strikes) Published LIVE successfully!\nTotal Basket P&L: ₹${totalPnl.toLocaleString("en-IN")}`);
 }
 
 
@@ -2576,7 +2689,6 @@ function renderEditLegRowHtml(leg, idx) {
   return `
     <tr class="edit-leg-row">
       <td><input type="number" class="edit-leg-sr" value="${Number(leg.srNo) || (idx + 1)}" required style="width:48px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; text-align:center;"></td>
-      <td><input type="text" class="edit-leg-id" value="${escapeHtmlAttr(leg.tradeId || `TRD-${101 + idx}`)}" required style="width:94px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; font-weight:600;"></td>
       <td><input type="text" class="edit-leg-strike" value="${escapeHtmlAttr(leg.strike)}" oninput="onEditLegFieldChange(this, 'strike')" required style="width:86px; padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px; font-weight:600;"></td>
       <td>
         <select class="edit-leg-type" onchange="onEditLegFieldChange(this, 'type')" style="padding:5px 6px; border:1px solid #cbd5e1; border-radius:6px;">
@@ -2599,16 +2711,24 @@ function renderEditLegRowHtml(leg, idx) {
   `;
 }
 
-function openEditBasketTradeModal(tradeNo) {
+function openEditBasketTradeModal(tradeIdOrNo) {
   const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
-  const trade = trades.find(t => t.tradeNo === tradeNo);
+  const trade = typeof findMultiStrikeTradeById === "function"
+    ? findMultiStrikeTradeById(tradeIdOrNo, trades)
+    : trades.find(t => String(t.tradeNo) === String(tradeIdOrNo));
   if (!trade) return;
 
+  const commonId = typeof getCommonTradeId === "function" ? getCommonTradeId(trade) : `TRD-${100 + (trade.tradeNo || 1)}`;
   const titleEl = document.getElementById("editModalTradeNoTitle");
-  if (titleEl) titleEl.textContent = `#${trade.tradeNo}`;
+  if (titleEl) titleEl.textContent = `(${commonId})`;
 
-  document.getElementById("editOriginalTradeNo").value = String(trade.tradeNo);
-  document.getElementById("editTradeNo").value = trade.tradeNo;
+  const origIdEl = document.getElementById("editOriginalTradeId");
+  if (origIdEl) origIdEl.value = commonId;
+  document.getElementById("editOriginalTradeNo").value = String(trade.tradeNo || "");
+  const noEl = document.getElementById("editTradeNo");
+  if (noEl) noEl.value = trade.tradeNo || "";
+  const cidEl = document.getElementById("editCommonTradeId");
+  if (cidEl) cidEl.value = commonId;
   document.getElementById("editTradeDate").value = trade.date || "";
   document.getElementById("editTradeIndex").value = trade.index || "NIFTY";
   document.getElementById("editTradeStrategy").value = trade.strategy || "LiveIPO Pro";
@@ -2743,12 +2863,20 @@ function removeEditableTradeLegRow(btn) {
 
 function handleEditBasketTradeSubmit(e) {
   e.preventDefault();
-  const origNo = parseInt(document.getElementById("editOriginalTradeNo").value, 10);
+  const origId = (document.getElementById("editOriginalTradeId")?.value || "").trim();
+  const origNo = document.getElementById("editOriginalTradeNo").value;
   const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
-  const tradeIdx = trades.findIndex(t => t.tradeNo === origNo);
+  const tradeIdx = trades.findIndex(t => {
+    if (origId && (typeof getCommonTradeId === "function" ? getCommonTradeId(t) : String(t.tradeId || "")) === origId) return true;
+    return origNo !== "" && String(t.tradeNo) === String(origNo);
+  });
   if (tradeIdx < 0) return;
 
-  const newTradeNo = parseInt(document.getElementById("editTradeNo").value, 10) || origNo;
+  const fallbackId = typeof getCommonTradeId === "function" ? getCommonTradeId(trades[tradeIdx]) : `TRD-${100 + (trades[tradeIdx].tradeNo || 1)}`;
+  const nextCommonId = (document.getElementById("editCommonTradeId")?.value || fallbackId).trim().toUpperCase();
+  const newTradeNo = (typeof deriveNumericNoFromTradeId === "function")
+    ? deriveNumericNoFromTradeId(nextCommonId, trades[tradeIdx].tradeNo)
+    : (parseInt(document.getElementById("editTradeNo").value, 10) || trades[tradeIdx].tradeNo || 1);
   const dateVal = document.getElementById("editTradeDate").value.trim() || trades[tradeIdx].date;
   const indexVal = document.getElementById("editTradeIndex").value.trim() || "NIFTY";
   const strategyVal = document.getElementById("editTradeStrategy").value.trim() || "LiveIPO Pro";
@@ -2765,7 +2893,7 @@ function handleEditBasketTradeSubmit(e) {
     const ltpVal = parseFloat(row.querySelector(".edit-leg-ltp")?.value) || 0;
     const legObj = {
       srNo: parseInt(row.querySelector(".edit-leg-sr")?.value, 10) || (idx + 1),
-      tradeId: (row.querySelector(".edit-leg-id")?.value || `TRD-${101 + idx}`).trim(),
+      tradeId: nextCommonId,
       strike: (row.querySelector(".edit-leg-strike")?.value || "").trim(),
       type: row.querySelector(".edit-leg-type")?.value === "CE" ? "CE" : "PE",
       action: row.querySelector(".edit-leg-action")?.value === "B" ? "B" : "S",
@@ -2785,6 +2913,7 @@ function handleEditBasketTradeSubmit(e) {
 
   const updatedTrade = {
     ...trades[tradeIdx],
+    tradeId: nextCommonId,
     tradeNo: newTradeNo,
     date: dateVal,
     index: indexVal,
@@ -2825,7 +2954,7 @@ function handleEditBasketTradeSubmit(e) {
   if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
   if (typeof refreshAdminDashboard === "function") refreshAdminDashboard();
   if (typeof showToast === "function") {
-    showToast(`✓ Trade #${updatedTrade.tradeNo} updated across Admin, Trade History & PNL Analysis!`);
+    showToast(`✓ ${nextCommonId} updated across Admin, Trade History & PNL Analysis!`);
   }
 }
 
@@ -3102,18 +3231,35 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
   } catch (e) {}
 }
 
-function getAdminTradeExecutionStats(tradeNo) {
+function resolveAdminTradeIdentity(tradeKeyOrNo) {
+  const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
+  const matched = typeof findMultiStrikeTradeById === "function"
+    ? findMultiStrikeTradeById(tradeKeyOrNo, trades)
+    : trades.find(t => String(t.tradeId || t.tradeNo) === String(tradeKeyOrNo));
+  const commonId = matched
+    ? (typeof getCommonTradeId === "function" ? getCommonTradeId(matched) : String(matched.tradeId || matched.tradeNo))
+    : String(tradeKeyOrNo || "").trim().toUpperCase();
+  const legacyNo = matched && matched.tradeNo !== undefined && matched.tradeNo !== null ? String(matched.tradeNo) : "";
+  return { matched, commonId, legacyNo };
+}
+
+function getAdminTradeExecutionStats(tradeKeyOrNo) {
   const users = getAdminUsers();
-  const tKey = String(tradeNo);
+  const { matched, commonId, legacyNo } = resolveAdminTradeIdentity(tradeKeyOrNo);
+  const rawKey = String(tradeKeyOrNo || "").trim();
   const executedUsers = [];
   const notExecutedUsers = [];
   users.forEach(u => {
     if (!u || !u.email) return;
     const map = getAdminUserExecutedTrades(u.email);
-    if (map[tKey] === true) executedUsers.push(u);
+    const isTaken = typeof isTradeExecutedInMap === "function"
+      ? (matched ? isTradeExecutedInMap(map, matched) : isTradeExecutedInMap(map, rawKey))
+      : Boolean((commonId && map[commonId] === true) || (legacyNo && map[legacyNo] === true) || (rawKey && map[rawKey] === true));
+    if (isTaken) executedUsers.push(u);
     else notExecutedUsers.push(u);
   });
   return {
+    commonId,
     executedUsers,
     notExecutedUsers,
     executedCount: executedUsers.length,
@@ -3121,20 +3267,21 @@ function getAdminTradeExecutionStats(tradeNo) {
   };
 }
 
-function getAdminTradeExecutionCellHtml(tradeNo) {
-  const stats = getAdminTradeExecutionStats(tradeNo);
+function getAdminTradeExecutionCellHtml(tradeKeyOrNo) {
+  const stats = getAdminTradeExecutionStats(tradeKeyOrNo);
+  const cid = stats.commonId || String(tradeKeyOrNo || "");
   return `
     <div style="display:flex; flex-direction:column; gap:4px; align-items:center;">
       <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:center; font-size:10.5px; font-weight:700;">
         <span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:999px; padding:1px 6px;" title="Users who Executed this trade">✅ ${stats.executedCount}</span>
         <span style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:999px; padding:1px 6px;" title="Users who did NOT execute this trade">❌ ${stats.notExecutedCount}</span>
       </div>
-      <button type="button" class="oc-act-btn" style="background:#f8fafc; color:#0f172a; border:1px solid #cbd5e1; font-size:10.5px; padding:3px 7px; border-radius:6px; font-weight:600; cursor:pointer;" onclick="openAdminTradeExecutionBreakdownModal('${escapeHtmlAttr(tradeNo)}')">👥 Executed vs Not</button>
+      <button type="button" class="oc-act-btn" style="background:#f8fafc; color:#0f172a; border:1px solid #cbd5e1; font-size:10.5px; padding:3px 7px; border-radius:6px; font-weight:600; cursor:pointer;" onclick="openAdminTradeExecutionBreakdownModal('${escapeHtmlAttr(cid)}')">👥 Executed vs Not</button>
     </div>
   `;
 }
 
-function renderAdminTradeExecUserRows(usersList, tradeNo, isExecutedGroup) {
+function renderAdminTradeExecUserRows(usersList, tradeKey, isExecutedGroup) {
   if (!Array.isArray(usersList) || usersList.length === 0) {
     return `<tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b; font-size:12.5px;">${isExecutedGroup ? "હજુ સુધી કોઈ ટ્રેડરે આ ટ્રેડ Executed તરીકે માર્ક કર્યો નથી." : "બધા જ રજિસ્ટર્ડ ટ્રેડર્સે આ ટ્રેડ Executed કરી દીધો છે."}</td></tr>`;
   }
@@ -3146,8 +3293,8 @@ function renderAdminTradeExecUserRows(usersList, tradeNo, isExecutedGroup) {
       ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">✅ Executed</span>`
       : `<span style="background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">❌ Not Executed</span>`;
     const btnHtml = isExecutedGroup
-      ? `<button type="button" class="btn-export" style="padding:4px 9px; font-size:11px; color:#dc2626; border-color:#fecaca;" onclick="toggleTradeExecutionForSpecificUserFromAdmin('${escapeHtmlAttr(tradeNo)}', '${escapeHtmlAttr(cleanEmail)}', false)">Mark Not Executed</button>`
-      : `<button type="button" class="admin-btn-primary" style="padding:4px 9px; font-size:11px;" onclick="toggleTradeExecutionForSpecificUserFromAdmin('${escapeHtmlAttr(tradeNo)}', '${escapeHtmlAttr(cleanEmail)}', true)">✓ Mark Executed</button>`;
+      ? `<button type="button" class="btn-export" style="padding:4px 9px; font-size:11px; color:#dc2626; border-color:#fecaca;" onclick="toggleTradeExecutionForSpecificUserFromAdmin('${escapeHtmlAttr(tradeKey)}', '${escapeHtmlAttr(cleanEmail)}', false)">Mark Not Executed</button>`
+      : `<button type="button" class="admin-btn-primary" style="padding:4px 9px; font-size:11px;" onclick="toggleTradeExecutionForSpecificUserFromAdmin('${escapeHtmlAttr(tradeKey)}', '${escapeHtmlAttr(cleanEmail)}', true)">✓ Mark Executed</button>`;
     return `
       <tr>
         <td><strong>${escapeHtmlAttr(u.name || "Trader")}</strong></td>
@@ -3160,19 +3307,18 @@ function renderAdminTradeExecUserRows(usersList, tradeNo, isExecutedGroup) {
   }).join("");
 }
 
-function openAdminTradeExecutionBreakdownModal(tradeNo) {
-  _activeAdminTradeExecModalNo = String(tradeNo);
-  const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
-  const trade = trades.find(t => String(t.tradeNo) === String(tradeNo));
-  const stats = getAdminTradeExecutionStats(tradeNo);
+function openAdminTradeExecutionBreakdownModal(tradeKeyOrNo) {
+  const { matched: trade, commonId } = resolveAdminTradeIdentity(tradeKeyOrNo);
+  _activeAdminTradeExecModalNo = commonId;
+  const stats = getAdminTradeExecutionStats(commonId);
 
   const badgeEl = document.getElementById("adminTradeExecTitleBadge");
-  if (badgeEl) badgeEl.textContent = `(Trade #${tradeNo})`;
+  if (badgeEl) badgeEl.textContent = `(${commonId})`;
   const subEl = document.getElementById("adminTradeExecSubtitle");
   if (subEl) {
     subEl.textContent = trade
       ? `${trade.status || "CLOSED"} • ${trade.date || "--"} • ${trade.index || "NIFTY"} ${trade.strategy || ""}`
-      : `Trade #${tradeNo} execution bifurcation`;
+      : `${commonId} execution bifurcation`;
   }
   const pillsEl = document.getElementById("adminTradeExecSummaryPills");
   if (pillsEl) {
@@ -3183,8 +3329,8 @@ function openAdminTradeExecutionBreakdownModal(tradeNo) {
   }
   const takenBody = document.getElementById("adminTradeExecTakenBody");
   const missedBody = document.getElementById("adminTradeExecMissedBody");
-  if (takenBody) takenBody.innerHTML = renderAdminTradeExecUserRows(stats.executedUsers, tradeNo, true);
-  if (missedBody) missedBody.innerHTML = renderAdminTradeExecUserRows(stats.notExecutedUsers, tradeNo, false);
+  if (takenBody) takenBody.innerHTML = renderAdminTradeExecUserRows(stats.executedUsers, commonId, true);
+  if (missedBody) missedBody.innerHTML = renderAdminTradeExecUserRows(stats.notExecutedUsers, commonId, false);
 
   const overlay = document.getElementById("adminTradeExecModalOverlay");
   if (overlay) overlay.classList.add("active");
@@ -3245,20 +3391,30 @@ async function syncAdminUserTradesToCloudWorker(cleanEmail, payload) {
   } catch (e) {}
 }
 
-async function toggleTradeExecutionForSpecificUserFromAdmin(tradeNo, email, nextTaken) {
+async function toggleTradeExecutionForSpecificUserFromAdmin(tradeKeyOrNo, email, nextTaken) {
   const cleanEmail = String(email || "").trim().toLowerCase();
-  const tKey = String(tradeNo || "").trim();
-  if (!cleanEmail || !tKey) return;
+  const { commonId, legacyNo } = resolveAdminTradeIdentity(tradeKeyOrNo);
+  if (!cleanEmail || !commonId) return;
 
   const nextMap = { ...getAdminUserExecutedTrades(cleanEmail) };
-  if (nextTaken) nextMap[tKey] = true;
-  else delete nextMap[tKey];
+  if (nextTaken) {
+    nextMap[commonId] = true;
+  } else {
+    delete nextMap[commonId];
+    if (legacyNo) delete nextMap[legacyNo];
+  }
   saveAdminUserExecutedTradesLocal(cleanEmail, nextMap);
-  await syncAdminUserTradesToCloudWorker(cleanEmail, { tradeNo: tKey, taken: Boolean(nextTaken), executedTrades: nextMap });
+  await syncAdminUserTradesToCloudWorker(cleanEmail, {
+    tradeId: commonId,
+    tradeNo: legacyNo || commonId,
+    aliasKey: legacyNo,
+    taken: Boolean(nextTaken),
+    executedTrades: nextMap
+  });
 
   refreshAdminDashboard();
   if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
-  openAdminTradeExecutionBreakdownModal(tKey);
+  openAdminTradeExecutionBreakdownModal(commonId);
 }
 
 function updateAdminUserTradesSelectionSummary() {
@@ -3314,8 +3470,11 @@ async function openAdminUserTradesModal(email) {
       tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:24px; color:#64748b;">No basket trades found yet.</td></tr>`;
     } else {
       tbody.innerHTML = trades.map(t => {
-        const tNo = String(t.tradeNo);
-        const isTaken = execMap[tNo] === true;
+        const cid = typeof getCommonTradeId === "function" ? getCommonTradeId(t) : `TRD-${100 + (t.tradeNo || 1)}`;
+        const tNo = t.tradeNo !== undefined && t.tradeNo !== null ? String(t.tradeNo) : "";
+        const isTaken = typeof isTradeExecutedInMap === "function"
+          ? isTradeExecutedInMap(execMap, t)
+          : Boolean(execMap[cid] === true || (tNo && execMap[tNo] === true));
         const pnl = Math.round(t.totalProfit || 0);
         const pnlStr = `${pnl >= 0 ? "+" : "-"}₹${Math.abs(pnl).toLocaleString("en-IN")}`;
         const statusStr = String(t.status || "CLOSED").toUpperCase();
@@ -3325,9 +3484,9 @@ async function openAdminUserTradesModal(email) {
         return `
           <tr>
             <td style="text-align: center;">
-              <input type="checkbox" class="admin-user-trade-chk" data-trade-no="${escapeHtmlAttr(tNo)}" ${isTaken ? "checked" : ""} onchange="updateAdminUserTradesSelectionSummary()" style="width: 17px; height: 17px; cursor: pointer;">
+              <input type="checkbox" class="admin-user-trade-chk" data-trade-id="${escapeHtmlAttr(cid)}" data-trade-no="${escapeHtmlAttr(tNo || cid)}" ${isTaken ? "checked" : ""} onchange="updateAdminUserTradesSelectionSummary()" style="width: 17px; height: 17px; cursor: pointer;">
             </td>
-            <td><strong>Trade #${escapeHtmlAttr(tNo)}</strong></td>
+            <td><button type="button" class="trade-id-chip" onclick="if(typeof openTradeDetailByIdModal==='function') openTradeDetailByIdModal('${escapeHtmlAttr(cid)}')">${escapeHtmlAttr(cid)}</button></td>
             <td style="white-space: nowrap;">${escapeHtmlAttr(t.date || "--")}</td>
             <td><strong>${escapeHtmlAttr(t.index || "NIFTY")}</strong> &bull; <span style="font-size: 12px; color: #475569;">${escapeHtmlAttr(t.strategy || "LiveIPO Pro")}</span></td>
             <td><span style="padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; background: ${statusStr === "LIVE" ? "#dcfce7" : "#f1f5f9"}; color: ${statusStr === "LIVE" ? "#15803d" : "#475569"};">${statusStr}</span></td>
@@ -3364,8 +3523,11 @@ async function handleAdminUserTradesSubmit(event) {
   const nextMap = {};
   document.querySelectorAll(".admin-user-trade-chk").forEach(chk => {
     if (chk.checked) {
-      const no = String(chk.getAttribute("data-trade-no") || "").trim();
-      if (no) nextMap[no] = true;
+      const idAttr = chk.getAttribute("data-trade-id");
+      const noAttr = chk.getAttribute("data-trade-no");
+      const resolved = resolveAdminTradeIdentity(idAttr || noAttr);
+      const canonical = resolved.commonId || String(idAttr || noAttr || "").trim();
+      if (canonical) nextMap[canonical] = true;
     }
   });
 
@@ -3385,6 +3547,9 @@ async function handleAdminUserTradesSubmit(event) {
 
 if (typeof window !== "undefined") {
   window.pullCloudUsersAndTradesIntoAdmin = pullCloudUsersAndTradesIntoAdmin;
+  window.populatePublishTradeIdControls = populatePublishTradeIdControls;
+  window.loadBasketTemplateFromTradeId = loadBasketTemplateFromTradeId;
+  window.buildNewTradeFromTradeId = buildNewTradeFromTradeId;
   window.getAdminTradeExecutionStats = getAdminTradeExecutionStats;
   window.getAdminTradeExecutionCellHtml = getAdminTradeExecutionCellHtml;
   window.openAdminTradeExecutionBreakdownModal = openAdminTradeExecutionBreakdownModal;

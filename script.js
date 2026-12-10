@@ -949,6 +949,83 @@ function styleScopePillButtons(myBtnId, overallBtnId, activeScope) {
   applyStyle(ovBtn, activeScope === "overall");
 }
 
+function getCommonTradeId(trade) {
+  if (!trade || typeof trade !== "object") return "";
+  const rawId = String(trade.tradeId || "").trim().toUpperCase();
+  if (rawId) return rawId;
+  if (trade.tradeNo !== undefined && trade.tradeNo !== null && String(trade.tradeNo).trim() !== "") {
+    const n = parseInt(trade.tradeNo, 10);
+    if (Number.isFinite(n) && n > 0) return `TRD-${100 + n}`;
+    return `TRD-${String(trade.tradeNo).trim().toUpperCase()}`;
+  }
+  return "TRD-101";
+}
+
+function deriveNumericNoFromTradeId(tradeId, fallbackNo) {
+  const m = String(tradeId || "").trim().toUpperCase().match(/^TRD-(\d+)$/);
+  if (m) {
+    const num = parseInt(m[1], 10);
+    return num > 100 ? (num - 100) : num;
+  }
+  const fb = parseInt(fallbackNo, 10);
+  return Number.isFinite(fb) && fb > 0 ? fb : 1;
+}
+
+function getNextCommonTradeId(tradesList) {
+  const list = Array.isArray(tradesList) ? tradesList : [];
+  let maxNum = 100;
+  list.forEach(t => {
+    if (!t) return;
+    const cid = getCommonTradeId(t);
+    const m = cid.match(/(\d+)$/);
+    if (m) {
+      const val = parseInt(m[1], 10);
+      if (val > maxNum) maxNum = val;
+    }
+    const tNo = parseInt(t.tradeNo, 10);
+    if (Number.isFinite(tNo) && (100 + tNo) > maxNum) {
+      maxNum = 100 + tNo;
+    }
+  });
+  return `TRD-${maxNum + 1}`;
+}
+
+function findMultiStrikeTradeById(queryOrKey, tradesOpt) {
+  const raw = String(queryOrKey === undefined || queryOrKey === null ? "" : queryOrKey).trim();
+  if (!raw) return null;
+  const list = Array.isArray(tradesOpt) ? tradesOpt : getMultiStrikeTrades();
+  const upper = raw.toUpperCase();
+  const strippedHash = raw.replace(/^#/, "").trim();
+  let found = list.find(t => t && getCommonTradeId(t) === upper);
+  if (!found) {
+    found = list.find(t => t && t.tradeNo !== undefined && String(t.tradeNo) === strippedHash);
+  }
+  if (!found) {
+    found = list.find(t => t && Array.isArray(t.legs) && t.legs.some(l => String(l.tradeId || "").trim().toUpperCase() === upper));
+  }
+  return found || null;
+}
+
+function isTradeExecutedInMap(map, tradeOrKey) {
+  if (!map || typeof map !== "object") return false;
+  if (tradeOrKey && typeof tradeOrKey === "object") {
+    const cid = getCommonTradeId(tradeOrKey);
+    const legNo = tradeOrKey.tradeNo !== undefined && tradeOrKey.tradeNo !== null ? String(tradeOrKey.tradeNo) : "";
+    return Boolean((cid && map[cid] === true) || (legNo && map[legNo] === true));
+  }
+  const raw = String(tradeOrKey === undefined || tradeOrKey === null ? "" : tradeOrKey).trim();
+  if (!raw) return false;
+  const upper = raw.toUpperCase();
+  if (map[raw] === true || map[upper] === true) return true;
+  const matched = findMultiStrikeTradeById(raw);
+  if (matched) {
+    const cid = getCommonTradeId(matched);
+    const legNo = matched.tradeNo !== undefined && matched.tradeNo !== null ? String(matched.tradeNo) : "";
+    return Boolean((cid && map[cid] === true) || (legNo && map[legNo] === true));
+  }
+  return false;
+}
+
 function getUserExecutedTradesMap(emailOpt) {
   const user = emailOpt ? { email: emailOpt } : (typeof getCurrentUser === "function" ? getCurrentUser() : currentUser);
   if (!user || !user.email) return {};
@@ -956,9 +1033,9 @@ function getUserExecutedTradesMap(emailOpt) {
   return (data && data.executedTrades && typeof data.executedTrades === "object") ? data.executedTrades : {};
 }
 
-function isTradeExecutedByUser(tradeNo, emailOpt) {
+function isTradeExecutedByUser(tradeOrKey, emailOpt) {
   const map = getUserExecutedTradesMap(emailOpt);
-  return map[String(tradeNo)] === true;
+  return isTradeExecutedInMap(map, tradeOrKey);
 }
 
 function setGlobalPnlScope(mode) {
@@ -983,17 +1060,20 @@ function setTradeHistoryScope(mode) {
   renderFrontendTradeHistoryPage();
 }
 
-async function syncUserTradeExecutionToCloud(email, tradeNo, taken, fullMap, metaOpt) {
+async function syncUserTradeExecutionToCloud(email, tradeKey, taken, fullMap, metaOpt) {
   if (!_workerUserTradesSyncEnabled || !email) return;
   _cloudUserTradesInFlight += 1;
   try {
     const cleanEmail = String(email).trim().toLowerCase();
+    const aliasKey = metaOpt && metaOpt.aliasKey ? String(metaOpt.aliasKey) : "";
     const res = await fetch(`${AUTH_WORKER_URL}/user/trades/update`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email: cleanEmail,
-        tradeNo: String(tradeNo),
+        tradeId: String(tradeKey),
+        tradeNo: aliasKey || String(tradeKey),
+        aliasKey: aliasKey,
         taken: Boolean(taken),
         userName: (metaOpt && metaOpt.name) || "",
         provider: (metaOpt && metaOpt.provider) || "",
@@ -1042,7 +1122,7 @@ async function syncUserExecutedTradesFromCloud() {
   } catch (e) {}
 }
 
-function setUserTradeExecution(tradeNo, executedFlag) {
+function setUserTradeExecution(tradeKeyOrObj, executedFlag) {
   const user = getCurrentUser();
   if (!user || !user.email) {
     showToast("🔐 Login કરીને તમે કયા ટ્રેડ્સ એક્ઝિક્યુટ કર્યા છે તે Mark કરો!");
@@ -1054,38 +1134,43 @@ function setUserTradeExecution(tradeNo, executedFlag) {
   if (!userData.executedTrades || typeof userData.executedTrades !== "object") {
     userData.executedTrades = {};
   }
-  const tKey = String(tradeNo);
+  const matched = findMultiStrikeTradeById(tradeKeyOrObj);
+  const tKey = matched ? getCommonTradeId(matched) : String(tradeKeyOrObj || "").trim().toUpperCase();
+  const legacyKey = matched && matched.tradeNo !== undefined && matched.tradeNo !== null ? String(matched.tradeNo) : "";
   const nextTaken = Boolean(executedFlag);
   if (nextTaken) {
     userData.executedTrades[tKey] = true;
   } else {
     delete userData.executedTrades[tKey];
+    if (legacyKey) delete userData.executedTrades[legacyKey];
   }
   saveUserIsolatedData(cleanEmail, userData);
   syncUserTradeExecutionToCloud(cleanEmail, tKey, nextTaken, userData.executedTrades, {
     name: user.name || "",
-    provider: user.provider || ""
+    provider: user.provider || "",
+    aliasKey: legacyKey
   });
   loadDashboardData();
   showToast(
     nextTaken
-      ? `✓ Trade #${tKey} → Executed Marked (હવે તમારા My Executed P&L અને Admin માં દેખાશે)`
-      : `Trade #${tKey} → Not Executed Marked (હવે ફક્ત Overall Platform P&L માં રહેશે)`
+      ? `✓ ${tKey} → Executed Marked (હવે તમારા My Executed P&L અને Admin માં દેખાશે)`
+      : `${tKey} → Not Executed Marked (હવે ફક્ત Overall Platform P&L માં રહેશે)`
   );
 }
 
-function toggleUserTradeExecution(tradeNo) {
+function toggleUserTradeExecution(tradeKeyOrObj) {
   const user = getCurrentUser();
   if (!user || !user.email) {
-    setUserTradeExecution(tradeNo, true);
+    setUserTradeExecution(tradeKeyOrObj, true);
     return;
   }
-  const currentlyTaken = isTradeExecutedByUser(tradeNo, user.email);
-  setUserTradeExecution(tradeNo, !currentlyTaken);
+  const currentlyTaken = isTradeExecutedByUser(tradeKeyOrObj, user.email);
+  setUserTradeExecution(tradeKeyOrObj, !currentlyTaken);
 }
 
-function buildTradeExecutionToggleHtml(tradeNo, isTaken, opts) {
+function buildTradeExecutionToggleHtml(tradeKey, isTaken, opts) {
   const compact = Boolean(opts && opts.compact);
+  const safeKey = escapePlanHtml(String(tradeKey || ""));
   const pad = compact ? "2px 7px" : "4px 10px";
   const fontSz = compact ? "10px" : "11px";
   const yesStyle = isTaken
@@ -1096,13 +1181,149 @@ function buildTradeExecutionToggleHtml(tradeNo, isTaken, opts) {
     : `background:#ffffff; color:#64748b; border:1px solid #e2e8f0; font-weight:500;`;
   return `
     <div class="trade-exec-pill-group${compact ? " compact" : ""}"${compact ? "" : ' style="margin-top:0;"'}>
-      <button type="button" onclick="setUserTradeExecution('${tradeNo}', true)" title="મેં આ ટ્રેડ એક્ઝિક્યુટ કર્યો છે (Add to My Executed P&L)" style="${yesStyle} border-radius:999px; padding:${pad}; font-size:${fontSz}; cursor:pointer; white-space:nowrap;">${isTaken ? "✅ Executed" : "Executed"}</button>
-      <button type="button" onclick="setUserTradeExecution('${tradeNo}', false)" title="મેં આ ટ્રેડ એક્ઝિક્યુટ નથી કર્યો (Keep in Overall Only)" style="${noStyle} border-radius:999px; padding:${pad}; font-size:${fontSz}; cursor:pointer; white-space:nowrap;">${!isTaken ? "❌ Not Executed" : "Not Executed"}</button>
+      <button type="button" onclick="setUserTradeExecution('${safeKey}', true)" title="મેં આ ટ્રેડ એક્ઝિક્યુટ કર્યો છે (Add to My Executed P&L)" style="${yesStyle} border-radius:999px; padding:${pad}; font-size:${fontSz}; cursor:pointer; white-space:nowrap;">${isTaken ? "✅ Executed" : "Executed"}</button>
+      <button type="button" onclick="setUserTradeExecution('${safeKey}', false)" title="મેં આ ટ્રેડ એક્ઝિક્યુટ નથી કર્યો (Keep in Overall Only)" style="${noStyle} border-radius:999px; padding:${pad}; font-size:${fontSz}; cursor:pointer; white-space:nowrap;">${!isTaken ? "❌ Not Executed" : "Not Executed"}</button>
     </div>
   `;
 }
 
+function closeTradeDetailByIdModal() {
+  const overlay = document.getElementById("commonTradeDetailModalOverlay");
+  if (overlay) overlay.style.display = "none";
+}
+
+function openTradeDetailByIdModal(tradeIdOrQuery) {
+  const trade = findMultiStrikeTradeById(tradeIdOrQuery);
+  if (!trade) {
+    const msg = `⚠️ Trade ID "${String(tradeIdOrQuery || "").trim()}" મળ્યો નથી.`;
+    if (typeof showToast === "function") showToast(msg);
+    else if (typeof alert === "function") alert(msg);
+    return;
+  }
+  const commonId = getCommonTradeId(trade);
+  const isLive = String(trade.status || "").toUpperCase() === "LIVE";
+  const isAdminCtx = Boolean(typeof document !== "undefined" && document.body && document.body.classList && document.body.classList.contains("admin-body"));
+  const accessCtx = getUserAccessContext();
+  const canSeeFull = isAdminCtx || !isLive || accessCtx.isPremium;
+  const orderedLegs = getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually));
+  const totalProfit = Math.round(
+    typeof trade.totalProfit === "number"
+      ? trade.totalProfit
+      : orderedLegs.reduce((s, l) => s + (Number(l.netPnl) || 0), 0)
+  );
+  const expText = formatTradeExpiryDate(trade.expiry);
+  const pnlText = `${totalProfit >= 0 ? "+" : "-"}₹${Math.abs(totalProfit).toLocaleString("en-IN")}`;
+  const isTaken = (!isAdminCtx && accessCtx.isLoggedIn) ? isTradeExecutedByUser(trade, accessCtx.email) : false;
+
+  const legRowsHtml = orderedLegs.map((leg, i) => {
+    const legAction = String(leg.action || "S").toUpperCase();
+    const legType = String(leg.type || "PE").toUpperCase();
+    const legLots = Number(leg.lots) || 1;
+    const entryVal = Number(leg.entry) || 0;
+    const exitOrLtpRaw = (!isLive && leg.exitPrice !== undefined) ? leg.exitPrice : leg.ltp;
+    const exitOrLtp = Number(exitOrLtpRaw !== undefined ? exitOrLtpRaw : entryVal) || 0;
+    const legPnl = Math.round(leg.netPnl || 0);
+    const legPnlText = `${legPnl >= 0 ? "+" : "-"}₹${Math.abs(legPnl).toLocaleString("en-IN")}`;
+    return `
+      <tr>
+        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;">${i + 1}</td>
+        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700;">${canSeeFull ? escapePlanHtml(leg.strike) : "🔒 Locked"}</td>
+        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span class="badge-option-${legType.toLowerCase()}">${legType}</span></td>
+        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span class="badge-action-${legAction.toLowerCase()}">${legAction}</span> <span style="font-size:11px; color:#64748b; font-weight:600;">(${canSeeFull ? `${legLots} Lot${legLots === 1 ? "" : "s"}` : "--"})</span></td>
+        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;">${canSeeFull ? `₹${entryVal.toFixed(2)}` : "🔒 Locked"}</td>
+        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;">${canSeeFull ? `₹${exitOrLtp.toFixed(2)}` : "🔒 Locked"}</td>
+        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:${canSeeFull ? (legPnl >= 0 ? "#059669" : "#dc2626") : "#94a3b8"};">${canSeeFull ? legPnlText : "🔒 Locked"}</td>
+      </tr>
+    `;
+  }).join("");
+
+  const footerActionsHtml = isAdminCtx
+    ? `
+      <button type="button" class="admin-btn-primary" style="background:linear-gradient(135deg,#10b981 0%,#059669 100%);" onclick="closeTradeDetailByIdModal(); if(typeof buildNewTradeFromTradeId==='function') buildNewTradeFromTradeId('${escapePlanHtml(commonId)}');">🧬 Build New Trade from ${escapePlanHtml(commonId)}</button>
+      <button type="button" class="admin-btn-primary" onclick="closeTradeDetailByIdModal(); if(typeof openEditBasketTradeModal==='function') openEditBasketTradeModal('${escapePlanHtml(commonId)}');">✏️ Edit Basket</button>
+      <button type="button" class="btn-export" onclick="closeTradeDetailByIdModal(); if(typeof openAdminTradeExecutionBreakdownModal==='function') openAdminTradeExecutionBreakdownModal('${escapePlanHtml(commonId)}');">👥 Executed vs Not</button>
+    `
+    : (canSeeFull && accessCtx.isLoggedIn
+        ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><span style="font-size:12px; color:#475569; font-weight:600;">My Execution Status:</span>${buildTradeExecutionToggleHtml(commonId, isTaken, { compact: false })}</div>`
+        : (!canSeeFull ? `<button type="button" class="btn-select-plan" style="width:auto; padding:7px 14px; font-size:12.5px;" onclick="closeTradeDetailByIdModal(); handleLockedFeatureClick();">🔓 Unlock Live Trade Details</button>` : ""));
+
+  if (typeof document !== "undefined" && document.body) {
+    let overlay = document.getElementById("commonTradeDetailModalOverlay");
+    if (!overlay) {
+      overlay = document.createElement("div");
+      overlay.id = "commonTradeDetailModalOverlay";
+      overlay.style.cssText = "display:none; position:fixed; inset:0; background:rgba(15,23,42,0.62); backdrop-filter:blur(3px); z-index:9999; align-items:center; justify-content:center; padding:16px;";
+      overlay.addEventListener("click", (ev) => {
+        if (ev.target === overlay) closeTradeDetailByIdModal();
+      });
+      document.body.appendChild(overlay);
+    }
+    overlay.innerHTML = `
+      <div style="background:#ffffff; border-radius:14px; max-width:780px; width:100%; max-height:90vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 50px rgba(15,23,42,0.28); border:1px solid #cbd5e1;">
+        <div style="padding:14px 18px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; background:#f8fafc;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span style="background:#1d4ed8; color:#ffffff; font-weight:700; font-size:13px; padding:4px 11px; border-radius:7px;">${escapePlanHtml(commonId)}</span>
+            <span class="${isLive ? "badge-status-live" : "badge-status-closed"}">${isLive ? '<span class="live-pulse-dot"></span> LIVE' : "CLOSED"}</span>
+            <span style="font-size:15px; font-weight:700; color:#0f172a;">${escapePlanHtml(trade.index || "NIFTY")} &bull; ${escapePlanHtml(trade.strategy || "LiveIPO Pro")}</span>
+          </div>
+          <button type="button" onclick="closeTradeDetailByIdModal()" style="border:none; background:none; font-size:20px; color:#64748b; cursor:pointer; line-height:1;">✕</button>
+        </div>
+        <div style="padding:16px 18px; overflow-y:auto; flex:1;">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px, 1fr)); gap:10px; margin-bottom:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px;">
+            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Common Trade ID</div><div style="font-weight:700; color:#1d4ed8;">${escapePlanHtml(commonId)}</div></div>
+            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Entry Date</div><div style="font-weight:600; color:#0f172a;">${escapePlanHtml(trade.entryDateTime || trade.date || "--")}</div></div>
+            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Expiry Date</div><div style="font-weight:600; color:#1d4ed8;">${escapePlanHtml(expText)}</div></div>
+            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Basket Strategy</div><div style="font-weight:600; color:#0f172a;">${escapePlanHtml(trade.tradeName || trade.strategy || "3-Strike Basket")}</div></div>
+            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Total Basket P&amp;L</div><div style="font-weight:700; color:${canSeeFull ? (totalProfit >= 0 ? "#059669" : "#dc2626") : "#b45309"};">${canSeeFull ? pnlText : "🔒 Locked"}</div></div>
+            ${(!isLive && trade.exitDateTime) ? `<div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Exit Time</div><div style="font-weight:600; color:#475569;">${escapePlanHtml(trade.exitDateTime)}</div></div>` : ""}
+          </div>
+          <div class="table-responsive" style="border:1px solid #cbd5e1; border-radius:8px;">
+            <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+              <thead>
+                <tr style="background:#f8fafc; color:#475569; font-size:11px; text-transform:uppercase;">
+                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Sr</th>
+                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Strike</th>
+                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">CE/PE</th>
+                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Action</th>
+                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Entry</th>
+                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">${isLive ? "Live LTP" : "Exit Price"}</th>
+                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Net P&amp;L</th>
+                </tr>
+              </thead>
+              <tbody>${legRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+        <div style="padding:12px 18px; border-top:1px solid #e2e8f0; background:#ffffff; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">${footerActionsHtml}</div>
+          <button type="button" class="btn-export" onclick="closeTradeDetailByIdModal()">Close</button>
+        </div>
+      </div>
+    `;
+    overlay.style.display = "flex";
+  }
+  return trade;
+}
+
+function lookupAndOpenTradeById(inputId) {
+  const inp = document.getElementById(inputId);
+  const val = inp ? inp.value.trim() : "";
+  if (!val) {
+    if (typeof showToast === "function") showToast("ℹ️ Search કરવા માટે Trade ID (દા.ત. TRD-101) લખો.");
+    return null;
+  }
+  return openTradeDetailByIdModal(val);
+}
+
 if (typeof window !== "undefined") {
+  window.getCommonTradeId = getCommonTradeId;
+  window.deriveNumericNoFromTradeId = deriveNumericNoFromTradeId;
+  window.getNextCommonTradeId = getNextCommonTradeId;
+  window.findMultiStrikeTradeById = findMultiStrikeTradeById;
+  window.isTradeExecutedInMap = isTradeExecutedInMap;
+  window.openTradeDetailByIdModal = openTradeDetailByIdModal;
+  window.closeTradeDetailByIdModal = closeTradeDetailByIdModal;
+  window.lookupAndOpenTradeById = lookupAndOpenTradeById;
   window.setGlobalPnlScope = setGlobalPnlScope;
   window.setTradeHistoryScope = setTradeHistoryScope;
   window.setUserTradeExecution = setUserTradeExecution;
@@ -1175,12 +1396,18 @@ function mergeCloudPublishedTrades(localTrades, cloudTrades) {
   const localMap = new Map();
   if (Array.isArray(localTrades)) {
     localTrades.forEach(t => {
-      if (t && t.tradeNo !== undefined) localMap.set(String(t.tradeNo), t);
+      if (t) {
+        const cid = getCommonTradeId(t);
+        if (cid) localMap.set(cid, t);
+        if (t.tradeNo !== undefined) localMap.set(String(t.tradeNo), t);
+      }
     });
   }
   return cloudTrades.map(cTrade => {
     if (!cTrade) return cTrade;
-    const lTrade = localMap.get(String(cTrade.tradeNo));
+    const cId = getCommonTradeId(cTrade);
+    if (!cTrade.tradeId && cId) cTrade.tradeId = cId;
+    const lTrade = (cId && localMap.get(cId)) || localMap.get(String(cTrade.tradeNo));
     const isCloudLive = String(cTrade.status || "").toUpperCase() === "LIVE";
     const isLocalLive = lTrade && String(lTrade.status || "").toUpperCase() === "LIVE";
     if (
@@ -1188,6 +1415,7 @@ function mergeCloudPublishedTrades(localTrades, cloudTrades) {
       isCloudLive &&
       isLocalLive &&
       lTrade._upstoxSynced === true &&
+      getCommonTradeId(lTrade) === cId &&
       String(lTrade.expiry || "") === String(cTrade.expiry || "") &&
       String(lTrade.index || "") === String(cTrade.index || "") &&
       String(lTrade.strategy || "") === String(cTrade.strategy || "") &&
@@ -2239,8 +2467,8 @@ function loadDashboardData() {
   const dashAccSubEl = document.getElementById("dashAccuracySubtext");
 
   if (ctx.isLoggedIn && pnlScope === "my") {
-    const myTakenClosed = closedBaskets.filter(t => isTradeExecutedByUser(t.tradeNo, ctx.email));
-    const myTakenLive = liveBaskets.filter(t => isTradeExecutedByUser(t.tradeNo, ctx.email));
+    const myTakenClosed = closedBaskets.filter(t => isTradeExecutedByUser(t, ctx.email));
+    const myTakenLive = liveBaskets.filter(t => isTradeExecutedByUser(t, ctx.email));
     const totalNotTaken = allBaskets.length - (myTakenClosed.length + myTakenLive.length);
     const myClosedPnl = myTakenClosed.reduce((s, t) => s + Math.round(t.totalProfit || 0), 0);
     const myWins = myTakenClosed.filter(t => Math.round(t.totalProfit || 0) > 0).length;
@@ -2272,7 +2500,7 @@ function loadDashboardData() {
   const dashLiveSub = document.getElementById("dashLiveSignalsSub");
   if (dashLiveSub) {
     if (ctx.isPremium) {
-      const liveTakenCnt = liveBaskets.filter(t => isTradeExecutedByUser(t.tradeNo, ctx.email)).length;
+      const liveTakenCnt = liveBaskets.filter(t => isTradeExecutedByUser(t, ctx.email)).length;
       dashLiveSub.textContent = `Unlocked • ✅ ${liveTakenCnt} Executed / ❌ ${Math.max(0, liveBaskets.length - liveTakenCnt)} Not Executed`;
     } else {
       dashLiveSub.textContent = "🔒 Login & subscription required";
@@ -2496,6 +2724,7 @@ function formatTradeExpiryDate(rawExpiry) {
 
 const DEFAULT_MULTI_STRIKE_TRADES = [
   {
+    tradeId: "TRD-101",
     tradeNo: 1,
     date: "20-11-2026",
     index: "Nifty",
@@ -2543,6 +2772,7 @@ const DEFAULT_MULTI_STRIKE_TRADES = [
     ]
   },
   {
+    tradeId: "TRD-102",
     tradeNo: 2,
     date: "20-11-2026",
     index: "Nifty",
@@ -2593,6 +2823,7 @@ const DEFAULT_MULTI_STRIKE_TRADES = [
     ]
   },
   {
+    tradeId: "TRD-103",
     tradeNo: 3,
     date: "17-11-2026",
     index: "BankNifty",
@@ -2658,11 +2889,15 @@ function getMultiStrikeTrades() {
           }
           localStorage.setItem("liveipo_seed_order_v4", "1");
         }
-        // Backfill missing expiry date cleanly on seed trades without modifying custom trades
+        // Backfill missing expiry date & unified Common Trade ID cleanly without modifying custom trades
         let expHydrated = false;
         parsed.forEach(t => {
+          if (!t.tradeId) {
+            t.tradeId = getCommonTradeId(t);
+            expHydrated = true;
+          }
           if (!t.expiry) {
-            const defMatch = DEFAULT_MULTI_STRIKE_TRADES.find(d => d.tradeNo === t.tradeNo);
+            const defMatch = DEFAULT_MULTI_STRIKE_TRADES.find(d => d.tradeNo === t.tradeNo || getCommonTradeId(d) === t.tradeId);
             if (defMatch && defMatch.expiry) {
               t.expiry = defMatch.expiry;
               expHydrated = true;
@@ -2693,7 +2928,7 @@ function buildGroupedBasketRowsHtml(trades, opts) {
     showExecutionToggle = false,
     executedMap = null,
     priceField = "ltp",
-    emptyColspan = showAdminButtons ? 16 : 15,
+    emptyColspan = showAdminButtons ? 16 : 14,
     emptyMessage = "No trades available."
   } = opts || {};
 
@@ -2706,6 +2941,8 @@ function buildGroupedBasketRowsHtml(trades, opts) {
 
   trades.forEach((trade, tIdx) => {
     const isLive = String(trade.status || "").toUpperCase() === "LIVE";
+    const commonId = getCommonTradeId(trade);
+    const safeCommonId = escapePlanHtml(commonId);
     const orderedLegs = getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually));
     const legCount = orderedLegs.length || 1;
     const totalProfit = Math.round(
@@ -2735,12 +2972,11 @@ function buildGroupedBasketRowsHtml(trades, opts) {
         const newPill = showNewOnFirst && tIdx === 0
           ? `<div style="margin-top:3px;"><span style="background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:4px;font-size:9.5px;font-weight:800;">NEW</span></div>`
           : "";
-        html += `<td rowspan="${legCount}" style="background:#ffffff; font-size:14px; font-weight:600; color:#1e293b;">${trade.tradeNo}${newPill}</td>`;
-      }
+        html += `<td rowspan="${legCount}" style="background:#ffffff; white-space:nowrap;">
+          <button type="button" class="trade-id-chip" onclick="openTradeDetailByIdModal('${safeCommonId}')" title="Click to View Full Trade Details (${safeCommonId})">${safeCommonId}</button>
+          ${newPill}
+        </td>`;
 
-      html += `<td style="white-space: nowrap;"><strong>${leg.tradeId || `TRD-${100 + seqSr}`}</strong></td>`;
-
-      if (isFirst) {
         const exitSub = (!isLive && trade.exitDateTime)
           ? `<div style="font-size:9.5px;color:#64748b;margin-top:2px;white-space:normal;line-height:1.15;">Exit: ${trade.exitDateTime}</div>`
           : "";
@@ -2779,14 +3015,14 @@ function buildGroupedBasketRowsHtml(trades, opts) {
 
         const adminBtns = showAdminButtons
           ? (isLive
-              ? `<br><button class="oc-act-btn btn-s" style="margin-top:4px; font-size:10px; padding:3px 8px;" onclick="exitMultiStrikeTrade(${trade.tradeNo})" title="Exit Position">Exit Trade</button>`
-              : `<br><button class="oc-act-btn btn-b" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="reopenMultiStrikeTrade(${trade.tradeNo})" title="Re-open Live">Reopen</button>`)
+              ? `<br><button class="oc-act-btn btn-s" style="margin-top:4px; font-size:10px; padding:3px 8px;" onclick="exitMultiStrikeTrade('${safeCommonId}')" title="Exit Position">Exit Trade</button>`
+              : `<br><button class="oc-act-btn btn-b" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="reopenMultiStrikeTrade('${safeCommonId}')" title="Re-open Live">Reopen</button>`)
           : "";
 
         let execToggleBtn = "";
         if (!showAdminButtons && showExecutionToggle && (!isLive || isSubscriber)) {
-          const isTaken = Boolean(executedMap && executedMap[String(trade.tradeNo)] === true);
-          execToggleBtn = buildTradeExecutionToggleHtml(trade.tradeNo, isTaken, { compact: true });
+          const isTaken = isTradeExecutedInMap(executedMap, trade);
+          execToggleBtn = buildTradeExecutionToggleHtml(commonId, isTaken, { compact: true });
         }
 
         html += `<td rowspan="${legCount}" style="white-space:nowrap;">
@@ -2796,13 +3032,13 @@ function buildGroupedBasketRowsHtml(trades, opts) {
 
         if (showAdminButtons) {
           const execSummaryCell = typeof window.getAdminTradeExecutionCellHtml === "function"
-            ? window.getAdminTradeExecutionCellHtml(trade.tradeNo)
-            : `<button type="button" class="oc-act-btn" style="background:#f8fafc; color:#334155; border:1px solid #cbd5e1; font-size:11px; padding:4px 8px; border-radius:6px; font-weight:600; cursor:pointer;" onclick="if(typeof openAdminTradeExecutionBreakdownModal==='function') openAdminTradeExecutionBreakdownModal('${trade.tradeNo}')">👥 View Traders</button>`;
+            ? window.getAdminTradeExecutionCellHtml(commonId)
+            : `<button type="button" class="oc-act-btn" style="background:#f8fafc; color:#334155; border:1px solid #cbd5e1; font-size:11px; padding:4px 8px; border-radius:6px; font-weight:600; cursor:pointer;" onclick="if(typeof openAdminTradeExecutionBreakdownModal==='function') openAdminTradeExecutionBreakdownModal('${safeCommonId}')">👥 View Traders</button>`;
           html += `<td rowspan="${legCount}" style="white-space:nowrap;">${execSummaryCell}</td>`;
           html += `<td rowspan="${legCount}" style="white-space:nowrap;">
             <div style="display:flex; flex-direction:column; gap:5px; align-items:center; justify-content:center;">
-              <button type="button" class="oc-act-btn" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="openEditBasketTradeModal(${trade.tradeNo})" title="Edit Full Trade Details">✏️ Edit</button>
-              <button type="button" class="oc-act-btn" style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="deleteMultiStrikeTrade(${trade.tradeNo})" title="Delete Trade Permanently">🗑️ Delete</button>
+              <button type="button" class="oc-act-btn" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="openEditBasketTradeModal('${safeCommonId}')" title="Edit Full Trade Details">✏️ Edit</button>
+              <button type="button" class="oc-act-btn" style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="deleteMultiStrikeTrade('${safeCommonId}')" title="Delete Trade Permanently">🗑️ Delete</button>
             </div>
           </td>`;
         }
@@ -2829,15 +3065,20 @@ function renderMultiStrikeTradeHistoryTable() {
       isSubscriber: isFrontendSubscriber,
       showAdminButtons: false,
       priceField: "ltp",
-      emptyColspan: 15
+      emptyColspan: 14
     });
   }
   if (adminTbody || adminOverviewTbody) {
-    const adminHtml = buildGroupedBasketRowsHtml(trades, {
+    const query = (document.getElementById("adminTradeIdSearchInput")?.value || "").trim().toUpperCase();
+    const adminFiltered = query
+      ? trades.filter(t => getCommonTradeId(t).includes(query) || String(t.strategy || "").toUpperCase().includes(query) || String(t.index || "").toUpperCase().includes(query))
+      : trades;
+    const adminHtml = buildGroupedBasketRowsHtml(adminFiltered, {
       isSubscriber: true,
       showAdminButtons: true,
       priceField: "ltp",
-      emptyColspan: 17
+      emptyColspan: 16,
+      emptyMessage: query ? `No trade matching "${escapePlanHtml(query)}".` : "No trades available."
     });
     if (adminTbody) adminTbody.innerHTML = adminHtml;
     if (adminOverviewTbody) adminOverviewTbody.innerHTML = adminHtml;
@@ -2860,12 +3101,13 @@ function getISTNowParts() {
   };
 }
 
-function exitMultiStrikeTrade(tradeNo) {
+function exitMultiStrikeTrade(tradeKeyOrNo) {
   const trades = getMultiStrikeTrades();
-  const trade = trades.find(t => t.tradeNo === tradeNo);
+  const trade = findMultiStrikeTradeById(tradeKeyOrNo, trades);
   if (!trade) return;
+  const commonId = getCommonTradeId(trade);
 
-  if (confirm(`Are you sure you want to EXIT Trade #${tradeNo}? Status will be automatically marked as CLOSED and moved to Trade History & PNL Analysis.`)) {
+  if (confirm(`Are you sure you want to EXIT ${commonId}? Status will be automatically marked as CLOSED and moved to Trade History & PNL Analysis.`)) {
     const nowParts = getISTNowParts();
     trade.status = "CLOSED";
     trade.exitDateIso = nowParts.isoDate;
@@ -2883,14 +3125,15 @@ function exitMultiStrikeTrade(tradeNo) {
     renderMultiStrikeTradeHistoryTable();
     if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
     if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
-    showToast(`✓ Trade #${tradeNo} CLOSED! Moved to Trade History & updated in PNL Analysis (₹${(trade.totalProfit || 0).toLocaleString("en-IN")}).`);
+    showToast(`✓ ${commonId} CLOSED! Moved to Trade History & updated in PNL Analysis (₹${(trade.totalProfit || 0).toLocaleString("en-IN")}).`);
   }
 }
 
-function reopenMultiStrikeTrade(tradeNo) {
+function reopenMultiStrikeTrade(tradeKeyOrNo) {
   const trades = getMultiStrikeTrades();
-  const trade = trades.find(t => t.tradeNo === tradeNo);
+  const trade = findMultiStrikeTradeById(tradeKeyOrNo, trades);
   if (!trade) return;
+  const commonId = getCommonTradeId(trade);
 
   trade.status = "LIVE";
   delete trade.exitDateIso;
@@ -2908,20 +3151,21 @@ function reopenMultiStrikeTrade(tradeNo) {
   renderMultiStrikeTradeHistoryTable();
   if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
   if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
-  showToast(`⚡ Trade #${tradeNo} reopened to LIVE mode!`);
+  showToast(`⚡ ${commonId} reopened to LIVE mode!`);
 }
 
-function deleteMultiStrikeTrade(tradeNo) {
+function deleteMultiStrikeTrade(tradeKeyOrNo) {
   const trades = getMultiStrikeTrades();
-  const target = trades.find(t => t.tradeNo === tradeNo);
+  const target = findMultiStrikeTradeById(tradeKeyOrNo, trades);
   if (!target) return;
+  const commonId = getCommonTradeId(target);
 
-  const label = `Trade #${tradeNo}${target.strategy ? ` (${target.strategy})` : ""}`;
+  const label = `${commonId}${target.strategy ? ` (${target.strategy})` : ""}`;
   if (!confirm(`⚠️ Are you sure you want to permanently DELETE ${label}?\n\nThis will completely remove it from Admin Panel, Frontend Trade History, and PNL Analysis.`)) {
     return;
   }
 
-  const nextTrades = trades.filter(t => t.tradeNo !== tradeNo);
+  const nextTrades = trades.filter(t => t !== target && getCommonTradeId(t) !== commonId);
   saveMultiStrikeTrades(nextTrades);
   if (typeof syncTradesToCloudWorker === "function") {
     syncTradesToCloudWorker(nextTrades);
@@ -2938,12 +3182,13 @@ if (typeof window !== "undefined") {
 
 function exportMultiStrikeTradesCSV() {
   const trades = getMultiStrikeTrades();
-  let csv = "Sr.No,Trade No,Trade ID,Date,Index,Strategy,Expiry Date,Strikes,CE/PE,Action,Entry,LTP,Net P&L,Total Profit,Status\n";
+  let csv = "Sr.No,Trade ID,Date,Index,Strategy,Expiry Date,Strikes,CE/PE,Action,Entry,LTP,Net P&L,Total Profit,Status\n";
 
   trades.forEach(t => {
     const expStr = formatTradeExpiryDate(t.expiry);
+    const commonId = getCommonTradeId(t);
     t.legs.forEach(l => {
-      csv += `${l.srNo},${t.tradeNo},${l.tradeId},"${t.date}","${t.index}","${t.strategy}","${expStr}","${l.strike}","${l.type}","${l.action}",${l.entry},${l.ltp},${l.netPnl},${t.totalProfit},"${t.status}"\n`;
+      csv += `${l.srNo},${commonId},"${t.date}","${t.index}","${t.strategy}","${expStr}","${l.strike}","${l.type}","${l.action}",${l.entry},${l.ltp},${l.netPnl},${t.totalProfit},"${t.status}"\n`;
     });
   });
 
@@ -3498,11 +3743,13 @@ function getNormalizedPnlTrades() {
       const rawProfit = typeof t.totalProfit === "number"
         ? t.totalProfit
         : (Array.isArray(t.legs) ? t.legs.reduce((sum, l) => sum + (Number(l.netPnl) || 0), 0) : 0);
+      const commonId = getCommonTradeId(t);
       return {
+        tradeId: commonId,
         tradeNo: t.tradeNo,
         isoDate,
         rawDate: t.date || isoDate,
-        tradeLabel: `Trade #${t.tradeNo}`,
+        tradeLabel: commonId,
         symbol: t.index || "NIFTY",
         strategy: t.strategy || "3-Strike Basket",
         status,
@@ -3513,9 +3760,11 @@ function getNormalizedPnlTrades() {
 }
 
 function resetTradeHistoryFilters() {
+  const idEl = document.getElementById("thSearchTradeId");
   const dateEl = document.getElementById("thFilterDate");
   const outEl = document.getElementById("thFilterOutcome");
   const sortEl = document.getElementById("thSortBy");
+  if (idEl) idEl.value = "";
   if (dateEl) dateEl.value = "";
   if (outEl) outEl.value = "all";
   if (sortEl) sortEl.value = "date_desc";
@@ -3587,8 +3836,8 @@ function renderFrontendTradeHistoryPage() {
   styleScopePillButtons("thScopeMyBtn", "thScopeOverallBtn", thScope);
   const thHeading = document.getElementById("thSummaryHeading");
   const thMyBtnEl = document.getElementById("thScopeMyBtn");
-  const myTakenClosedCount = closedTrades.filter(t => executedMap[String(t.tradeNo)] === true).length;
-  const myTakenLiveCount = liveTrades.filter(t => executedMap[String(t.tradeNo)] === true).length;
+  const myTakenClosedCount = closedTrades.filter(t => isTradeExecutedInMap(executedMap, t)).length;
+  const myTakenLiveCount = liveTrades.filter(t => isTradeExecutedInMap(executedMap, t)).length;
   const myTakenCount = myTakenClosedCount + myTakenLiveCount;
   if (thMyBtnEl) {
     thMyBtnEl.textContent = ctx.isLoggedIn
@@ -3596,25 +3845,32 @@ function renderFrontendTradeHistoryPage() {
       : "👤 My Executed Trades Only";
   }
 
+  const filterTradeId = (document.getElementById("thSearchTradeId")?.value || "").trim().toUpperCase();
+  const visibleLiveTrades = filterTradeId
+    ? liveTrades.filter(t => getCommonTradeId(t).includes(filterTradeId) || String(t.strategy || "").toUpperCase().includes(filterTradeId))
+    : liveTrades;
+
   if (liveBadge) {
     liveBadge.textContent = `${liveTrades.length} Active Trade${liveTrades.length === 1 ? "" : "s"}`;
   }
   if (liveBody) {
-    liveBody.innerHTML = buildGroupedBasketRowsHtml(liveTrades, {
+    liveBody.innerHTML = buildGroupedBasketRowsHtml(visibleLiveTrades, {
       isSubscriber,
       showAdminButtons: false,
       showNewOnFirst: true,
       showExecutionToggle: ctx.isLoggedIn,
       executedMap,
       priceField: "ltp",
-      emptyColspan: 15,
-      emptyMessage: "No active LIVE trade right now &mdash; any new trade published from Admin Panel will appear here automatically."
+      emptyColspan: 14,
+      emptyMessage: filterTradeId
+        ? `No active LIVE trade matching "${escapePlanHtml(filterTradeId)}".`
+        : "No active LIVE trade right now &mdash; any new trade published from Admin Panel will appear here automatically."
     });
   }
 
   // 2. Compute A. Trade Summary from either My Taken Trades or Overall Platform Closed Trades
   const scopedClosedTrades = (ctx.isLoggedIn && thScope === "my")
-    ? closedTrades.filter(t => executedMap[String(t.tradeNo)] === true)
+    ? closedTrades.filter(t => isTradeExecutedInMap(executedMap, t))
     : closedTrades;
   if (thHeading) {
     thHeading.textContent = (ctx.isLoggedIn && thScope === "my")
@@ -3672,6 +3928,12 @@ function renderFrontendTradeHistoryPage() {
       return item.closeIso === filterDate || entryIso === filterDate;
     });
   }
+  if (filterTradeId) {
+    filtered = filtered.filter(item => {
+      const cid = getCommonTradeId(item.raw);
+      return cid.includes(filterTradeId) || String(item.raw.strategy || "").toUpperCase().includes(filterTradeId);
+    });
+  }
   if (filterOutcome === "profit") {
     filtered = filtered.filter(item => item.pnl > 0);
   } else if (filterOutcome === "loss") {
@@ -3690,7 +3952,7 @@ function renderFrontendTradeHistoryPage() {
     ? `You haven't marked any Closed trade as Executed yet (My Closed P&amp;L is ₹0). <button type="button" class="btn-select-plan" style="width:auto; display:inline-block; padding:4px 12px; font-size:12px; margin-left:6px;" onclick="setTradeHistoryScope('overall')">Mark Trades Executed / Not</button>`
     : (closedTrades.length === 0
         ? "No closed trades yet &mdash; once Admin closes a LIVE trade, it moves here automatically."
-        : "No closed trades match your selected Date / Profit-Loss filter.");
+        : "No closed trades match your selected Trade ID / Date / Profit-Loss filter.");
 
   histBody.innerHTML = buildGroupedBasketRowsHtml(orderedClosed, {
     isSubscriber: true,
@@ -3699,7 +3961,7 @@ function renderFrontendTradeHistoryPage() {
     showExecutionToggle: true,
     executedMap,
     priceField: "exitPrice",
-    emptyColspan: 15,
+    emptyColspan: 14,
     emptyMessage: emptyHistoryMsg
   });
 }
@@ -3885,10 +4147,10 @@ function renderPnlAnalysisPage() {
     .filter(t => (t.status === "LIVE" || t.status === "OPEN") && t.isoDate >= bounds.startIso && t.isoDate <= bounds.endIso)
     .sort((a, b) => (b.tradeNo || 0) - (a.tradeNo || 0));
 
-  const executedClosedInRange = allClosedInRange.filter(t => executedMap[String(t.tradeNo)] === true);
-  const notExecutedClosedInRange = allClosedInRange.filter(t => executedMap[String(t.tradeNo)] !== true);
-  const executedLiveInRange = allLiveInRange.filter(t => executedMap[String(t.tradeNo)] === true);
-  const notExecutedLiveInRange = allLiveInRange.filter(t => executedMap[String(t.tradeNo)] !== true);
+  const executedClosedInRange = allClosedInRange.filter(t => isTradeExecutedInMap(executedMap, t));
+  const notExecutedClosedInRange = allClosedInRange.filter(t => !isTradeExecutedInMap(executedMap, t));
+  const executedLiveInRange = allLiveInRange.filter(t => isTradeExecutedInMap(executedMap, t));
+  const notExecutedLiveInRange = allLiveInRange.filter(t => !isTradeExecutedInMap(executedMap, t));
 
   const sumPnl = list => list.reduce((sum, t) => sum + t.pnl, 0);
   const overallClosedNet = sumPnl(allClosedInRange);
@@ -4106,7 +4368,7 @@ function renderPnlAnalysisPage() {
   const countBadge = document.getElementById("pnlTableCountBadge");
   const combinedInRange = [...allLiveInRange, ...allClosedInRange];
   const filteredBreakdown = combinedInRange.filter(t => {
-    const isTaken = executedMap[String(t.tradeNo)] === true;
+    const isTaken = isTradeExecutedInMap(executedMap, t);
     if (pnlBreakdownExecFilter === "executed") return isTaken;
     if (pnlBreakdownExecFilter === "not_executed") return !isTaken;
     return true;
@@ -4151,9 +4413,10 @@ function renderPnlAnalysisPage() {
         const statusCls = isLiveRow
           ? "background:#dcfce7; color:#166534;"
           : "background:#f1f5f9; color:#475569;";
-        const isTaken = executedMap[String(t.tradeNo)] === true;
+        const isTaken = isTradeExecutedInMap(executedMap, t);
+        const cid = escapePlanHtml(t.tradeId || t.tradeLabel);
         const takenCellBtn = (!isLiveRow || accessCtx.isPremium)
-          ? buildTradeExecutionToggleHtml(t.tradeNo, isTaken, { compact: false })
+          ? buildTradeExecutionToggleHtml(t.tradeId || t.tradeNo, isTaken, { compact: false })
           : `<span style="color:#b45309; font-size:11px; font-weight:600; cursor:pointer;" onclick="handleLockedFeatureClick()">🔒 Unlock to Mark</span>`;
         const scopeBadgeHtml = isTaken
           ? `<span style="display:inline-block; background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:6px; padding:3px 8px; font-size:11px; font-weight:700;">✅ In My Executed P&amp;L</span>`
@@ -4165,7 +4428,7 @@ function renderPnlAnalysisPage() {
         return `
           <tr style="background:${rowBg};">
             <td><strong>${t.isoDate}</strong></td>
-            <td>${t.tradeLabel}</td>
+            <td><button type="button" class="trade-id-chip" onclick="openTradeDetailByIdModal('${cid}')" title="View Full Basket Details (${cid})">${cid}</button></td>
             <td><strong>${t.symbol}</strong></td>
             <td>${t.strategy}</td>
             <td><span style="${statusCls} padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700;">${t.status} (${isLiveRow ? "Unrealised" : "Realised"})</span></td>
