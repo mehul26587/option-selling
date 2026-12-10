@@ -912,11 +912,9 @@ async function checkWorkerAuthSupport() {
     }
     if (data && data.tradesSyncEnabled === true) {
       _workerTradesSyncEnabled = true;
-      syncPublishedTradesFromCloud();
     }
     if (data && data.plansSyncEnabled === true) {
       _workerPlansSyncEnabled = true;
-      syncPlansFromCloud();
     }
     if (data && data.userTradesSyncEnabled === true) {
       _workerUserTradesSyncEnabled = true;

@@ -1820,7 +1820,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (typeof renderMultiStrikeTradeHistoryTable === "function") {
     renderMultiStrikeTradeHistoryTable();
   }
-  forcePullAllAdminCloudData(false);
+  setTimeout(() => forcePullAllAdminCloudData(false), 350);
 
   if (typeof window !== "undefined") {
     const onAdminFocusSync = () => forcePullAllAdminCloudData(false);
@@ -1830,7 +1830,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!document.hidden) onAdminFocusSync();
       });
     }
-    setInterval(() => forcePullAllAdminCloudData(false), 6000);
+    setInterval(() => forcePullAllAdminCloudData(false), 8000);
   }
 });
 
@@ -3007,19 +3007,24 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
     }
 
     if (cloudUsersPayload.length === 0) {
-      const uniqueEmails = Array.from(new Set(localUsers.map(u => String((u && u.email) || "").trim().toLowerCase()).filter(e => e.includes("@")))).slice(0, 25);
-      const fetched = await Promise.all(uniqueEmails.map(async email => {
-        try {
-          const r = await fetch(`${workerUrl}/user/trades?email=${encodeURIComponent(email)}`, { cache: "no-store" });
-          if (!r.ok) return null;
-          const j = await r.json();
-          if (j && j.status === "ok" && j.executedTrades) {
-            return { email, executedTrades: j.executedTrades, tradesUpdatedAt: Number(j.updatedAt || 0) };
-          }
-        } catch (e) {}
-        return null;
-      }));
-      cloudUsersPayload = fetched.filter(Boolean);
+      const uniqueEmails = Array.from(new Set(localUsers.map(u => String((u && u.email) || "").trim().toLowerCase()).filter(e => e.includes("@")))).slice(0, 24);
+      const fetched = [];
+      for (let i = 0; i < uniqueEmails.length; i += 3) {
+        const chunk = uniqueEmails.slice(i, i + 3);
+        const batchOut = await Promise.all(chunk.map(async email => {
+          try {
+            const r = await fetch(`${workerUrl}/user/trades?email=${encodeURIComponent(email)}&_t=${Date.now()}`, { cache: "no-store" });
+            if (!r.ok) return null;
+            const j = await r.json();
+            if (j && j.status === "ok" && j.executedTrades) {
+              return { email, executedTrades: j.executedTrades, tradesUpdatedAt: Number(j.updatedAt || 0) };
+            }
+          } catch (e) {}
+          return null;
+        }));
+        batchOut.forEach(item => { if (item) fetched.push(item); });
+      }
+      cloudUsersPayload = fetched;
     }
 
     if (cloudUsersPayload.length === 0) return;

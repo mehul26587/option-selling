@@ -470,6 +470,7 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
+    try {
 
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -1319,5 +1320,11 @@ export default {
       status: "blocked",
       error: "Read-Only Proxy: Only Upstox Analytics optionchain/marketdata and auth endpoints are allowed."
     }, 403);
+    } catch (err) {
+      return jsonResponse({
+        status: "error",
+        error: (err && err.message) || "Worker unexpected error."
+      }, 500, NO_STORE_HEADERS);
+    }
   }
 };
