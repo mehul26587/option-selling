@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <title>LiveIPO - Options Selling Management Portal</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -10,7 +13,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261209-1">
+  <link rel="stylesheet" href="style.css?v=20261210-1">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -75,6 +78,7 @@
       </div>
 
       <div class="nav-right">
+        <button type="button" id="frontendCloudSyncStamp" onclick="if(typeof refreshAllLiveCloudData==='function') refreshAllLiveCloudData(true)" title="Click to fetch latest updates from Cloud server" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; border-radius:999px; padding:5px 10px; font-size:11px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:5px; white-space:nowrap;">🔄 Cloud Live</button>
         <div class="live-badge">
           <span class="pulse-dot"></span>
           <span>MARKET LIVE</span>
@@ -801,7 +805,7 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261209-1"></script>
-  <script src="script.js?v=20261209-1"></script>
+  <script src="option-chain-engine.js?v=20261210-1"></script>
+  <script src="script.js?v=20261210-1"></script>
 </body>
 </html>

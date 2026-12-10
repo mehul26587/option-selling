@@ -243,12 +243,18 @@ const GOOGLE_CLIENT_ID = "207372613533-2lvj2glt01tn79f5tnd38kcc6d74h2ch.apps.goo
 const APPLE_CLIENT_ID = ""; // Optional: Add Apple Developer Services ID (e.g. "in.liveipo.web") for 1-click Apple OAuth popup
 const AUTH_WORKER_URL = "https://optionselling.mehul26587.workers.dev";
 let currentAuthMode = "login";
-let _workerAuthEnabled = false;
-let _workerPaymentSyncEnabled = false;
-let _workerSubscriptionSyncEnabled = false;
-let _workerTradesSyncEnabled = false;
-let _workerPlansSyncEnabled = false;
-let _workerUserTradesSyncEnabled = false;
+let _workerAuthEnabled = true;
+let _workerPaymentSyncEnabled = true;
+let _workerSubscriptionSyncEnabled = true;
+let _workerTradesSyncEnabled = true;
+let _workerPlansSyncEnabled = true;
+let _workerUserTradesSyncEnabled = true;
+let _cloudTradesWriteLockUntil = 0;
+let _cloudPlansWriteLockUntil = 0;
+let _cloudStrategyWriteLockUntil = 0;
+let _cloudUserTradesInFlight = 0;
+let _cloudBundlePullInFlight = null;
+let _lastCloudSyncLabel = "";
 let _pnlScopePreference = "my"; // "my" (only trades marked Taken) or "overall" (all Admin common trades)
 let _tradeHistoryScopePreference = "overall"; // "overall" (shows all + Taken button) or "my" (only Taken)
 let uploadedPaymentScreenshotDataUrl = "";
@@ -981,6 +987,7 @@ function setTradeHistoryScope(mode) {
 
 async function syncUserTradeExecutionToCloud(email, tradeNo, taken, fullMap, metaOpt) {
   if (!_workerUserTradesSyncEnabled || !email) return;
+  _cloudUserTradesInFlight += 1;
   try {
     const cleanEmail = String(email).trim().toLowerCase();
     const res = await fetch(`${AUTH_WORKER_URL}/user/trades/update`, {
@@ -1001,32 +1008,38 @@ async function syncUserTradeExecutionToCloud(email, tradeNo, taken, fullMap, met
         localStorage.setItem(`liveipo_user_${cleanEmail}_trades_updated_at`, String(json.updatedAt));
       }
     }
-  } catch (e) {}
+  } catch (e) {} finally {
+    _cloudUserTradesInFlight = Math.max(0, _cloudUserTradesInFlight - 1);
+  }
 }
 
 async function syncUserExecutedTradesFromCloud() {
   const user = getCurrentUser();
-  if (!user || !user.email || !_workerUserTradesSyncEnabled) return;
+  if (!user || !user.email || !_workerUserTradesSyncEnabled || _cloudUserTradesInFlight > 0) return;
   try {
     const cleanEmail = String(user.email).trim().toLowerCase();
-    const res = await fetch(`${AUTH_WORKER_URL}/user/trades?email=${encodeURIComponent(cleanEmail)}`, { cache: "no-store" });
+    const res = await fetch(`${AUTH_WORKER_URL}/user/trades?email=${encodeURIComponent(cleanEmail)}&_t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return;
     const json = await res.json();
     if (!json || json.status !== "ok" || !json.executedTrades || typeof json.executedTrades !== "object") return;
+    if (_cloudUserTradesInFlight > 0) return;
 
     const cloudTs = Number(json.updatedAt || 0);
     const localTsKey = `liveipo_user_${cleanEmail}_trades_updated_at`;
     const localTs = Number(localStorage.getItem(localTsKey) || 0);
-    if (localTs > cloudTs) return;
+    const cloudHasKeys = Object.keys(json.executedTrades).length > 0;
+    if (cloudTs === 0 && !cloudHasKeys && localTs === 0) return;
 
     const userData = getUserIsolatedData(cleanEmail);
     const prevRaw = JSON.stringify(userData.executedTrades || {});
     const nextRaw = JSON.stringify(json.executedTrades);
-    if (prevRaw !== nextRaw && (cloudTs > 0 || localTs === 0)) {
+    if (prevRaw !== nextRaw) {
       userData.executedTrades = json.executedTrades;
       saveUserIsolatedData(cleanEmail, userData);
       if (cloudTs > 0) localStorage.setItem(localTsKey, String(cloudTs));
       loadDashboardData();
+    } else if (cloudTs > 0 && cloudTs !== localTs) {
+      localStorage.setItem(localTsKey, String(cloudTs));
     }
   } catch (e) {}
 }
@@ -1050,7 +1063,6 @@ function setUserTradeExecution(tradeNo, executedFlag) {
   } else {
     delete userData.executedTrades[tKey];
   }
-  localStorage.setItem(`liveipo_user_${cleanEmail}_trades_updated_at`, String(Date.now()));
   saveUserIsolatedData(cleanEmail, userData);
   syncUserTradeExecutionToCloud(cleanEmail, tKey, nextTaken, userData.executedTrades, {
     name: user.name || "",
@@ -1108,7 +1120,7 @@ async function syncUserSubscriptionFromCloud() {
   try {
     const email = String(user.email).trim().toLowerCase();
     if (isLifetimeOwnerEmail(email)) return;
-    const res = await fetch(`${AUTH_WORKER_URL}/subscription/status?email=${encodeURIComponent(email)}`, { cache: "no-store" });
+    const res = await fetch(`${AUTH_WORKER_URL}/subscription/status?email=${encodeURIComponent(email)}&_t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return;
     const json = await res.json();
     if (!json || json.status !== "ok" || !json.subscription) return;
@@ -1120,6 +1132,7 @@ async function syncUserSubscriptionFromCloud() {
         !userData.subscriptionVerified ||
         userData.expiryDate !== sub.expiryDate ||
         userData.plan !== sub.plan ||
+        userData.planId !== sub.planId ||
         userData.status !== sub.status;
       if (changed) {
         userData.subscriptionVerified = true;
@@ -1133,6 +1146,15 @@ async function syncUserSubscriptionFromCloud() {
         renderAuthUI();
         loadDashboardData();
       }
+    } else if (sub.mode === "FREE_USER" && userData.subscriptionVerified && !userData.payments.some(p => String(p.status || "").toUpperCase() === "PAID")) {
+      userData.subscriptionVerified = false;
+      userData.plan = "Free Plan";
+      userData.planId = "free";
+      userData.expiryDate = "";
+      userData.status = "FREE";
+      saveUserIsolatedData(email, userData);
+      renderAuthUI();
+      loadDashboardData();
     }
   } catch (e) {}
 }
@@ -1189,57 +1211,151 @@ function mergeCloudPublishedTrades(localTrades, cloudTrades) {
   });
 }
 
+function applyCloudTradesSnapshot(cloudTrades, tradesInitialized) {
+  if (!Array.isArray(cloudTrades)) return false;
+  if (Date.now() < _cloudTradesWriteLockUntil) return false;
+  if (!tradesInitialized && cloudTrades.length === 0) return false;
+
+  const currentRaw = localStorage.getItem("liveipo_multistrike_trades") || "";
+  let localTrades = [];
+  try {
+    if (currentRaw) localTrades = JSON.parse(currentRaw) || [];
+  } catch (_) {}
+
+  const mergedTrades = mergeCloudPublishedTrades(localTrades, cloudTrades);
+  const nextRaw = JSON.stringify(mergedTrades);
+  if (currentRaw !== nextRaw) {
+    localStorage.setItem("liveipo_multistrike_trades", nextRaw);
+    if (window.OCEngine && typeof window.OCEngine.syncLiveTradeChains === "function") {
+      window.OCEngine.syncLiveTradeChains();
+    }
+    if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
+    if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
+    if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+    if (typeof loadDashboardData === "function" && document.getElementById("dashClosedPnlVal")) loadDashboardData();
+    return true;
+  }
+  return false;
+}
+
+function applyCloudPlansAndUpiSnapshot(plans, upiConfig, plansUpdatedAt) {
+  if (Date.now() < _cloudPlansWriteLockUntil) return false;
+  let anyChanged = false;
+  if (plans && typeof plans === "object" && !Array.isArray(plans) && Object.keys(plans).length > 0) {
+    const localRaw = localStorage.getItem("liveipo_plans_config");
+    const nextRaw = JSON.stringify(plans);
+    if (localRaw !== nextRaw) {
+      localStorage.setItem("liveipo_plans_config", nextRaw);
+      if (plansUpdatedAt > 0) localStorage.setItem("liveipo_plans_config_updated_at", String(plansUpdatedAt));
+      anyChanged = true;
+    }
+  }
+  if (upiConfig && typeof upiConfig === "object" && upiConfig.upiId) {
+    const cleanUpi = {
+      upiId: String(upiConfig.upiId).trim(),
+      payeeName: String(upiConfig.payeeName || "LiveIPO Option Selling").trim()
+    };
+    const localUpiRaw = localStorage.getItem("liveipo_upi_config");
+    const nextUpiRaw = JSON.stringify(cleanUpi);
+    if (localUpiRaw !== nextUpiRaw) {
+      localStorage.setItem("liveipo_upi_config", nextUpiRaw);
+      anyChanged = true;
+    }
+  }
+  if (anyChanged) {
+    syncFrontendPlanCards();
+    if (typeof loadAdminUpiAndPlans === "function") loadAdminUpiAndPlans();
+    if (typeof renderSubscriptionTab === "function") {
+      const user = getCurrentUser();
+      renderSubscriptionTab(user ? getUserIsolatedData(user.email) : { plan: "Free", trades: [], payments: [] });
+    }
+  }
+  return anyChanged;
+}
+
+function applyCloudStrategySnapshot(strategies, sharedTrades) {
+  if (Date.now() < _cloudStrategyWriteLockUntil) return false;
+  let changed = false;
+  if (Array.isArray(strategies) && strategies.length > 0) {
+    const prevRaw = localStorage.getItem("liveipo_multileg_strategies") || "";
+    const nextRaw = JSON.stringify(strategies);
+    if (prevRaw !== nextRaw) {
+      localStorage.setItem("liveipo_multileg_strategies", nextRaw);
+      if (typeof loadMultiLegStrategyAdmin === "function") loadMultiLegStrategyAdmin();
+      if (typeof renderSensibullInterface === "function") {
+        renderSensibullInterface("sensibullDashboardContainer");
+        renderSensibullInterface("sensibullTradeHistoryContainer");
+      }
+      changed = true;
+    }
+  }
+  if (Array.isArray(sharedTrades)) {
+    const prevShared = localStorage.getItem("liveipo_shared_trades") || "";
+    const nextShared = JSON.stringify(sharedTrades);
+    if (prevShared !== nextShared) {
+      localStorage.setItem("liveipo_shared_trades", nextShared);
+      if (typeof renderTradeTable === "function") renderTradeTable(sharedTrades);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+async function pullCloudStateBundle(forceToast) {
+  if (_cloudBundlePullInFlight && !forceToast) return _cloudBundlePullInFlight;
+  const reqPromise = (async () => {
+    try {
+      const res = await fetch(`${AUTH_WORKER_URL}/state/pull?_t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) {
+        // Backward compatibility if Worker lacks /state/pull
+        await Promise.all([syncPublishedTradesFromCloud(), syncPlansFromCloud()]);
+        return false;
+      }
+      const json = await res.json();
+      if (!json || json.status !== "ok") return false;
+
+      applyCloudTradesSnapshot(json.trades, Boolean(json.tradesInitialized));
+      applyCloudPlansAndUpiSnapshot(json.plans, json.upiConfig, Number(json.plansUpdatedAt || 0));
+      applyCloudStrategySnapshot(json.strategies, json.sharedTrades);
+
+      const nowStr = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      _lastCloudSyncLabel = nowStr;
+      const pill = document.getElementById("frontendCloudSyncStamp");
+      if (pill) pill.textContent = `☁️ Cloud Synced ${nowStr}`;
+
+      if (forceToast && typeof showToast === "function") {
+        showToast("✓ Latest cloud data synced across devices!");
+      }
+      return true;
+    } catch (e) {
+      return false;
+    } finally {
+      _cloudBundlePullInFlight = null;
+    }
+  })();
+  _cloudBundlePullInFlight = reqPromise;
+  return reqPromise;
+}
+
 async function syncPublishedTradesFromCloud() {
   if (!_workerTradesSyncEnabled) return;
   try {
-    const res = await fetch(`${AUTH_WORKER_URL}/trades/list`, { cache: "no-store" });
+    const res = await fetch(`${AUTH_WORKER_URL}/trades/list?_t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return;
     const json = await res.json();
-    if (!json || json.status !== "ok" || !Array.isArray(json.trades) || json.trades.length === 0) return;
-
-    const currentRaw = localStorage.getItem("liveipo_multistrike_trades") || "";
-    let localTrades = [];
-    try {
-      if (currentRaw) localTrades = JSON.parse(currentRaw) || [];
-    } catch (_) {}
-
-    const mergedTrades = mergeCloudPublishedTrades(localTrades, json.trades);
-    const nextRaw = JSON.stringify(mergedTrades);
-    if (currentRaw !== nextRaw) {
-      localStorage.setItem("liveipo_multistrike_trades", nextRaw);
-      if (window.OCEngine && typeof window.OCEngine.syncLiveTradeChains === "function") {
-        window.OCEngine.syncLiveTradeChains();
-      }
-      if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
-      if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
-      if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
-    }
+    if (!json || json.status !== "ok" || !Array.isArray(json.trades)) return;
+    applyCloudTradesSnapshot(json.trades, json.initialized !== undefined ? Boolean(json.initialized) : json.trades.length > 0);
   } catch (e) {}
 }
 
 async function syncPlansFromCloud() {
   if (!_workerPlansSyncEnabled) return;
   try {
-    const res = await fetch(`${AUTH_WORKER_URL}/plans/list`, { cache: "no-store" });
+    const res = await fetch(`${AUTH_WORKER_URL}/plans/list?_t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return;
     const json = await res.json();
-    if (!json || json.status !== "ok" || !json.plans || typeof json.plans !== "object") return;
-
-    const cloudTs = Number(json.updatedAt || 0);
-    const localRaw = localStorage.getItem("liveipo_plans_config");
-    const localTs = Number(localStorage.getItem("liveipo_plans_config_updated_at") || 0);
-    if (localRaw && localTs > cloudTs) return;
-
-    const nextRaw = JSON.stringify(json.plans);
-    if (localRaw !== nextRaw) {
-      localStorage.setItem("liveipo_plans_config", nextRaw);
-      if (cloudTs > 0) localStorage.setItem("liveipo_plans_config_updated_at", String(cloudTs));
-      syncFrontendPlanCards();
-      if (typeof renderSubscriptionTab === "function") {
-        const user = getCurrentUser();
-        renderSubscriptionTab(user ? getUserIsolatedData(user.email) : { plan: "Free", trades: [], payments: [] });
-      }
-    }
+    if (!json || json.status !== "ok") return;
+    applyCloudPlansAndUpiSnapshot(json.plans, json.upiConfig, Number(json.updatedAt || 0));
   } catch (e) {}
 }
 
@@ -1247,7 +1363,7 @@ async function syncUserPaymentsFromCloud() {
   const user = getCurrentUser();
   if (!user || !user.email || !_workerPaymentSyncEnabled) return;
   try {
-    const res = await fetch(`${AUTH_WORKER_URL}/payments/my?email=${encodeURIComponent(user.email)}`, { cache: "no-store" });
+    const res = await fetch(`${AUTH_WORKER_URL}/payments/my?email=${encodeURIComponent(user.email)}&_t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return;
     const json = await res.json();
     if (!json || json.status !== "ok" || !Array.isArray(json.payments)) return;
@@ -4701,6 +4817,7 @@ document.addEventListener("DOMContentLoaded", () => {
   populateExpiryDropdown(currentOcSymbol);
   fetchNSEOptionChain();
   startRealtimeOptionChainTicks();
+  pullCloudStateBundle(false);
   checkWorkerAuthSupport();
 
   const appleBtn = document.getElementById("officialAppleOAuthBtn");
@@ -4710,6 +4827,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
   ensureGoogleGsiInitialized();
 });
+
+async function refreshAllLiveCloudData(forceToast) {
+  await pullCloudStateBundle(Boolean(forceToast));
+  const user = getCurrentUser();
+  if (user && user.email) {
+    await Promise.all([
+      syncUserPaymentsFromCloud(),
+      syncUserSubscriptionFromCloud(),
+      syncUserExecutedTradesFromCloud()
+    ]);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.pullCloudStateBundle = pullCloudStateBundle;
+  window.refreshAllLiveCloudData = refreshAllLiveCloudData;
+  window.syncPublishedTradesFromCloud = syncPublishedTradesFromCloud;
+  window.syncPlansFromCloud = syncPlansFromCloud;
+  window.syncUserSubscriptionFromCloud = syncUserSubscriptionFromCloud;
+  window.syncUserExecutedTradesFromCloud = syncUserExecutedTradesFromCloud;
+
+  let _lastFocusCloudSyncMs = 0;
+  const onForegroundCloudSync = () => {
+    const now = Date.now();
+    if (now - _lastFocusCloudSyncMs < 2000) return;
+    _lastFocusCloudSyncMs = now;
+    refreshAllLiveCloudData(false);
+  };
+  window.addEventListener("focus", onForegroundCloudSync);
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) onForegroundCloudSync();
+    });
+  }
+}
 
 window.addEventListener("load", ensureGoogleGsiInitialized);
 
@@ -4802,19 +4954,14 @@ function syncLiveMultiStrikeTrades() {
 }
 
 setInterval(() => {
-  if (_workerTradesSyncEnabled) {
-    syncPublishedTradesFromCloud();
-  }
-  if (_workerPlansSyncEnabled) {
-    syncPlansFromCloud();
-  }
+  pullCloudStateBundle(false);
   const user = getCurrentUser();
   if (user && user.email) {
     if (_workerPaymentSyncEnabled) syncUserPaymentsFromCloud();
     if (_workerSubscriptionSyncEnabled) syncUserSubscriptionFromCloud();
     if (_workerUserTradesSyncEnabled) syncUserExecutedTradesFromCloud();
   }
-}, 8000);
+}, 5000);
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (ev) => {

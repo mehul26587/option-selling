@@ -479,6 +479,9 @@ function handleAddTradeSubmit(e) {
 
   trades.unshift(newTrade);
   localStorage.setItem("liveipo_shared_trades", JSON.stringify(trades));
+  if (typeof syncStrategyWorkspaceToCloudWorker === "function") {
+    syncStrategyWorkspaceToCloudWorker({ sharedTrades: trades });
+  }
 
   closeAddTradeModal();
   refreshAdminDashboard();
@@ -527,6 +530,9 @@ function submitCloseTrade() {
     trades[idx].status = exitPrice <= tradeToClose.targetPrice ? "TARGET HIT" : (exitPrice >= tradeToClose.stopLoss ? "SL HIT" : "CLOSED");
 
     localStorage.setItem("liveipo_shared_trades", JSON.stringify(trades));
+    if (typeof syncStrategyWorkspaceToCloudWorker === "function") {
+      syncStrategyWorkspaceToCloudWorker({ sharedTrades: trades });
+    }
   }
 
   closeCloseTradeModal();
@@ -539,6 +545,9 @@ function deleteTrade(tradeId) {
   let trades = getAdminTrades();
   trades = trades.filter(t => t.id !== tradeId);
   localStorage.setItem("liveipo_shared_trades", JSON.stringify(trades));
+  if (typeof syncStrategyWorkspaceToCloudWorker === "function") {
+    syncStrategyWorkspaceToCloudWorker({ sharedTrades: trades });
+  }
   refreshAdminDashboard();
 }
 
@@ -601,6 +610,9 @@ function parseAndImportCSV(csvText) {
   }
 
   localStorage.setItem("liveipo_shared_trades", JSON.stringify(trades));
+  if (typeof syncStrategyWorkspaceToCloudWorker === "function") {
+    syncStrategyWorkspaceToCloudWorker({ sharedTrades: trades });
+  }
   closeBulkCsvModal();
   refreshAdminDashboard();
   alert(`✓ Successfully imported ${importedCount} trades from CSV!`);
@@ -774,15 +786,14 @@ function loadAdminUpiAndPlans() {
   }).join("");
 }
 
-function persistAdminPlansConfig(updatedPlans) {
+function persistAdminPlansConfig(updatedPlans, upiConfigOpt) {
   localStorage.setItem("liveipo_plans_config", JSON.stringify(updatedPlans));
-  localStorage.setItem("liveipo_plans_config_updated_at", String(Date.now()));
   loadAdminUpiAndPlans();
   if (typeof syncFrontendPlanCards === "function") {
     syncFrontendPlanCards();
   }
   if (typeof syncPlansToCloudWorker === "function") {
-    syncPlansToCloudWorker(updatedPlans);
+    syncPlansToCloudWorker(updatedPlans, upiConfigOpt || getAdminUpiConfig());
   }
 }
 
@@ -798,7 +809,8 @@ function saveAdminUpiAndPlans() {
     return;
   }
 
-  localStorage.setItem("liveipo_upi_config", JSON.stringify({ upiId, payeeName: payeeName || "LiveIPO Option Selling" }));
+  const cleanUpiCfg = { upiId, payeeName: payeeName || "LiveIPO Option Selling" };
+  localStorage.setItem("liveipo_upi_config", JSON.stringify(cleanUpiCfg));
 
   const currentPlans = getAdminPlansConfig();
   const updatedPlans = {};
@@ -826,8 +838,8 @@ function saveAdminUpiAndPlans() {
     };
   });
 
-  persistAdminPlansConfig(updatedPlans);
-  alert("✓ UPI ID અને Subscription Plans (કિંમત, વેલિડિટી અને કન્ટેન્ટ) સફળતાપૂર્વક સેવ થઈ ગયા છે!");
+  persistAdminPlansConfig(updatedPlans, cleanUpiCfg);
+  alert("✓ UPI ID અને Subscription Plans (કિંમત, વેલિડિટી અને કન્ટેન્ટ) ક્લાઉડ પર સેવ થઈ ગયા છે!");
 }
 
 function previewPlanUpiQr(planKey) {
@@ -1202,116 +1214,273 @@ function rejectPaymentRecord(invoiceId) {
   syncPaymentActionToCloudWorker("/payments/reject", { invoiceId });
 }
 
+let _missingCloudKeyWarnedOnce = false;
+let _lastAdminCloudFullPullMs = 0;
+
 function getWorkerCredsForPayments() {
+  const defaultUrl = (typeof AUTH_WORKER_URL !== "undefined" && AUTH_WORKER_URL) ? AUTH_WORKER_URL : "https://optionselling.mehul26587.workers.dev";
   try {
     const raw = localStorage.getItem("liveipo_upstox_config");
     const cfg = raw ? JSON.parse(raw) : {};
-    const workerUrl = (cfg.proxyUrl || (window.OCEngine && window.OCEngine.getWorkerUrl ? window.OCEngine.getWorkerUrl() : "") || "").trim().replace(/\/+$/, "");
-    const workerAdminKey = (cfg.workerAdminKey || "").trim();
+    const workerUrl = (cfg.proxyUrl || (window.OCEngine && window.OCEngine.getWorkerUrl ? window.OCEngine.getWorkerUrl() : "") || defaultUrl).trim().replace(/\/+$/, "");
+    const workerAdminKey = (cfg.workerAdminKey || localStorage.getItem("liveipo_worker_admin_key") || "").trim();
     return { workerUrl, workerAdminKey };
   } catch (e) {
-    return { workerUrl: "", workerAdminKey: "" };
+    return { workerUrl: defaultUrl, workerAdminKey: "" };
+  }
+}
+
+function saveWorkerAdminKeyEverywhere(keyVal) {
+  const cleanKey = String(keyVal || "").trim();
+  if (cleanKey) {
+    localStorage.setItem("liveipo_worker_admin_key", cleanKey);
+  }
+  try {
+    const raw = localStorage.getItem("liveipo_upstox_config");
+    const cfg = raw ? JSON.parse(raw) : {};
+    cfg.workerAdminKey = cleanKey;
+    if (!cfg.proxyUrl && window.OCEngine && typeof window.OCEngine.getWorkerUrl === "function") {
+      cfg.proxyUrl = window.OCEngine.getWorkerUrl();
+    }
+    localStorage.setItem("liveipo_upstox_config", JSON.stringify(cfg));
+    const stratInput = document.getElementById("upstoxWorkerAdminKeyInput");
+    if (stratInput && cleanKey) stratInput.value = cleanKey;
+  } catch (e) {}
+}
+
+function updateAdminCloudSyncStatusUi(verifiedOk, reasonText) {
+  if (typeof document === "undefined") return;
+  const pill = document.getElementById("adminCloudSyncPill");
+  const banner = document.getElementById("adminCloudKeyBanner");
+  const { workerAdminKey } = getWorkerCredsForPayments();
+  const hasKey = Boolean(workerAdminKey);
+  const nowStr = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+  if (pill) {
+    if (verifiedOk === true && hasKey) {
+      pill.textContent = `☁️ Cloud Sync: LIVE (${nowStr})`;
+      pill.style.background = "#dcfce7";
+      pill.style.color = "#15803d";
+      pill.style.borderColor = "#86efac";
+    } else if (!hasKey) {
+      pill.textContent = `☁️ Cloud Read-Only (${nowStr})`;
+      pill.style.background = "#fffbeb";
+      pill.style.color = "#b45309";
+      pill.style.borderColor = "#fcd34d";
+    } else if (verifiedOk === false) {
+      pill.textContent = reasonText || "⚠️ Invalid Admin Key";
+      pill.style.background = "#fee2e2";
+      pill.style.color = "#dc2626";
+      pill.style.borderColor = "#fca5a5";
+    }
+  }
+  if (banner) {
+    banner.style.display = (!hasKey || verifiedOk === false) ? "flex" : "none";
+  }
+}
+
+function notifyMissingAdminCloudKey() {
+  updateAdminCloudSyncStatusUi(false, "⚠️ Set Admin Key");
+  const banner = document.getElementById("adminCloudKeyBanner");
+  if (banner) banner.style.display = "flex";
+  if (_missingCloudKeyWarnedOnce) return;
+  _missingCloudKeyWarnedOnce = true;
+  if (typeof showToast === "function") {
+    showToast("⚠️ Cloud Admin Key આ PC પર સેટ નથી — બદલાવ બીજા PC પર મોકલવા ઉપર 'Connect Cloud Sync' કરો.");
+  }
+}
+
+async function connectAdminCloudKeyFromHeader() {
+  const inp = document.getElementById("adminHeaderCloudKeyInput");
+  const rawKey = inp ? inp.value.trim() : "";
+  if (!rawKey) {
+    alert("⚠️ કૃપા કરીને તમારી Cloudflare Worker Admin Key (ADMIN_UPDATE_KEY) દાખલ કરો.");
+    if (inp) inp.focus();
+    return;
+  }
+  const { workerUrl } = getWorkerCredsForPayments();
+  if (!workerUrl) return;
+  try {
+    const res = await fetch(`${workerUrl}/admin/verify?_t=${Date.now()}`, {
+      headers: { "x-admin-key": rawKey },
+      cache: "no-store"
+    });
+    if (!res.ok) {
+      updateAdminCloudSyncStatusUi(false, "⚠️ Invalid Admin Key");
+      alert("❌ આપેલી Worker Admin Key ખોટી છે — Cloudflare Worker ની ADMIN_UPDATE_KEY સાથે મેચ થતી નથી.");
+      return;
+    }
+    saveWorkerAdminKeyEverywhere(rawKey);
+    _missingCloudKeyWarnedOnce = false;
+    updateAdminCloudSyncStatusUi(true);
+    await forcePullAllAdminCloudData(true);
+    alert("✓ Cloud Write Sync જોડાઈ ગયું! હવે આ PC પરથી કરેલા દરેક બદલાવ બધા PC અને વેબસાઈટ પર તરત દેખાશે.");
+  } catch (err) {
+    alert(`❌ Cloud Verify Error: ${err.message}`);
   }
 }
 
 async function syncPaymentActionToCloudWorker(endpoint, payload) {
   const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
-  if (!workerUrl || !workerAdminKey) return;
+  if (!workerUrl) return;
+  if (!workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    return;
+  }
   try {
-    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
-    const stJson = await stRes.json();
-    if (!stJson || stJson.paymentSyncEnabled !== true) return;
-    await fetch(`${workerUrl}${endpoint}`, {
+    const res = await fetch(`${workerUrl}${endpoint}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
       body: JSON.stringify(payload)
     });
+    if (res.status === 401 || res.status === 403) {
+      updateAdminCloudSyncStatusUi(false, "⚠️ Invalid Admin Key");
+    } else if (res.ok) {
+      updateAdminCloudSyncStatusUi(true);
+    }
   } catch (e) {}
 }
 
 async function pullCloudPaymentsIntoAdmin() {
   const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
-  if (!workerUrl || !workerAdminKey) return;
+  if (!workerUrl || !workerAdminKey) {
+    updateAdminCloudSyncStatusUi(null);
+    return;
+  }
   try {
-    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
-    const stJson = await stRes.json();
-    if (!stJson || stJson.paymentSyncEnabled !== true) return;
-    const res = await fetch(`${workerUrl}/payments/list`, {
+    const res = await fetch(`${workerUrl}/payments/list?_t=${Date.now()}`, {
       headers: { "x-admin-key": workerAdminKey },
       cache: "no-store"
     });
+    if (res.status === 401 || res.status === 403) {
+      updateAdminCloudSyncStatusUi(false, "⚠️ Invalid Admin Key");
+      return;
+    }
     if (!res.ok) return;
+    updateAdminCloudSyncStatusUi(true);
     const data = await res.json();
-    if (!data || data.status !== "ok" || !Array.isArray(data.payments) || data.payments.length === 0) return;
+    if (!data || data.status !== "ok" || !Array.isArray(data.payments)) return;
 
     const local = getAdminPayments();
+    const nextPayments = [...local];
     let changed = false;
+    const usersToReconcile = [];
+
     data.payments.forEach(cp => {
-      if (!local.some(lp => lp.invoiceId === cp.invoiceId)) {
-        local.unshift(cp);
+      if (!cp || !cp.invoiceId) return;
+      const idx = nextPayments.findIndex(lp => lp && lp.invoiceId === cp.invoiceId);
+      if (idx >= 0) {
+        const prev = nextPayments[idx];
+        const diff = prev.status !== cp.status ||
+          (prev.confirmationMessage || "") !== (cp.confirmationMessage || "") ||
+          (prev.newExpiryDate || "") !== (cp.newExpiryDate || "");
+        if (diff) {
+          nextPayments[idx] = { ...prev, ...cp };
+          changed = true;
+        }
+      } else {
+        nextPayments.unshift(cp);
         changed = true;
       }
+      if (String(cp.status || "").toUpperCase() === "PAID" && cp.userEmail && cp.newExpiryDate) {
+        usersToReconcile.push(cp);
+      }
     });
+
+    if (usersToReconcile.length > 0) {
+      const users = getAdminUsers();
+      let usersChanged = false;
+      usersToReconcile.forEach(p => {
+        const cleanEmail = String(p.userEmail || "").trim().toLowerCase();
+        if (!cleanEmail || isAdminLifetimeOwner(cleanEmail)) return;
+        const uIdx = users.findIndex(u => u && String(u.email || "").trim().toLowerCase() === cleanEmail);
+        if (uIdx >= 0) {
+          if (!users[uIdx].expiryDate || p.newExpiryDate > users[uIdx].expiryDate || !users[uIdx].subscriptionVerified) {
+            users[uIdx].plan = p.planName || users[uIdx].plan;
+            users[uIdx].planId = p.planId || users[uIdx].planId || "basic";
+            users[uIdx].expiryDate = p.newExpiryDate;
+            users[uIdx].subscriptionVerified = true;
+            users[uIdx].status = "ACTIVE";
+            usersChanged = true;
+          }
+        } else {
+          users.unshift({
+            name: p.userName || "Member",
+            email: cleanEmail,
+            provider: "Email",
+            plan: p.planName || "Subscribed Plan",
+            planId: p.planId || "basic",
+            startDate: p.date || new Date().toISOString().split("T")[0],
+            expiryDate: p.newExpiryDate,
+            subscriptionVerified: true,
+            status: "ACTIVE",
+            lastActive: new Date().toISOString()
+          });
+          usersChanged = true;
+        }
+      });
+      if (usersChanged) {
+        localStorage.setItem("liveipo_users_db", JSON.stringify(users));
+        changed = true;
+      }
+    }
+
     if (changed) {
-      localStorage.setItem("liveipo_payments_db", JSON.stringify(local));
+      localStorage.setItem("liveipo_payments_db", JSON.stringify(nextPayments));
       refreshAdminDashboard();
     }
   } catch (e) {}
 }
 
-if (typeof window !== "undefined") {
-  setTimeout(pullCloudPaymentsIntoAdmin, 900);
-  setTimeout(() => {
-    if (typeof pullCloudPlansIntoAdmin === "function") pullCloudPlansIntoAdmin();
-  }, 950);
-  setTimeout(() => {
-    if (typeof pullCloudUsersAndTradesIntoAdmin === "function") pullCloudUsersAndTradesIntoAdmin(false);
-  }, 850);
-}
-
-async function syncPlansToCloudWorker(plans) {
+async function syncPlansToCloudWorker(plans, upiConfigOpt) {
   const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
-  if (!workerUrl || !workerAdminKey || !plans || typeof plans !== "object") return;
+  if (!workerUrl || (!plans && !upiConfigOpt)) return;
+  if (!workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    return;
+  }
+  if (typeof _cloudPlansWriteLockUntil !== "undefined") _cloudPlansWriteLockUntil = Date.now() + 3000;
   try {
-    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
-    const stJson = await stRes.json();
-    if (!stJson || stJson.plansSyncEnabled !== true) return;
+    const bodyPayload = {};
+    if (plans && typeof plans === "object") bodyPayload.plans = plans;
+    if (upiConfigOpt && typeof upiConfigOpt === "object" && upiConfigOpt.upiId) bodyPayload.upiConfig = upiConfigOpt;
     const saveRes = await fetch(`${workerUrl}/plans/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
-      body: JSON.stringify({ plans })
+      body: JSON.stringify(bodyPayload)
     });
+    if (saveRes.status === 401 || saveRes.status === 403) {
+      updateAdminCloudSyncStatusUi(false, "⚠️ Invalid Admin Key");
+      return;
+    }
     if (saveRes.ok) {
+      updateAdminCloudSyncStatusUi(true);
       const saveJson = await saveRes.json();
       if (saveJson && typeof saveJson.updatedAt === "number") {
         localStorage.setItem("liveipo_plans_config_updated_at", String(saveJson.updatedAt));
       }
     }
-  } catch (e) {}
+  } catch (e) {} finally {
+    if (typeof _cloudPlansWriteLockUntil !== "undefined") _cloudPlansWriteLockUntil = 0;
+  }
 }
 
 async function pullCloudPlansIntoAdmin() {
   const { workerUrl } = getWorkerCredsForPayments();
   if (!workerUrl) return;
   try {
-    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
-    const stJson = await stRes.json();
-    if (!stJson || stJson.plansSyncEnabled !== true) return;
-    const res = await fetch(`${workerUrl}/plans/list`, { cache: "no-store" });
+    const res = await fetch(`${workerUrl}/plans/list?_t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return;
     const json = await res.json();
-    if (!json || json.status !== "ok" || !json.plans || typeof json.plans !== "object") return;
-
-    const cloudTs = Number(json.updatedAt || 0);
-    const localRaw = localStorage.getItem("liveipo_plans_config");
-    const localTs = Number(localStorage.getItem("liveipo_plans_config_updated_at") || 0);
-    if (localRaw && localTs > cloudTs) return;
-
-    const nextRaw = JSON.stringify(json.plans);
-    if (localRaw !== nextRaw) {
-      localStorage.setItem("liveipo_plans_config", nextRaw);
-      if (cloudTs > 0) localStorage.setItem("liveipo_plans_config_updated_at", String(cloudTs));
-      loadAdminUpiAndPlans();
+    if (!json || json.status !== "ok") return;
+    if (typeof applyCloudPlansAndUpiSnapshot === "function") {
+      applyCloudPlansAndUpiSnapshot(json.plans, json.upiConfig, Number(json.updatedAt || 0));
+    } else if (json.plans && typeof json.plans === "object") {
+      const nextRaw = JSON.stringify(json.plans);
+      if (localStorage.getItem("liveipo_plans_config") !== nextRaw) {
+        localStorage.setItem("liveipo_plans_config", nextRaw);
+        loadAdminUpiAndPlans();
+      }
     }
   } catch (e) {}
 }
@@ -1320,20 +1489,75 @@ window.syncPlansToCloudWorker = syncPlansToCloudWorker;
 
 async function syncTradesToCloudWorker(trades) {
   const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
-  if (!workerUrl || !workerAdminKey || !Array.isArray(trades)) return;
+  if (!workerUrl || !Array.isArray(trades)) return;
+  if (!workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    return;
+  }
+  if (typeof _cloudTradesWriteLockUntil !== "undefined") _cloudTradesWriteLockUntil = Date.now() + 3000;
   try {
-    const stRes = await fetch(`${workerUrl}/live/status`, { cache: "no-store" });
-    const stJson = await stRes.json();
-    if (!stJson || stJson.tradesSyncEnabled !== true) return;
-    await fetch(`${workerUrl}/trades/sync`, {
+    const res = await fetch(`${workerUrl}/trades/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
       body: JSON.stringify({ trades })
     });
-  } catch (e) {}
+    if (res.status === 401 || res.status === 403) {
+      updateAdminCloudSyncStatusUi(false, "⚠️ Invalid Admin Key");
+    } else if (res.ok) {
+      updateAdminCloudSyncStatusUi(true);
+    }
+  } catch (e) {} finally {
+    if (typeof _cloudTradesWriteLockUntil !== "undefined") _cloudTradesWriteLockUntil = 0;
+  }
 }
 
 window.syncTradesToCloudWorker = syncTradesToCloudWorker;
+
+async function syncStrategyWorkspaceToCloudWorker(payload) {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !payload) return;
+  if (!workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    return;
+  }
+  if (typeof _cloudStrategyWriteLockUntil !== "undefined") _cloudStrategyWriteLockUntil = Date.now() + 3000;
+  try {
+    const res = await fetch(`${workerUrl}/strategy/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: JSON.stringify(payload)
+    });
+    if (res.status === 401 || res.status === 403) {
+      updateAdminCloudSyncStatusUi(false, "⚠️ Invalid Admin Key");
+    } else if (res.ok) {
+      updateAdminCloudSyncStatusUi(true);
+    }
+  } catch (e) {} finally {
+    if (typeof _cloudStrategyWriteLockUntil !== "undefined") _cloudStrategyWriteLockUntil = 0;
+  }
+}
+
+window.syncStrategyWorkspaceToCloudWorker = syncStrategyWorkspaceToCloudWorker;
+
+async function forcePullAllAdminCloudData(forceToast) {
+  const now = Date.now();
+  if (!forceToast && now - _lastAdminCloudFullPullMs < 2500) return;
+  _lastAdminCloudFullPullMs = now;
+  const tasks = [
+    typeof pullCloudStateBundle === "function" ? pullCloudStateBundle(false) : pullCloudPlansIntoAdmin(),
+    pullCloudPaymentsIntoAdmin(),
+    typeof pullCloudUsersAndTradesIntoAdmin === "function" ? pullCloudUsersAndTradesIntoAdmin(Boolean(forceToast)) : Promise.resolve()
+  ];
+  await Promise.all(tasks);
+  if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
+  if (forceToast && typeof showToast === "function") {
+    showToast("✓ Admin Panel બધા PC નો લેટેસ્ટ Cloud ડેટા સિંક થઈ ગયો!");
+  }
+}
+
+window.forcePullAllAdminCloudData = forcePullAllAdminCloudData;
+window.connectAdminCloudKeyFromHeader = connectAdminCloudKeyFromHeader;
+window.updateAdminCloudSyncStatusUi = updateAdminCloudSyncStatusUi;
 
 // ==========================================
 // 7. MULTI-LEG STRATEGY (3-STRIKE BASKET) DESK
@@ -1448,6 +1672,9 @@ function saveMultiLegStrategyLive() {
     strat.totalPnl = (strat.totalBooked || 0) + strat.totalUnbooked;
 
     localStorage.setItem("liveipo_multileg_strategies", JSON.stringify(strategies));
+    if (typeof syncStrategyWorkspaceToCloudWorker === "function") {
+      syncStrategyWorkspaceToCloudWorker({ strategies });
+    }
 
     // Also sync to liveipo_multistrike_trades for active Trade #1 dynamically
     try {
@@ -1529,6 +1756,9 @@ function handleAddDayRecordSubmit(e) {
       remark: remark
     });
     localStorage.setItem("liveipo_multileg_strategies", JSON.stringify(strategies));
+    if (typeof syncStrategyWorkspaceToCloudWorker === "function") {
+      syncStrategyWorkspaceToCloudWorker({ strategies });
+    }
     alert("✓ New Day-by-Day analysis record added!");
     document.getElementById("addDayRecordForm").reset();
     refreshAdminDashboard();
@@ -1561,21 +1791,25 @@ function switchAdminTab(tabKey) {
 
   if (tabKey === "users") {
     renderUsersTable(getAdminUsers());
-    if (typeof pullCloudUsersAndTradesIntoAdmin === "function") pullCloudUsersAndTradesIntoAdmin(false);
   } else if (tabKey === "overview") {
     refreshAdminDashboard();
-    if (typeof pullCloudUsersAndTradesIntoAdmin === "function") pullCloudUsersAndTradesIntoAdmin(false);
   } else if (tabKey === "strategy") {
     loadMultiLegStrategyAdmin();
     if (window.OCEngine) window.OCEngine.renderAll();
-    if (typeof pullCloudUsersAndTradesIntoAdmin === "function") pullCloudUsersAndTradesIntoAdmin(false);
   } else if (tabKey === "optionchain") {
     if (window.OCEngine) window.OCEngine.renderAll();
+  } else if (tabKey === "payments") {
+    loadAdminUpiAndPlans();
+    renderPaymentsTable(getAdminPayments());
+  }
+  if (typeof forcePullAllAdminCloudData === "function") {
+    forcePullAllAdminCloudData(false);
   }
 }
 
 // Init on DOM ready
 document.addEventListener("DOMContentLoaded", () => {
+  updateAdminCloudSyncStatusUi(null);
   refreshAdminDashboard();
   loadMultiLegStrategyAdmin();
   if (typeof populateExpiryDropdown === "function") {
@@ -1585,6 +1819,18 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if (typeof renderMultiStrikeTradeHistoryTable === "function") {
     renderMultiStrikeTradeHistoryTable();
+  }
+  forcePullAllAdminCloudData(false);
+
+  if (typeof window !== "undefined") {
+    const onAdminFocusSync = () => forcePullAllAdminCloudData(false);
+    window.addEventListener("focus", onAdminFocusSync);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) onAdminFocusSync();
+      });
+    }
+    setInterval(() => forcePullAllAdminCloudData(false), 6000);
   }
 });
 
@@ -2219,6 +2465,11 @@ async function saveAndTestUpstoxConnection() {
   };
 
   localStorage.setItem("liveipo_upstox_config", JSON.stringify(config));
+  if (workerAdminKey) {
+    saveWorkerAdminKeyEverywhere(workerAdminKey);
+    updateAdminCloudSyncStatusUi(null);
+    forcePullAllAdminCloudData(false);
+  }
   localStorage.removeItem("liveipo_dhan_config");
   if (window.OCEngine && typeof window.OCEngine.setWorkerUrl === "function") {
     window.OCEngine.setWorkerUrl(workerUrl);
@@ -2810,7 +3061,8 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
         const userKey = `liveipo_user_${cleanEmail}`;
         const localTs = Number(localStorage.getItem(`${userKey}_trades_updated_at`) || 0);
         const cloudTs = Number(cu.tradesUpdatedAt || 0);
-        if (cloudTs > localTs || (localTs === 0 && Object.keys(cu.executedTrades).length > 0)) {
+        const cloudHasKeys = Object.keys(cu.executedTrades).length > 0;
+        if (cloudTs > 0 || cloudHasKeys) {
           let isoData = { email: cleanEmail, payments: [], customNotes: [], executedTrades: {} };
           try {
             const raw = localStorage.getItem(userKey);
@@ -2822,6 +3074,8 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
             localStorage.setItem(userKey, JSON.stringify(isoData));
             if (cloudTs > 0) localStorage.setItem(`${userKey}_trades_updated_at`, String(cloudTs));
             tradesChanged = true;
+          } else if (cloudTs > 0 && cloudTs !== localTs) {
+            localStorage.setItem(`${userKey}_trades_updated_at`, String(cloudTs));
           }
         }
       }
@@ -2947,7 +3201,6 @@ function saveAdminUserExecutedTradesLocal(cleanEmail, nextMap) {
   isoData.email = cleanEmail;
   isoData.executedTrades = nextMap;
   localStorage.setItem(userKey, JSON.stringify(isoData));
-  localStorage.setItem(`${userKey}_trades_updated_at`, String(Date.now()));
 
   const usersList = getAdminUsers();
   if (!usersList.some(u => u && String(u.email || "").trim().toLowerCase() === cleanEmail)) {

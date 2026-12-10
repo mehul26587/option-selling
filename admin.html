@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <title>LiveIPO - Admin Central Control Center</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -10,8 +13,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261209-1">
-  <link rel="stylesheet" href="style.css?v=20261209-1">
+  <link rel="stylesheet" href="admin.css?v=20261210-1">
+  <link rel="stylesheet" href="style.css?v=20261210-1">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -77,15 +80,27 @@
   <!-- ==================== ADMIN MAIN WORKSPACE ==================== -->
   <main class="admin-main">
     
-    <div class="admin-header">
+    <div class="admin-header" style="flex-wrap: wrap; gap: 12px;">
       <div class="admin-title">
         <h1>Central Management Terminal</h1>
-        <p>Control user subscriptions, expiry extension, live trading signals & platform billing</p>
+        <p>Control user subscriptions, expiry extension, live trading signals &amp; platform billing</p>
       </div>
-      <div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span id="adminCloudSyncPill" style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 999px; padding: 6px 12px; font-size: 11.5px; font-weight: 700;">☁️ Cloud Sync...</span>
+        <button type="button" class="btn-export" style="padding: 7px 12px; font-size: 12px; font-weight: 700;" onclick="if(typeof forcePullAllAdminCloudData==='function') forcePullAllAdminCloudData(true)" title="Pull latest Cloud data from all PCs">🔄 Sync Now</button>
         <a href="index.html" class="admin-btn-primary" target="_blank">
           👁️ Live Website View
         </a>
+      </div>
+    </div>
+
+    <div id="adminCloudKeyBanner" style="display: none; background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+      <div style="font-size: 12.5px; color: #92400e; font-weight: 600;">
+        ⚠️ <strong>Multi-PC Cloud Write Sync:</strong> આ PC પર Worker Admin Key સેટ નથી — બીજા PC/વેબસાઈટ પર બદલાવ મોકલવા Key અહીં એકવાર દાખલ કરો.
+      </div>
+      <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+        <input type="password" id="adminHeaderCloudKeyInput" placeholder="Enter Worker Admin Key" style="padding: 6px 10px; border: 1px solid #f59e0b; border-radius: 6px; font-size: 12.5px; background: #ffffff; min-width: 190px;">
+        <button type="button" class="admin-btn-primary" style="padding: 6px 12px; font-size: 12px;" onclick="if(typeof connectAdminCloudKeyFromHeader==='function') connectAdminCloudKeyFromHeader()">🔓 Connect Cloud Sync</button>
       </div>
     </div>
 
@@ -1227,8 +1242,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261209-1"></script>
-  <script src="script.js?v=20261209-1"></script>
-  <script src="admin.js?v=20261209-1"></script>
+  <script src="option-chain-engine.js?v=20261210-1"></script>
+  <script src="script.js?v=20261210-1"></script>
+  <script src="admin.js?v=20261210-1"></script>
 </body>
 </html>

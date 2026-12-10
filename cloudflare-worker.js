@@ -31,6 +31,10 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, x-admin-key, Authorization"
 };
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+  "Pragma": "no-cache"
+};
 
 const OC_CACHE_TTL_MS = 4000;       // 4-second cache across isolate users
 const EXPIRY_CACHE_TTL_MS = 300000; // 5-minute expiry calendar cache
@@ -489,6 +493,8 @@ export default {
         plansSyncEnabled: Boolean(kv),
         userTradesSyncEnabled: Boolean(kv),
         usersDirectorySyncEnabled: Boolean(kv),
+        statePullEnabled: Boolean(kv),
+        strategySyncEnabled: Boolean(kv),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
         userIdMasked: maskId(creds.userId),
@@ -496,7 +502,7 @@ export default {
         tokenExpiresAt: jwtMeta.expiresAt,
         tokenStatus: jwtMeta.reason,
         updatedAt: creds.updatedAt
-      }, 200, { "Cache-Control": "no-store" });
+      }, 200, NO_STORE_HEADERS);
     }
 
     // 2. Public Read-Only Live Option Chain (Upstox)
@@ -510,7 +516,7 @@ export default {
           status: "error",
           reason: "MISSING_CREDS",
           detail: "Configure UPSTOX_ACCESS_TOKEN in Cloudflare Worker (KV or Secrets)."
-        }, 503, { "Cache-Control": "no-store" });
+        }, 503, NO_STORE_HEADERS);
       }
 
       const jwtMeta = decodeJwtMeta(creds.accessToken);
@@ -520,7 +526,7 @@ export default {
           reason: "TOKEN_EXPIRED",
           expiresAt: jwtMeta.expiresAt,
           detail: jwtMeta.reason
-        }, 401, { "Cache-Control": "no-store" });
+        }, 401, NO_STORE_HEADERS);
       }
 
       const result = await fetchLiveOptionChainCached(symbol, expiry, creds, ctx);
@@ -754,7 +760,7 @@ export default {
       const mine = list
         .filter(p => p && String(p.userEmail || "").toLowerCase() === email)
         .map(({ screenshot, ...rest }) => rest);
-      return jsonResponse({ status: "ok", payments: mine }, 200, { "Cache-Control": "no-store" });
+      return jsonResponse({ status: "ok", payments: mine }, 200, NO_STORE_HEADERS);
     }
 
     if (request.method === "GET" && path === "/payments/list") {
@@ -762,7 +768,7 @@ export default {
       if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
       if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
       const list = (await kv.get("payments_list", { type: "json" })) || [];
-      return jsonResponse({ status: "ok", payments: list }, 200, { "Cache-Control": "no-store" });
+      return jsonResponse({ status: "ok", payments: list }, 200, NO_STORE_HEADERS);
     }
 
     if (request.method === "POST" && (path === "/payments/approve" || path === "/payments/reject")) {
@@ -859,7 +865,7 @@ export default {
             paymentMethod: "Owner Lifetime Access",
             status: "LIFETIME"
           }
-        }, 200, { "Cache-Control": "no-store" });
+        }, 200, NO_STORE_HEADERS);
       }
       let sub = await kv.get(`sub_user:${email}`, { type: "json" });
       if (!sub) {
@@ -896,7 +902,7 @@ export default {
             subscriptionVerified: false,
             status: "FREE"
           }
-        }, 200, { "Cache-Control": "no-store" });
+        }, 200, NO_STORE_HEADERS);
       }
 
       const isExpired = istToday > sub.expiryDate;
@@ -916,7 +922,7 @@ export default {
           paymentMethod: sub.paymentMethod || "",
           status: isExpired ? "EXPIRED" : "ACTIVE"
         }
-      }, 200, { "Cache-Control": "no-store" });
+      }, 200, NO_STORE_HEADERS);
     }
 
     if (request.method === "POST" && path === "/subscription/extend") {
@@ -966,8 +972,16 @@ export default {
       if (!kv) {
         return jsonResponse({ status: "error", error: "Trades storage (KV) is not bound." }, 501);
       }
-      const list = (await kv.get("published_trades", { type: "json" })) || [];
-      return jsonResponse({ status: "ok", trades: list }, 200, { "Cache-Control": "no-store" });
+      const [list, ts] = await Promise.all([
+        kv.get("published_trades", { type: "json" }),
+        kv.get("published_trades_updated_at", { type: "json" })
+      ]);
+      return jsonResponse({
+        status: "ok",
+        trades: Array.isArray(list) ? list : [],
+        updatedAt: Number(ts || 0),
+        initialized: list !== null
+      }, 200, NO_STORE_HEADERS);
     }
 
     if (request.method === "POST" && path === "/trades/sync") {
@@ -981,21 +995,30 @@ export default {
         return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
       }
       const trades = Array.isArray(body && body.trades) ? body.trades.slice(0, 100) : [];
-      await kv.put("published_trades", JSON.stringify(trades));
-      return jsonResponse({ status: "ok", count: trades.length });
+      const updatedAt = Date.now();
+      await Promise.all([
+        kv.put("published_trades", JSON.stringify(trades)),
+        kv.put("published_trades_updated_at", JSON.stringify(updatedAt))
+      ]);
+      return jsonResponse({ status: "ok", count: trades.length, updatedAt });
     }
 
-    // 8. Subscription Plans & Content Sync (Admin Plan Editor -> Live Frontend Plan & Pricing)
+    // 8. Subscription Plans, Content & UPI QR Config Sync (Admin -> Live Frontend Plan & Pricing)
     if (request.method === "GET" && path === "/plans/list") {
       if (!kv) {
         return jsonResponse({ status: "error", error: "Plans storage (KV) is not bound." }, 501);
       }
-      const stored = await kv.get("plans_config", { type: "json" });
+      const [stored, upiStored] = await Promise.all([
+        kv.get("plans_config", { type: "json" }),
+        kv.get("upi_config", { type: "json" })
+      ]);
       const plans = stored && stored.plans && typeof stored.plans === "object"
         ? stored.plans
         : (stored && typeof stored === "object" && !("plans" in stored) ? stored : null);
       const updatedAt = stored && typeof stored.updatedAt === "number" ? stored.updatedAt : 0;
-      return jsonResponse({ status: "ok", plans, updatedAt }, 200, { "Cache-Control": "no-store" });
+      const upiConfig = upiStored && upiStored.upiId ? { upiId: upiStored.upiId, payeeName: upiStored.payeeName || "LiveIPO Option Selling" } : null;
+      const upiUpdatedAt = upiStored && typeof upiStored.updatedAt === "number" ? upiStored.updatedAt : 0;
+      return jsonResponse({ status: "ok", plans, upiConfig, updatedAt, upiUpdatedAt }, 200, NO_STORE_HEADERS);
     }
 
     if (request.method === "POST" && path === "/plans/sync") {
@@ -1009,34 +1032,49 @@ export default {
         return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
       }
       const rawPlans = body && body.plans;
-      if (!rawPlans || typeof rawPlans !== "object" || Array.isArray(rawPlans)) {
-        return jsonResponse({ status: "error", error: "plans object is required." }, 400);
-      }
-      const sanitizedPlans = {};
-      Object.keys(rawPlans).slice(0, 12).forEach(key => {
-        const cleanKey = String(key || "").trim().toLowerCase();
-        const item = rawPlans[key];
-        if (!cleanKey || !item || typeof item !== "object") return;
-        const featuresList = Array.isArray(item.features)
-          ? item.features.map(f => String(f || "").trim()).filter(Boolean).slice(0, 20)
-          : String(item.features || "").split(/\r?\n/).map(f => f.trim()).filter(Boolean).slice(0, 20);
-        sanitizedPlans[cleanKey] = {
-          id: cleanKey,
-          name: String(item.name || cleanKey).trim().slice(0, 80),
-          description: typeof item.description === "string" ? item.description.trim().slice(0, 280) : "",
-          price: Number(item.price) > 0 ? Math.round(Number(item.price) * 100) / 100 : 1,
-          durationDays: Number(item.durationDays) > 0 ? Math.round(Number(item.durationDays)) : 30,
-          features: featuresList,
-          badge: typeof item.badge === "string" ? item.badge.trim().slice(0, 40) : "",
-          buttonText: typeof item.buttonText === "string" ? item.buttonText.trim().slice(0, 60) : ""
-        };
-      });
-      if (Object.keys(sanitizedPlans).length === 0) {
-        return jsonResponse({ status: "error", error: "At least one valid plan is required." }, 400);
+      const rawUpi = body && body.upiConfig;
+      const hasPlans = rawPlans && typeof rawPlans === "object" && !Array.isArray(rawPlans);
+      const hasUpi = rawUpi && typeof rawUpi === "object" && typeof rawUpi.upiId === "string" && rawUpi.upiId.includes("@");
+      if (!hasPlans && !hasUpi) {
+        return jsonResponse({ status: "error", error: "plans object or upiConfig is required." }, 400);
       }
       const updatedAt = Date.now();
-      await kv.put("plans_config", JSON.stringify({ plans: sanitizedPlans, updatedAt }));
-      return jsonResponse({ status: "ok", updatedAt, count: Object.keys(sanitizedPlans).length });
+      let planCount = 0;
+      if (hasPlans) {
+        const sanitizedPlans = {};
+        Object.keys(rawPlans).slice(0, 12).forEach(key => {
+          const cleanKey = String(key || "").trim().toLowerCase();
+          const item = rawPlans[key];
+          if (!cleanKey || !item || typeof item !== "object") return;
+          const featuresList = Array.isArray(item.features)
+            ? item.features.map(f => String(f || "").trim()).filter(Boolean).slice(0, 20)
+            : String(item.features || "").split(/\r?\n/).map(f => f.trim()).filter(Boolean).slice(0, 20);
+          sanitizedPlans[cleanKey] = {
+            id: cleanKey,
+            name: String(item.name || cleanKey).trim().slice(0, 80),
+            description: typeof item.description === "string" ? item.description.trim().slice(0, 280) : "",
+            price: Number(item.price) > 0 ? Math.round(Number(item.price) * 100) / 100 : 1,
+            durationDays: Number(item.durationDays) > 0 ? Math.round(Number(item.durationDays)) : 30,
+            features: featuresList,
+            badge: typeof item.badge === "string" ? item.badge.trim().slice(0, 40) : "",
+            buttonText: typeof item.buttonText === "string" ? item.buttonText.trim().slice(0, 60) : ""
+          };
+        });
+        planCount = Object.keys(sanitizedPlans).length;
+        if (planCount === 0) {
+          return jsonResponse({ status: "error", error: "At least one valid plan is required." }, 400);
+        }
+        await kv.put("plans_config", JSON.stringify({ plans: sanitizedPlans, updatedAt }));
+      }
+      if (hasUpi) {
+        const cleanUpi = {
+          upiId: String(rawUpi.upiId).trim().slice(0, 100),
+          payeeName: String(rawUpi.payeeName || "LiveIPO Option Selling").trim().slice(0, 100),
+          updatedAt
+        };
+        await kv.put("upi_config", JSON.stringify(cleanUpi));
+      }
+      return jsonResponse({ status: "ok", updatedAt, count: planCount, upiUpdated: hasUpi });
     }
 
     // 9. Per-User Executed / Taken Trades Sync (Isolates User Personal P&L vs Common Overall P&L)
@@ -1054,7 +1092,7 @@ export default {
         email,
         executedTrades: (rec && rec.executedTrades && typeof rec.executedTrades === "object") ? rec.executedTrades : {},
         updatedAt: (rec && typeof rec.updatedAt === "number") ? rec.updatedAt : 0
-      }, 200, { "Cache-Control": "no-store" });
+      }, 200, NO_STORE_HEADERS);
     }
 
     if (request.method === "GET" && path === "/user/trades/all") {
@@ -1150,7 +1188,7 @@ export default {
         await kv.put("user_trades_index", JSON.stringify(safeIndex));
       }
 
-      return jsonResponse({ status: "ok", users: usersOut }, 200, { "Cache-Control": "no-store" });
+      return jsonResponse({ status: "ok", users: usersOut }, 200, NO_STORE_HEADERS);
     }
 
     if (request.method === "POST" && path === "/user/trades/update") {
@@ -1202,6 +1240,78 @@ export default {
         provider: body && body.provider ? String(body.provider) : undefined
       });
       return jsonResponse({ status: "ok", email, executedTrades: nextMap, updatedAt });
+    }
+
+    // 10. Multi-PC Cloud State Bundle, Strategy Catalog & Admin Key Verification
+    if (request.method === "GET" && path === "/admin/verify") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", valid: false, error: auth.error }, auth.status, NO_STORE_HEADERS);
+      return jsonResponse({ status: "ok", valid: true, kvBound: Boolean(kv) }, 200, NO_STORE_HEADERS);
+    }
+
+    if (request.method === "GET" && path === "/strategy/get") {
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      const ws = (await kv.get("strategy_workspace", { type: "json" })) || {};
+      return jsonResponse({
+        status: "ok",
+        strategies: Array.isArray(ws.strategies) ? ws.strategies : null,
+        sharedTrades: Array.isArray(ws.sharedTrades) ? ws.sharedTrades : null,
+        updatedAt: Number(ws.updatedAt || 0)
+      }, 200, NO_STORE_HEADERS);
+    }
+
+    if (request.method === "POST" && path === "/strategy/sync") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const prev = (await kv.get("strategy_workspace", { type: "json" })) || {};
+      const updatedAt = Date.now();
+      const next = {
+        strategies: Array.isArray(body && body.strategies) ? body.strategies.slice(0, 20) : (prev.strategies || null),
+        sharedTrades: Array.isArray(body && body.sharedTrades) ? body.sharedTrades.slice(0, 100) : (prev.sharedTrades || null),
+        updatedAt
+      };
+      await kv.put("strategy_workspace", JSON.stringify(next));
+      return jsonResponse({ status: "ok", updatedAt });
+    }
+
+    if (request.method === "GET" && path === "/state/pull") {
+      if (!kv) {
+        return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      }
+      const [tradesRaw, tradesTsRaw, plansStored, upiStored, wsStored] = await Promise.all([
+        kv.get("published_trades", { type: "json" }),
+        kv.get("published_trades_updated_at", { type: "json" }),
+        kv.get("plans_config", { type: "json" }),
+        kv.get("upi_config", { type: "json" }),
+        kv.get("strategy_workspace", { type: "json" })
+      ]);
+      const plans = plansStored && plansStored.plans && typeof plansStored.plans === "object"
+        ? plansStored.plans
+        : (plansStored && typeof plansStored === "object" && !("plans" in plansStored) ? plansStored : null);
+      const upiConfig = upiStored && upiStored.upiId
+        ? { upiId: upiStored.upiId, payeeName: upiStored.payeeName || "LiveIPO Option Selling" }
+        : null;
+      return jsonResponse({
+        status: "ok",
+        serverTime: Date.now(),
+        trades: Array.isArray(tradesRaw) ? tradesRaw : [],
+        tradesInitialized: tradesRaw !== null,
+        tradesUpdatedAt: Number(tradesTsRaw || 0),
+        plans,
+        plansUpdatedAt: Number((plansStored && plansStored.updatedAt) || 0),
+        upiConfig,
+        upiUpdatedAt: Number((upiStored && upiStored.updatedAt) || 0),
+        strategies: (wsStored && Array.isArray(wsStored.strategies)) ? wsStored.strategies : null,
+        sharedTrades: (wsStored && Array.isArray(wsStored.sharedTrades)) ? wsStored.sharedTrades : null,
+        strategiesUpdatedAt: Number((wsStored && wsStored.updatedAt) || 0)
+      }, 200, NO_STORE_HEADERS);
     }
 
     // Block all other paths cleanly
