@@ -1917,6 +1917,8 @@ function loadBasketTemplateFromTradeId(explicitIdOpt) {
   const legs = (typeof getOrderedBasketLegs === "function")
     ? getOrderedBasketLegs(template.legs || [], Boolean(template.editedManually))
     : (template.legs || []);
+  const capEl = document.getElementById("basketCapitalNeeded");
+  if (capEl) capEl.value = (Number(t.capitalNeeded) > 0) ? Math.round(Number(t.capitalNeeded)) : "";
   for (let i = 1; i <= 3; i++) {
     const leg = legs[i - 1];
     if (!leg) continue;
@@ -2066,6 +2068,7 @@ function handlePublishBasketTradeSubmit(e) {
   const nowIst = (typeof getISTNowParts === "function")
     ? getISTNowParts()
     : { dateTime: `${tradeDate} ${new Date().toTimeString().slice(0, 5)}` };
+  const capNeededRaw = parseFloat(document.getElementById("basketCapitalNeeded")?.value || "0");
 
   const newTrade = {
     tradeId: commonTradeId,
@@ -2081,6 +2084,12 @@ function handlePublishBasketTradeSubmit(e) {
     totalProfit: totalPnl,
     legs: formattedLegs
   };
+  if (Number.isFinite(capNeededRaw) && capNeededRaw > 0) {
+    newTrade.capitalNeeded = Math.round(capNeededRaw);
+  }
+  if (typeof buildTradeSnapshotRow === "function") {
+    newTrade.dayByDayHistory = [buildTradeSnapshotRow(newTrade, "Entry — Trade Published LIVE", "entry", 0)];
+  }
 
   // Prepend as top active trade
   trades.unshift(newTrade);
@@ -2244,6 +2253,9 @@ function startLiveTradeTickEngine() {
         if (anyLiveUpdated && (Math.round(trade.totalProfit || 0) !== basketTotal || !trade._upstoxSynced)) {
           trade.totalProfit = basketTotal;
           trade._upstoxSynced = true;
+          if (typeof upsertAutoDailySnapshotForTrade === "function") {
+            upsertAutoDailySnapshotForTrade(trade);
+          }
           modified = true;
         }
       }
@@ -2309,6 +2321,8 @@ function renderSensibullOptionChainTable() {
 }
 
 function isLegSelected(strike, type, action) {
+  const capEl = document.getElementById("basketCapitalNeeded");
+  if (capEl) capEl.value = (Number(t.capitalNeeded) > 0) ? Math.round(Number(t.capitalNeeded)) : "";
   for (let i = 1; i <= 3; i++) {
     const sEl = document.getElementById(`leg${i}Strike`);
     const tEl = document.getElementById(`leg${i}Type`);
@@ -2332,6 +2346,8 @@ function selectSensibullStrike(strike, type, action, ltp) {
   // Find which leg to fill:
   // First check if already selected in a leg, if so replace that leg
   let targetLeg = 0;
+  const capEl = document.getElementById("basketCapitalNeeded");
+  if (capEl) capEl.value = (Number(t.capitalNeeded) > 0) ? Math.round(Number(t.capitalNeeded)) : "";
   for (let i = 1; i <= 3; i++) {
     const sEl = document.getElementById(`leg${i}Strike`);
     const tEl = document.getElementById(`leg${i}Type`);
@@ -2741,6 +2757,8 @@ function openEditBasketTradeModal(tradeIdOrNo) {
   document.getElementById("editTradeTotalProfit").value = Math.round(Number(trade.totalProfit) || 0);
   document.getElementById("editEntryDateTime").value = trade.entryDateTime || "";
   document.getElementById("editExitDateTime").value = trade.exitDateTime || "";
+  const capEditEl = document.getElementById("editTradeCapitalNeeded");
+  if (capEditEl) capEditEl.value = (Number(trade.capitalNeeded) > 0) ? Math.round(Number(trade.capitalNeeded)) : "";
 
   const orderedLegs = (typeof getOrderedBasketLegs === "function")
     ? getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually))
@@ -2887,6 +2905,7 @@ function handleEditBasketTradeSubmit(e) {
   const totalProfitVal = Math.round(parseFloat(document.getElementById("editTradeTotalProfit").value) || 0);
   const entryDtVal = document.getElementById("editEntryDateTime").value.trim();
   let exitDtVal = document.getElementById("editExitDateTime").value.trim();
+  const editCapVal = parseFloat(document.getElementById("editTradeCapitalNeeded")?.value || "0");
 
   const legRows = Array.from(document.querySelectorAll("#editTradeLegsContainer tr.edit-leg-row"));
   const rawLegs = legRows.map((row, idx) => {
@@ -2927,12 +2946,23 @@ function handleEditBasketTradeSubmit(e) {
     legs: sortedLegs
   };
 
+  if (Number.isFinite(editCapVal) && editCapVal > 0) {
+    updatedTrade.capitalNeeded = Math.round(editCapVal);
+  } else {
+    delete updatedTrade.capitalNeeded;
+  }
+
   if (statusVal === "CLOSED") {
     const nowParts = typeof getISTNowParts === "function" ? getISTNowParts() : { isoDate: "", dateTime: "" };
     if (!exitDtVal) exitDtVal = trades[tradeIdx].exitDateTime || nowParts.dateTime || dateVal;
     updatedTrade.exitDateTime = exitDtVal;
     const rawDateToken = String(exitDtVal || dateVal).split(" ")[0];
     updatedTrade.exitDateIso = (typeof normalizeTradeIsoDate === "function" ? normalizeTradeIsoDate(rawDateToken) : "") || nowParts.isoDate;
+    if (String(trades[tradeIdx].status || "").toUpperCase() === "LIVE" && typeof buildTradeSnapshotRow === "function") {
+      if (!Array.isArray(updatedTrade.dayByDayHistory)) updatedTrade.dayByDayHistory = [];
+      const prev = updatedTrade.dayByDayHistory.length ? updatedTrade.dayByDayHistory[updatedTrade.dayByDayHistory.length - 1] : null;
+      updatedTrade.dayByDayHistory.push(buildTradeSnapshotRow(updatedTrade, "Position Closed (Admin Edit)", "exit", prev ? Number(prev.totalPnl || 0) : 0));
+    }
   } else {
     delete updatedTrade.exitDateTime;
     delete updatedTrade.exitDateIso;
@@ -3567,6 +3597,7 @@ if (typeof window !== "undefined") {
 // 11. TRADE SCREENSHOT GENERATOR & SOCIAL SHARE
 // ==========================================
 let _activeShareTradeId = "";
+let _activeShareCardMode = "full"; // "full" | "compact"
 let _activeShareImageBlob = null;
 let _activeShareImageDataUrl = "";
 let _activeShareFileName = "LiveIPO-Trade.png";
@@ -3634,6 +3665,13 @@ function buildTradeShareCaption(trade, opts) {
 
   if (showPnl) {
     lines.push(`💰 ${isLive ? "Live Basket P&L" : "Net Realized P&L"}: ${pnlText}`);
+  }
+  if (window.OCEngine && typeof window.OCEngine.analyzeBasket === "function") {
+    const a = window.OCEngine.analyzeBasket(trade);
+    const maxPStr = a.maxProfitUnlimited ? "Unlimited" : `${a.maxProfit >= 0 ? "+" : "-"}₹${Math.abs(a.maxProfit).toLocaleString("en-IN")}${a.maxProfitPct !== null ? ` (+${a.maxProfitPct}%)` : ""}`;
+    const capStr = a.capitalNeeded > 0 ? `₹${window.OCEngine.formatCompactInrVal(a.capitalNeeded)}` : "--";
+    const beStr = (!maskStrikes && a.breakevens.length) ? a.breakevens.map(b => b.toLocaleString("en-IN")).join(" / ") : "Protected";
+    lines.push(`📐 Max Profit: ${showPnl ? maxPStr : "🔒"} | POP: ${a.popPct}% | Margin: ${capStr}${!maskStrikes ? ` | BE: ${beStr}` : ""}`);
   }
   lines.push(`🌐 LiveIPO Options Desk: https://mehul26587.github.io/option-selling/`);
   return lines.join("\n");
@@ -3994,6 +4032,393 @@ function renderTradeScreenshotPng(trade, opts) {
   });
 }
 
+function renderFullSensibullAnalyticsPng(trade, opts) {
+  if (!window.OCEngine || typeof window.OCEngine.analyzeBasket !== "function" || typeof window.OCEngine.drawPayoffChartOnCanvas !== "function") {
+    return renderTradeScreenshotPng(trade, opts);
+  }
+  const maskStrikes = Boolean(opts && opts.maskStrikes);
+  const showPnl = opts && opts.showPnl !== undefined ? Boolean(opts.showPnl) : true;
+  const commonId = typeof getCommonTradeId === "function" ? getCommonTradeId(trade) : `TRD-${100 + (trade.tradeNo || 1)}`;
+  const isLive = String(trade.status || "").toUpperCase() === "LIVE";
+  const orderedLegs = typeof getOrderedBasketLegs === "function"
+    ? getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually))
+    : (trade.legs || []);
+  const expText = typeof formatTradeExpiryDate === "function" ? formatTradeExpiryDate(trade.expiry) : (trade.expiry || "--");
+  const analysis = window.OCEngine.analyzeBasket({ ...trade, legs: orderedLegs });
+  const dayHistory = typeof getEffectiveTradeDayHistory === "function" ? getEffectiveTradeDayHistory(trade) : [];
+  const recentDays = dayHistory.slice(-4);
+
+  const W = 1400;
+  const legCardH = 78;
+  const legStackH = Math.max(1, analysis.legAnalytics.length) * (legCardH + 10);
+  const leftColH = 122 + legStackH + 104;
+  const rightColH = 172 + 370;
+  const bodyH = Math.max(leftColH, rightColH);
+  const dayStripH = recentDays.length > 0 ? 74 : 0;
+  const H = 24 + 106 + 18 + bodyH + (dayStripH ? 16 + dayStripH : 0) + 56 + 24;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const fontStack = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif";
+  const fmtSigned = (v) => `${v >= 0 ? "+" : "-"}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
+
+  // Backdrop
+  ctx.fillStyle = "#eef2f7";
+  ctx.fillRect(0, 0, W, H);
+
+  const cardX = 24;
+  const cardY = 20;
+  const cardW = W - 48;
+  const cardH = H - 40;
+
+  ctx.save();
+  ctx.shadowColor = "rgba(15, 23, 42, 0.14)";
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  drawCanvasRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.fillStyle = "#f8fafc";
+  ctx.fill();
+  ctx.restore();
+
+  drawCanvasRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.save();
+  drawCanvasRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.clip();
+
+  // Header Banner
+  const hdrGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + 106);
+  hdrGrad.addColorStop(0, "#0f172a");
+  hdrGrad.addColorStop(1, "#1e3a8a");
+  ctx.fillStyle = hdrGrad;
+  ctx.fillRect(cardX, cardY, cardW, 106);
+
+  drawCanvasRoundedRect(ctx, cardX + 24, cardY + 23, 58, 58, 14);
+  const logoGrad = ctx.createLinearGradient(cardX + 24, cardY + 23, cardX + 82, cardY + 81);
+  logoGrad.addColorStop(0, "#10b981");
+  logoGrad.addColorStop(1, "#2563eb");
+  ctx.fillStyle = logoGrad;
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `800 28px ${fontStack}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("L", cardX + 53, cardY + 53);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `700 26px ${fontStack}`;
+  ctx.fillText("LiveIPO Options  •  Trade Analytics", cardX + 96, cardY + 50);
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = `500 14px ${fontStack}`;
+  const subTitleTxt = `${analysis.symbol} ${maskStrikes ? "" : analysis.spot.toFixed(2) + " "}(${analysis.spotChangePct >= 0 ? "+" : ""}${analysis.spotChangePct}%)  •  ${trade.strategy || "LiveIPO Pro"}  •  Exp: ${expText}`;
+  ctx.fillText(fitCanvasText(ctx, subTitleTxt, 680), cardX + 96, cardY + 76);
+
+  // Header Right Pills
+  const statusText = isLive ? "●  LIVE POSITION" : "✓  CLOSED TRADE";
+  ctx.font = `700 14px ${fontStack}`;
+  const statusW = Math.max(158, ctx.measureText(statusText).width + 32);
+  const statusX = cardX + cardW - 24 - statusW;
+  const pillY = cardY + 32;
+  drawCanvasRoundedRect(ctx, statusX, pillY, statusW, 42, 21);
+  ctx.fillStyle = isLive ? "#16a34a" : "#334155";
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(statusText, statusX + statusW / 2, pillY + 21);
+
+  ctx.font = `800 15px ${fontStack}`;
+  const idW = Math.max(108, ctx.measureText(commonId).width + 28);
+  const idX = statusX - 12 - idW;
+  drawCanvasRoundedRect(ctx, idX, pillY, idW, 42, 11);
+  ctx.fillStyle = "#2563eb";
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(commonId, idX + idW / 2, pillY + 21);
+
+  // Two-column layout geometry
+  const contentTop = cardY + 124;
+  const leftX = cardX + 24;
+  const leftW = 420;
+  const rightX = leftX + leftW + 18;
+  const rightW = cardW - 48 - leftW - 18;
+
+  // LEFT 1: Booked / Unbooked / Total P&L Box
+  drawCanvasRoundedRect(ctx, leftX, contentTop, leftW, 106, 12);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const pnlCols = [
+    { lbl: "TOTAL BOOKED", val: showPnl ? fmtSigned(analysis.totalBooked) : "🔒 --", color: "#0f172a" },
+    { lbl: "TOTAL UNBOOKED", val: showPnl ? fmtSigned(analysis.totalUnbooked) : "🔒 --", color: analysis.totalUnbooked >= 0 ? "#059669" : "#dc2626" },
+    { lbl: "TOTAL P&L", val: showPnl ? fmtSigned(analysis.totalPnl) : "🔒 VIP", color: analysis.totalPnl >= 0 ? "#059669" : "#dc2626" }
+  ];
+  const pColW = leftW / 3;
+  pnlCols.forEach((pc, i) => {
+    const px = leftX + i * pColW;
+    if (i > 0) {
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(px, contentTop + 16);
+      ctx.lineTo(px, contentTop + 90);
+      ctx.stroke();
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#64748b";
+    ctx.font = `700 10.5px ${fontStack}`;
+    ctx.fillText(pc.lbl, px + pColW / 2, contentTop + 34);
+    ctx.fillStyle = showPnl ? pc.color : "#b45309";
+    ctx.font = `800 18px ${fontStack}`;
+    ctx.fillText(pc.val, px + pColW / 2, contentTop + 68);
+  });
+
+  // LEFT 2: Leg Cards
+  let curLegY = contentTop + 118;
+  analysis.legAnalytics.forEach(leg => {
+    drawCanvasRoundedRect(ctx, leftX, curLegY, leftW, legCardH, 10);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Action badge
+    drawCanvasRoundedRect(ctx, leftX + 12, curLegY + 12, 26, 24, 6);
+    ctx.fillStyle = leg.isBuy ? "#eff6ff" : "#fef2f2";
+    ctx.fill();
+    ctx.strokeStyle = leg.isBuy ? "#bfdbfe" : "#fecaca";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = leg.isBuy ? "#2563eb" : "#dc2626";
+    ctx.font = `800 12px ${fontStack}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(leg.action, leftX + 25, curLegY + 24);
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `700 14px ${fontStack}`;
+    const legTitle = maskStrikes ? `${expText}  🔒 VIP Strike ${leg.type}` : `${expText}  ${leg.strike} ${leg.type}`;
+    ctx.fillText(fitCanvasText(ctx, legTitle, 265), leftX + 46, curLegY + 24);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = showPnl ? (leg.pnl >= 0 ? "#059669" : "#dc2626") : "#94a3b8";
+    ctx.font = `800 14.5px ${fontStack}`;
+    ctx.fillText(showPnl ? fmtSigned(leg.pnl) : "🔒 --", leftX + leftW - 12, curLegY + 24);
+
+    // Bottom leg row
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#64748b";
+    ctx.font = `600 12px ${fontStack}`;
+    const legSub = maskStrikes
+      ? `Lots: ${leg.lots}  •  Entry & LTP: Subscribers Only`
+      : `Lots: ${leg.lots}  •  Avg: ₹${leg.entry.toFixed(2)}  •  ${isLive ? "LTP" : "Exit"}: ₹${leg.ltp.toFixed(2)}`;
+    ctx.fillText(legSub, leftX + 14, curLegY + 56);
+
+    curLegY += legCardH + 10;
+  });
+
+  // LEFT 3: Capital & Value Breakdown Box
+  drawCanvasRoundedRect(ctx, leftX, curLegY, leftW, 92, 12);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  const capVal = analysis.capitalNeeded > 0 ? `₹${window.OCEngine.formatCompactInrVal(analysis.capitalNeeded)}` : "--";
+  const roiVal = analysis.capitalNeeded > 0 ? `${analysis.totalPnl >= 0 ? "+" : ""}${((analysis.totalPnl / analysis.capitalNeeded) * 100).toFixed(2)}%` : "--";
+  const leftPairs = [
+    ["Capital Needed", capVal, analysis.hasManualCapital ? "Entered Margin" : "Est. Margin"],
+    ["ROI on Capital", showPnl ? roiVal : "🔒 --", isLive ? "Current MTM" : "Realized"],
+    ["Intrinsic / Time", showPnl ? `${window.OCEngine.formatCompactInrVal(analysis.intrinsicValue)} / ${window.OCEngine.formatCompactInrVal(analysis.timeValue)}` : "🔒 --", "Value Split"]
+  ];
+  leftPairs.forEach((p, idx) => {
+    const lx = leftX + idx * (leftW / 3);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#64748b";
+    ctx.font = `700 10.5px ${fontStack}`;
+    ctx.fillText(p[0].toUpperCase(), lx + leftW / 6, curLegY + 26);
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `800 15px ${fontStack}`;
+    ctx.fillText(p[1], lx + leftW / 6, curLegY + 52);
+    ctx.fillStyle = "#64748b";
+    ctx.font = `500 10.5px ${fontStack}`;
+    ctx.fillText(p[2], lx + leftW / 6, curLegY + 72);
+  });
+
+  // RIGHT 1: 8-Metric Sensibull Strip (2 rows x 4 cols)
+  const mCols = 4;
+  const mGap = 10;
+  const mW = (rightW - mGap * (mCols - 1)) / mCols;
+  const mH = 72;
+  const capStr = analysis.capitalNeeded > 0 ? `₹${window.OCEngine.formatCompactInrVal(analysis.capitalNeeded)}` : "--";
+  const maxProfTxt = !showPnl
+    ? "🔒 --"
+    : (analysis.maxProfitUnlimited ? "Unlimited" : `${fmtSigned(analysis.maxProfit)}${analysis.maxProfitPct !== null ? ` (+${analysis.maxProfitPct}%)` : ""}`);
+  const profLeftTxt = !showPnl
+    ? "🔒 --"
+    : (!isLive ? "Settled" : (analysis.maxProfitUnlimited ? "Unlimited" : `${fmtSigned(analysis.profitLeft)}${analysis.profitLeftPct !== null ? ` (${analysis.profitLeftPct}%)` : ""}`));
+  const beTxt = maskStrikes
+    ? "🔒 Subscriber Only"
+    : (analysis.breakevens.length > 0
+        ? analysis.breakevens.map(b => `${b.toLocaleString("en-IN")} (${(((b - analysis.spot) / Math.max(1, analysis.spot)) * 100).toFixed(1)}%)`).join(" / ")
+        : "None");
+
+  const metrics = [
+    { lbl: "PROFIT LEFT", val: profLeftTxt, color: isLive ? "#059669" : "#475569" },
+    { lbl: "MAX PROFIT", val: maxProfTxt, color: "#059669" },
+    { lbl: "MAX LOSS", val: showPnl ? (analysis.maxLossUnlimited ? "Unlimited" : fmtSigned(analysis.maxLoss)) : "🔒 --", color: "#dc2626" },
+    { lbl: "BREAKEVEN", val: beTxt, color: "#0f172a" },
+    { lbl: "POP (PROBABILITY)", val: `${analysis.popPct}%`, color: "#059669" },
+    { lbl: "REWARD / RISK", val: analysis.rewardRisk, color: "#0f172a" },
+    { lbl: "THETA / VEGA", val: showPnl ? `${fmtSigned(analysis.portfolioGreeks.theta)} / ${fmtSigned(analysis.portfolioGreeks.vega)}` : "🔒 --", color: "#1d4ed8" },
+    { lbl: "CAPITAL NEEDED", val: capStr, color: "#1d4ed8" }
+  ];
+
+  metrics.forEach((m, idx) => {
+    const r = Math.floor(idx / mCols);
+    const c = idx % mCols;
+    const mx = rightX + c * (mW + mGap);
+    const my = contentTop + r * (mH + 10);
+    drawCanvasRoundedRect(ctx, mx, my, mW, mH, 10);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#64748b";
+    ctx.font = `700 10.5px ${fontStack}`;
+    ctx.fillText(m.lbl, mx + 12, my + 24);
+    ctx.fillStyle = m.color;
+    ctx.font = `800 15.5px ${fontStack}`;
+    ctx.fillText(fitCanvasText(ctx, m.val, mW - 22), mx + 12, my + 52);
+  });
+
+  // RIGHT 2: Embedded Live Payoff Graph Card
+  const graphCardY = contentTop + 164;
+  const graphCardH = 376;
+  drawCanvasRoundedRect(ctx, rightX, graphCardY, rightW, graphCardH, 12);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Graph Legend Header
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#0f172a";
+  ctx.font = `700 13px ${fontStack}`;
+  ctx.fillText("Payoff Graph & Live Open Interest", rightX + 16, graphCardY + 22);
+
+  const legItems = [
+    { label: "On Expiry", color: "#16a34a" },
+    { label: "On Target Date", color: "#2563eb" },
+    { label: "Call OI", color: "#ef4444" },
+    { label: "Put OI", color: "#10b981" }
+  ];
+  let lgX = rightX + rightW - 16;
+  ctx.font = `600 11.5px ${fontStack}`;
+  for (let i = legItems.length - 1; i >= 0; i--) {
+    const it = legItems[i];
+    const tw = ctx.measureText(it.label).width;
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#475569";
+    ctx.fillText(it.label, lgX, graphCardY + 22);
+    ctx.fillStyle = it.color;
+    ctx.fillRect(lgX - tw - 16, graphCardY + 17, 10, 10);
+    lgX -= (tw + 32);
+  }
+
+  window.OCEngine.drawPayoffChartOnCanvas(
+    ctx,
+    { x: rightX + 6, y: graphCardY + 38, w: rightW - 12, h: graphCardH - 44 },
+    analysis,
+    { maskStrikes, showPnl, showOi: true }
+  );
+
+  // BOTTOM: Day-by-Day Activity Strip
+  if (recentDays.length > 0) {
+    const dY = contentTop + bodyH + 16;
+    drawCanvasRoundedRect(ctx, leftX, dY, cardW - 48, dayStripH, 12);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#1e3a8a";
+    ctx.font = `700 12px ${fontStack}`;
+    ctx.fillText("📅 DAY-BY-DAY ACTIVITY LOG", leftX + 16, dY + 24);
+
+    const slotW = (cardW - 80) / recentDays.length;
+    recentDays.forEach((dr, idx) => {
+      const sx = leftX + 16 + idx * slotW;
+      const tPnl = Math.round(dr.totalPnl || 0);
+      const dayTxt = `${dr.date || "--"} • ${dr.remark || "Snapshot"}`;
+      ctx.fillStyle = "#475569";
+      ctx.font = `600 11.5px ${fontStack}`;
+      ctx.fillText(fitCanvasText(ctx, dayTxt, slotW - 18), sx, dY + 46);
+      ctx.fillStyle = showPnl ? (tPnl >= 0 ? "#059669" : "#dc2626") : "#94a3b8";
+      ctx.font = `800 12.5px ${fontStack}`;
+      ctx.fillText(showPnl ? `Cum P&L: ${fmtSigned(tPnl)}` : "Cum P&L: 🔒 --", sx, dY + 63);
+    });
+  }
+
+  // Footer
+  const footerY = cardY + cardH - 52;
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cardX + 24, footerY);
+  ctx.lineTo(cardX + cardW - 24, footerY);
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#2563eb";
+  ctx.font = `700 13.5px ${fontStack}`;
+  ctx.fillText("🌐 https://mehul26587.github.io/option-selling/", cardX + 24, footerY + 26);
+
+  const stamp = typeof getISTNowParts === "function" ? getISTNowParts().dateTime : new Date().toLocaleDateString("en-IN");
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#64748b";
+  ctx.font = `500 12.5px ${fontStack}`;
+  ctx.fillText(`Generated ${stamp} IST  •  Educational & Analytical Study Only`, cardX + cardW - 24, footerY + 26);
+  ctx.restore();
+
+  const dataUrl = canvas.toDataURL("image/png");
+  return new Promise(resolve => {
+    canvas.toBlob(blob => {
+      resolve({
+        dataUrl,
+        blob: blob || null,
+        fileName: `LiveIPO-${commonId}-Analytics-${String(trade.index || "NIFTY").toUpperCase()}.png`
+      });
+    }, "image/png");
+  });
+}
+
 function setShareModalStatusBanner(msg, isWarn) {
   const banner = document.getElementById("shareTradeStatusBanner");
   if (!banner) return;
@@ -4010,6 +4435,15 @@ function setShareModalStatusBanner(msg, isWarn) {
   }
 }
 
+function setShareCardMode(mode) {
+  _activeShareCardMode = mode === "compact" ? "compact" : "full";
+  const fullBtn = document.getElementById("shareModeFullBtn");
+  const cmpBtn = document.getElementById("shareModeCompactBtn");
+  if (fullBtn) fullBtn.classList.toggle("active", _activeShareCardMode === "full");
+  if (cmpBtn) cmpBtn.classList.toggle("active", _activeShareCardMode === "compact");
+  refreshShareTradePreview(true);
+}
+
 async function refreshShareTradePreview(preserveCaption) {
   const trade = typeof findMultiStrikeTradeById === "function" ? findMultiStrikeTradeById(_activeShareTradeId) : null;
   if (!trade) return null;
@@ -4018,7 +4452,9 @@ async function refreshShareTradePreview(preserveCaption) {
   const showPnlEl = document.getElementById("shareShowPnlToggle");
   const showPnl = showPnlEl ? Boolean(showPnlEl.checked) : true;
 
-  const result = await renderTradeScreenshotPng(trade, { maskStrikes, showPnl });
+  const result = _activeShareCardMode === "compact"
+    ? await renderTradeScreenshotPng(trade, { maskStrikes, showPnl })
+    : await renderFullSensibullAnalyticsPng(trade, { maskStrikes, showPnl });
   _activeShareImageBlob = result.blob;
   _activeShareImageDataUrl = result.dataUrl;
   _activeShareFileName = result.fileName;
@@ -4033,7 +4469,7 @@ async function refreshShareTradePreview(preserveCaption) {
   return result;
 }
 
-async function openShareTradeScreenshotModal(tradeIdOrNo) {
+async function openShareTradeScreenshotModal(tradeIdOrNo, modeOpt) {
   const trade = typeof findMultiStrikeTradeById === "function" ? findMultiStrikeTradeById(tradeIdOrNo) : null;
   if (!trade) {
     if (typeof showToast === "function") showToast("⚠️ Trade મળ્યો નથી.");
@@ -4041,6 +4477,12 @@ async function openShareTradeScreenshotModal(tradeIdOrNo) {
   }
   const commonId = typeof getCommonTradeId === "function" ? getCommonTradeId(trade) : `TRD-${100 + (trade.tradeNo || 1)}`;
   _activeShareTradeId = commonId;
+  _activeShareCardMode = modeOpt === "compact" ? "compact" : "full";
+
+  const fullBtn = document.getElementById("shareModeFullBtn");
+  const cmpBtn = document.getElementById("shareModeCompactBtn");
+  if (fullBtn) fullBtn.classList.toggle("active", _activeShareCardMode === "full");
+  if (cmpBtn) cmpBtn.classList.toggle("active", _activeShareCardMode === "compact");
 
   const badge = document.getElementById("shareTradeModalIdBadge");
   if (badge) badge.textContent = `(${commonId})`;
@@ -4171,6 +4613,7 @@ if (typeof document !== "undefined") {
 if (typeof window !== "undefined") {
   window.openShareTradeScreenshotModal = openShareTradeScreenshotModal;
   window.closeShareTradeScreenshotModal = closeShareTradeScreenshotModal;
+  window.setShareCardMode = setShareCardMode;
   window.refreshShareTradePreview = refreshShareTradePreview;
   window.copyShareTradeImageToClipboard = copyShareTradeImageToClipboard;
   window.shareTradeNatively = shareTradeNatively;

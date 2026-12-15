@@ -1187,12 +1187,344 @@ function buildTradeExecutionToggleHtml(tradeKey, isTaken, opts) {
   `;
 }
 
+// ========================================================
+// PER-TRADE DAY-BY-DAY ACTIVITY LOG & SENSIBULL ANALYZER
+// ========================================================
+function buildTradeSnapshotRow(trade, remarkText, sourceTag, prevTotal) {
+  const orderedLegs = getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually));
+  const sym = trade.index || "NIFTY";
+  const spotVal = (window.OCEngine && typeof window.OCEngine.getSpot === "function")
+    ? Number(window.OCEngine.getSpot(sym) || 0)
+    : 0;
+  const nowParts = getISTNowParts();
+  const isLive = String(trade.status || "").toUpperCase() === "LIVE";
+  const totalPnl = Math.round(
+    typeof trade.totalProfit === "number"
+      ? trade.totalProfit
+      : orderedLegs.reduce((s, l) => s + (Number(l.netPnl) || 0), 0)
+  );
+  const legPrices = orderedLegs.map(l => ({
+    strike: String(l.strike || ""),
+    type: String(l.type || "PE").toUpperCase(),
+    action: String(l.action || "S").toUpperCase(),
+    lots: Number(l.lots) || 1,
+    ltp: +Number((!isLive && l.exitPrice !== undefined) ? l.exitPrice : (l.ltp !== undefined ? l.ltp : l.entry || 0)).toFixed(2)
+  }));
+  const prevNum = typeof prevTotal === "number" ? prevTotal : null;
+  const dayPnl = prevNum !== null ? Math.round(totalPnl - prevNum) : totalPnl;
+  return {
+    date: nowParts.dmyDate,
+    dateTime: nowParts.dateTime,
+    spot: +Number(spotVal || 0).toFixed(2),
+    legPrices,
+    dayPnl,
+    totalPnl,
+    remark: remarkText || (isLive ? "Live Market Snapshot" : "Position Closed"),
+    source: sourceTag || "manual"
+  };
+}
+
+function upsertAutoDailySnapshotForTrade(trade) {
+  if (!trade || typeof trade !== "object") return false;
+  if (!Array.isArray(trade.dayByDayHistory)) trade.dayByDayHistory = [];
+  const nowParts = getISTNowParts();
+  const todayStr = nowParts.dmyDate;
+  const autoIdx = trade.dayByDayHistory.findIndex(r => r && r.date === todayStr && r.source === "auto");
+  const prevRow = autoIdx > 0
+    ? trade.dayByDayHistory[autoIdx - 1]
+    : (autoIdx < 0 && trade.dayByDayHistory.length > 0 ? trade.dayByDayHistory[trade.dayByDayHistory.length - 1] : null);
+  const prevTotal = prevRow ? Number(prevRow.totalPnl || 0) : 0;
+  const nextRow = buildTradeSnapshotRow(trade, "Auto Market Update", "auto", prevTotal);
+  if (autoIdx >= 0) {
+    const cur = trade.dayByDayHistory[autoIdx];
+    if (cur.totalPnl === nextRow.totalPnl && cur.spot === nextRow.spot) return false;
+    trade.dayByDayHistory[autoIdx] = nextRow;
+    return true;
+  }
+  trade.dayByDayHistory.push(nextRow);
+  if (trade.dayByDayHistory.length > 45) {
+    trade.dayByDayHistory = trade.dayByDayHistory.slice(-45);
+  }
+  return true;
+}
+
+function getEffectiveTradeDayHistory(trade) {
+  const existing = Array.isArray(trade && trade.dayByDayHistory) ? trade.dayByDayHistory : [];
+  if (existing.length > 0) return existing;
+  const orderedLegs = getOrderedBasketLegs((trade && trade.legs) || [], Boolean(trade && trade.editedManually));
+  const isLive = String((trade && trade.status) || "").toUpperCase() === "LIVE";
+  const spotNow = (window.OCEngine && typeof window.OCEngine.getSpot === "function")
+    ? Number(window.OCEngine.getSpot((trade && trade.index) || "NIFTY") || 0)
+    : 0;
+  const totalPnl = Math.round((trade && trade.totalProfit) || 0);
+  const rows = [
+    {
+      date: (trade && trade.date) || "--",
+      dateTime: (trade && trade.entryDateTime) || (trade && trade.date) || "--",
+      spot: spotNow,
+      legPrices: orderedLegs.map(l => ({
+        strike: String(l.strike || ""),
+        type: String(l.type || "PE").toUpperCase(),
+        action: String(l.action || "S").toUpperCase(),
+        lots: Number(l.lots) || 1,
+        ltp: +Number(l.entry || 0).toFixed(2)
+      })),
+      dayPnl: 0,
+      totalPnl: 0,
+      remark: "Trade Entry",
+      source: "baseline"
+    }
+  ];
+  if (!isLive || totalPnl !== 0) {
+    rows.push({
+      date: !isLive && trade.exitDateTime ? String(trade.exitDateTime).split(" ")[0] : getISTNowParts().dmyDate,
+      dateTime: !isLive && trade.exitDateTime ? trade.exitDateTime : getISTNowParts().dateTime,
+      spot: spotNow,
+      legPrices: orderedLegs.map(l => ({
+        strike: String(l.strike || ""),
+        type: String(l.type || "PE").toUpperCase(),
+        action: String(l.action || "S").toUpperCase(),
+        lots: Number(l.lots) || 1,
+        ltp: +Number((!isLive && l.exitPrice !== undefined) ? l.exitPrice : (l.ltp !== undefined ? l.ltp : l.entry || 0)).toFixed(2)
+      })),
+      dayPnl: totalPnl,
+      totalPnl,
+      remark: isLive ? "Current Live MTM" : "Final Exit (Closed)",
+      source: "baseline"
+    });
+  }
+  return rows;
+}
+
+function captureLiveTradeDaySnapshot(tradeIdOrNo, customRemarkOpt) {
+  const trades = getMultiStrikeTrades();
+  const trade = findMultiStrikeTradeById(tradeIdOrNo, trades);
+  if (!trade) return;
+  if (!Array.isArray(trade.dayByDayHistory)) trade.dayByDayHistory = [];
+  const prevRow = trade.dayByDayHistory.length > 0 ? trade.dayByDayHistory[trade.dayByDayHistory.length - 1] : null;
+  const prevTotal = prevRow ? Number(prevRow.totalPnl || 0) : 0;
+  const inputEl = document.getElementById("analyzerDayRemarkInput");
+  const remark = (customRemarkOpt !== undefined ? String(customRemarkOpt) : (inputEl ? inputEl.value : "")).trim()
+    || (String(trade.status || "").toUpperCase() === "LIVE" ? "Intraday / Daily Activity Check" : "Post-Exit Record");
+  trade.dayByDayHistory.push(buildTradeSnapshotRow(trade, remark, "manual", prevTotal));
+  saveMultiStrikeTrades(trades);
+  if (typeof syncTradesToCloudWorker === "function") syncTradesToCloudWorker(trades);
+  if (inputEl) inputEl.value = "";
+  openTradeDetailByIdModal(getCommonTradeId(trade), { preserveState: true, subTab: "pnlTable" });
+  if (typeof showToast === "function") showToast(`📸 Day activity saved for ${getCommonTradeId(trade)}!`);
+}
+
+function deleteTradeDayActivityRow(tradeIdOrNo, rowIndex) {
+  const trades = getMultiStrikeTrades();
+  const trade = findMultiStrikeTradeById(tradeIdOrNo, trades);
+  if (!trade || !Array.isArray(trade.dayByDayHistory)) return;
+  if (rowIndex < 0 || rowIndex >= trade.dayByDayHistory.length) return;
+  trade.dayByDayHistory.splice(rowIndex, 1);
+  saveMultiStrikeTrades(trades);
+  if (typeof syncTradesToCloudWorker === "function") syncTradesToCloudWorker(trades);
+  openTradeDetailByIdModal(getCommonTradeId(trade), { preserveState: true, subTab: "pnlTable" });
+}
+
+let _analyzerState = {
+  tradeId: "",
+  subTab: "payoff",
+  enabledLegs: null,
+  targetSpot: null,
+  targetDte: null,
+  maxDte: 7,
+  zoomLevel: 0,
+  addBookedPnl: true,
+  breakevenMode: "expiry",
+  hoverSpot: null
+};
+
+function getAnalyzerAnalysisForTrade(trade) {
+  if (!window.OCEngine || typeof window.OCEngine.analyzeBasket !== "function") return null;
+  return window.OCEngine.analyzeBasket(trade, {
+    enabledLegIndices: _analyzerState.enabledLegs,
+    targetSpot: _analyzerState.targetSpot,
+    targetDte: _analyzerState.targetDte,
+    zoomLevel: _analyzerState.zoomLevel,
+    addBookedPnl: _analyzerState.addBookedPnl
+  });
+}
+
+function drawAnalyzerPayoffCanvas(analysis) {
+  const canvas = document.getElementById("analyzerPayoffCanvas");
+  if (!canvas || !analysis || !window.OCEngine || typeof window.OCEngine.drawPayoffChartOnCanvas !== "function") return;
+  const dpr = (typeof window !== "undefined" && window.devicePixelRatio) ? Math.min(2, window.devicePixelRatio) : 1;
+  const cssW = canvas.clientWidth || 680;
+  const cssH = canvas.clientHeight || 310;
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.save();
+  if (typeof ctx.setTransform === "function") ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  window.OCEngine.drawPayoffChartOnCanvas(ctx, { x: 0, y: 0, w: cssW, h: cssH }, analysis, {
+    showPnl: true,
+    showOi: true,
+    hoverSpot: _analyzerState.hoverSpot
+  });
+  ctx.restore();
+}
+
+function updateAnalyzerDynamicViews(tradeOpt) {
+  const trade = tradeOpt || findMultiStrikeTradeById(_analyzerState.tradeId);
+  if (!trade) return;
+  const analysis = getAnalyzerAnalysisForTrade(trade);
+  if (!analysis) return;
+
+  drawAnalyzerPayoffCanvas(analysis);
+
+  const spotValEl = document.getElementById("analyzerTargetSpotVal");
+  if (spotValEl) {
+    const diffPct = analysis.spot > 0 ? (((analysis.targetSpot - analysis.spot) / analysis.spot) * 100).toFixed(1) : "0.0";
+    spotValEl.textContent = `${analysis.targetSpot.toFixed(2)} (${Number(diffPct) >= 0 ? "+" : ""}${diffPct}%)`;
+  }
+  const dteValEl = document.getElementById("analyzerTargetDteVal");
+  if (dteValEl) {
+    dteValEl.textContent = `${analysis.targetDte}D to expiry`;
+  }
+
+  const beEl = document.getElementById("analyzerBreakevenValue");
+  if (beEl) {
+    const beList = _analyzerState.breakevenMode === "target" && analysis.targetBreakevens.length > 0
+      ? analysis.targetBreakevens
+      : analysis.breakevens;
+    beEl.textContent = beList.length > 0
+      ? beList.map(be => {
+          const pct = analysis.spot > 0 ? (((be - analysis.spot) / analysis.spot) * 100).toFixed(1) : "0.0";
+          return `${be.toLocaleString("en-IN")} (${Number(pct) >= 0 ? "+" : ""}${pct}%)`;
+        }).join(" / ")
+      : "None";
+  }
+
+  const hoverBar = document.getElementById("analyzerHoverOiBar");
+  if (hoverBar) {
+    const focusSpot = _analyzerState.hoverSpot !== null ? _analyzerState.hoverSpot : analysis.targetSpot;
+    let nearestOi = null;
+    let bestDist = Infinity;
+    (analysis.oiBars || []).forEach(b => {
+      const dist = Math.abs(b.strike - focusSpot);
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearestOi = b;
+      }
+    });
+    const expAtFocus = Math.round(analysis.evalExpiryPnl(focusSpot));
+    const tgtAtFocus = Math.round(analysis.evalTargetPnl(focusSpot, analysis.targetDte));
+    const callTxt = nearestOi ? window.OCEngine.formatOiCrOrL(nearestOi.callOi) : "--";
+    const putTxt = nearestOi ? window.OCEngine.formatOiCrOrL(nearestOi.putOi) : "--";
+    const strikeLbl = nearestOi ? nearestOi.strike : Math.round(focusSpot);
+    hoverBar.innerHTML = `
+      <span>OI at <strong>${strikeLbl}</strong>:</span>
+      <span style="color:#dc2626; font-weight:700;">Call OI ${callTxt}</span>
+      <span style="color:#059669; font-weight:700;">Put OI ${putTxt}</span>
+      <span style="color:#475569;">| Expiry P&amp;L: <strong style="color:${expAtFocus >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(expAtFocus)}</strong></span>
+      <span style="color:#475569;">Target P&amp;L: <strong style="color:${tgtAtFocus >= 0 ? "#2563eb" : "#dc2626"};">${formatSignedInr(tgtAtFocus)}</strong></span>
+    `;
+  }
+}
+
+function attachAnalyzerCanvasListeners() {
+  const canvas = document.getElementById("analyzerPayoffCanvas");
+  if (!canvas || canvas._analyzerBound) return;
+  canvas._analyzerBound = true;
+  canvas.addEventListener("mousemove", (ev) => {
+    const trade = findMultiStrikeTradeById(_analyzerState.tradeId);
+    if (!trade) return;
+    const analysis = getAnalyzerAnalysisForTrade(trade);
+    if (!analysis) return;
+    const rect = canvas.getBoundingClientRect();
+    const relX = ev.clientX - rect.left;
+    const padLeft = 60;
+    const padRight = 52;
+    const plotW = Math.max(80, rect.width - padLeft - padRight);
+    const ratio = Math.max(0, Math.min(1, (relX - padLeft) / plotW));
+    _analyzerState.hoverSpot = analysis.spotMin + ratio * (analysis.spotMax - analysis.spotMin);
+    updateAnalyzerDynamicViews(trade);
+  });
+  canvas.addEventListener("mouseleave", () => {
+    _analyzerState.hoverSpot = null;
+    updateAnalyzerDynamicViews();
+  });
+}
+
+function switchAnalyzerSubTab(tabKey) {
+  _analyzerState.subTab = tabKey || "payoff";
+  openTradeDetailByIdModal(_analyzerState.tradeId, { preserveState: true, subTab: _analyzerState.subTab });
+}
+
+function toggleAnalyzerLegEnabled(legIdx) {
+  if (!(_analyzerState.enabledLegs instanceof Set)) return;
+  if (_analyzerState.enabledLegs.has(legIdx)) _analyzerState.enabledLegs.delete(legIdx);
+  else _analyzerState.enabledLegs.add(legIdx);
+  openTradeDetailByIdModal(_analyzerState.tradeId, { preserveState: true });
+}
+
+function onAnalyzerTargetSpotChange(val) {
+  _analyzerState.targetSpot = parseFloat(val);
+  updateAnalyzerDynamicViews();
+}
+
+function stepAnalyzerTargetSpot(delta) {
+  const trade = findMultiStrikeTradeById(_analyzerState.tradeId);
+  const analysis = trade ? getAnalyzerAnalysisForTrade(trade) : null;
+  const step = (window.OCEngine && analysis && window.OCEngine.catalog[analysis.symbol]) ? window.OCEngine.catalog[analysis.symbol].step : 50;
+  const cur = _analyzerState.targetSpot || (analysis ? analysis.spot : 25600);
+  _analyzerState.targetSpot = +(cur + delta * step).toFixed(2);
+  const slider = document.getElementById("analyzerTargetSpotSlider");
+  if (slider) slider.value = _analyzerState.targetSpot;
+  updateAnalyzerDynamicViews(trade);
+}
+
+function resetAnalyzerTargetSpot() {
+  const trade = findMultiStrikeTradeById(_analyzerState.tradeId);
+  const analysis = trade ? getAnalyzerAnalysisForTrade(trade) : null;
+  _analyzerState.targetSpot = analysis ? analysis.spot : null;
+  const slider = document.getElementById("analyzerTargetSpotSlider");
+  if (slider && _analyzerState.targetSpot) slider.value = _analyzerState.targetSpot;
+  updateAnalyzerDynamicViews(trade);
+}
+
+function onAnalyzerTargetDteChange(val) {
+  _analyzerState.targetDte = Math.max(0, parseInt(val, 10) || 0);
+  updateAnalyzerDynamicViews();
+}
+
+function resetAnalyzerTargetDte() {
+  const trade = findMultiStrikeTradeById(_analyzerState.tradeId);
+  const analysis = trade ? getAnalyzerAnalysisForTrade(trade) : null;
+  _analyzerState.targetDte = analysis ? analysis.currentDte : 0;
+  const slider = document.getElementById("analyzerTargetDteSlider");
+  if (slider) slider.value = _analyzerState.targetDte;
+  updateAnalyzerDynamicViews(trade);
+}
+
+function toggleAnalyzerZoom() {
+  _analyzerState.zoomLevel = _analyzerState.zoomLevel > 0 ? 0 : 1;
+  openTradeDetailByIdModal(_analyzerState.tradeId, { preserveState: true });
+}
+
+function toggleAnalyzerBookedPnl(checked) {
+  _analyzerState.addBookedPnl = Boolean(checked);
+  openTradeDetailByIdModal(_analyzerState.tradeId, { preserveState: true });
+}
+
+function setAnalyzerBreakevenMode(mode) {
+  _analyzerState.breakevenMode = mode === "target" ? "target" : "expiry";
+  openTradeDetailByIdModal(_analyzerState.tradeId, { preserveState: true });
+}
+
 function closeTradeDetailByIdModal() {
   const overlay = document.getElementById("commonTradeDetailModalOverlay");
   if (overlay) overlay.style.display = "none";
 }
 
-function openTradeDetailByIdModal(tradeIdOrQuery) {
+function openTradeDetailByIdModal(tradeIdOrQuery, opts) {
   const trade = findMultiStrikeTradeById(tradeIdOrQuery);
   if (!trade) {
     const msg = `⚠️ Trade ID "${String(tradeIdOrQuery || "").trim()}" મળ્યો નથી.`;
@@ -1215,38 +1547,419 @@ function openTradeDetailByIdModal(tradeIdOrQuery) {
   const pnlText = `${totalProfit >= 0 ? "+" : "-"}₹${Math.abs(totalProfit).toLocaleString("en-IN")}`;
   const isTaken = (!isAdminCtx && accessCtx.isLoggedIn) ? isTradeExecutedByUser(trade, accessCtx.email) : false;
 
-  const legRowsHtml = orderedLegs.map((leg, i) => {
-    const legAction = String(leg.action || "S").toUpperCase();
-    const legType = String(leg.type || "PE").toUpperCase();
-    const legLots = Number(leg.lots) || 1;
-    const entryVal = Number(leg.entry) || 0;
-    const exitOrLtpRaw = (!isLive && leg.exitPrice !== undefined) ? leg.exitPrice : leg.ltp;
-    const exitOrLtp = Number(exitOrLtpRaw !== undefined ? exitOrLtpRaw : entryVal) || 0;
-    const legPnl = Math.round(leg.netPnl || 0);
-    const legPnlText = `${legPnl >= 0 ? "+" : "-"}₹${Math.abs(legPnl).toLocaleString("en-IN")}`;
-    return `
-      <tr>
-        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;">${i + 1}</td>
-        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700;">${canSeeFull ? escapePlanHtml(leg.strike) : "🔒 Locked"}</td>
-        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span class="badge-option-${legType.toLowerCase()}">${legType}</span></td>
-        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span class="badge-action-${legAction.toLowerCase()}">${legAction}</span> <span style="font-size:11px; color:#64748b; font-weight:600;">(${canSeeFull ? `${legLots} Lot${legLots === 1 ? "" : "s"}` : "--"})</span></td>
-        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;">${canSeeFull ? `₹${entryVal.toFixed(2)}` : "🔒 Locked"}</td>
-        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;">${canSeeFull ? `₹${exitOrLtp.toFixed(2)}` : "🔒 Locked"}</td>
-        <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:${canSeeFull ? (legPnl >= 0 ? "#059669" : "#dc2626") : "#94a3b8"};">${canSeeFull ? legPnlText : "🔒 Locked"}</td>
-      </tr>
-    `;
-  }).join("");
+  const preserveState = Boolean(opts && opts.preserveState && _analyzerState.tradeId === commonId);
+  if (!preserveState) {
+    _analyzerState.tradeId = commonId;
+    _analyzerState.subTab = (opts && opts.subTab) || "payoff";
+    _analyzerState.enabledLegs = new Set(orderedLegs.map((_, idx) => idx));
+    _analyzerState.zoomLevel = 0;
+    _analyzerState.addBookedPnl = true;
+    _analyzerState.breakevenMode = "expiry";
+    _analyzerState.hoverSpot = null;
+    _analyzerState.targetSpot = null;
+    _analyzerState.targetDte = null;
+  } else if (opts && opts.subTab) {
+    _analyzerState.subTab = opts.subTab;
+  }
+
+  const tradeForCalc = { ...trade, legs: orderedLegs };
+  const analysis = canSeeFull ? getAnalyzerAnalysisForTrade(tradeForCalc) : null;
+  if (analysis) {
+    if (_analyzerState.targetSpot === null) _analyzerState.targetSpot = analysis.spot;
+    if (_analyzerState.targetDte === null) _analyzerState.targetDte = analysis.currentDte;
+    _analyzerState.maxDte = Math.max(7, analysis.currentDte);
+  }
 
   const footerActionsHtml = isAdminCtx
     ? `
-      <button type="button" class="admin-btn-primary" style="background:linear-gradient(135deg,#10b981 0%,#059669 100%);" onclick="closeTradeDetailByIdModal(); if(typeof buildNewTradeFromTradeId==='function') buildNewTradeFromTradeId('${escapePlanHtml(commonId)}');">🧬 Build New Trade from ${escapePlanHtml(commonId)}</button>
+      <button type="button" class="admin-btn-primary" style="background:linear-gradient(135deg,#059669 0%,#047857 100%);" onclick="closeTradeDetailByIdModal(); if(typeof openShareTradeScreenshotModal==='function') openShareTradeScreenshotModal('${escapePlanHtml(commonId)}', 'full');">📤 Share Full Analytics Screenshot</button>
       <button type="button" class="admin-btn-primary" onclick="closeTradeDetailByIdModal(); if(typeof openEditBasketTradeModal==='function') openEditBasketTradeModal('${escapePlanHtml(commonId)}');">✏️ Edit Basket</button>
-      <button type="button" class="admin-btn-primary" style="background:linear-gradient(135deg,#059669 0%,#047857 100%);" onclick="closeTradeDetailByIdModal(); if(typeof openShareTradeScreenshotModal==='function') openShareTradeScreenshotModal('${escapePlanHtml(commonId)}');">📤 Share Screenshot</button>
+      <button type="button" class="admin-btn-primary" style="background:linear-gradient(135deg,#10b981 0%,#059669 100%);" onclick="closeTradeDetailByIdModal(); if(typeof buildNewTradeFromTradeId==='function') buildNewTradeFromTradeId('${escapePlanHtml(commonId)}');">🧬 Build New Trade from ${escapePlanHtml(commonId)}</button>
       <button type="button" class="btn-export" onclick="closeTradeDetailByIdModal(); if(typeof openAdminTradeExecutionBreakdownModal==='function') openAdminTradeExecutionBreakdownModal('${escapePlanHtml(commonId)}');">👥 Executed vs Not</button>
     `
     : (canSeeFull && accessCtx.isLoggedIn
         ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><span style="font-size:12px; color:#475569; font-weight:600;">My Execution Status:</span>${buildTradeExecutionToggleHtml(commonId, isTaken, { compact: false })}</div>`
         : (!canSeeFull ? `<button type="button" class="btn-select-plan" style="width:auto; padding:7px 14px; font-size:12.5px;" onclick="closeTradeDetailByIdModal(); handleLockedFeatureClick();">🔓 Unlock Live Trade Details</button>` : ""));
+
+  let bodyHtml = "";
+  if (!canSeeFull || !analysis) {
+    const legRowsHtml = orderedLegs.map((leg, i) => {
+      const legAction = String(leg.action || "S").toUpperCase();
+      const legType = String(leg.type || "PE").toUpperCase();
+      return `
+        <tr>
+          <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;">${i + 1}</td>
+          <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700;"><span style="color:#b45309;">🔒 Locked</span></td>
+          <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span class="badge-option-${legType.toLowerCase()}">${legType}</span></td>
+          <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span class="badge-action-${legAction.toLowerCase()}">${legAction}</span> <span style="font-size:11px; color:#64748b; font-weight:600;">(--)</span></td>
+          <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span style="color:#94a3b8;">🔒 Locked</span></td>
+          <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span style="color:#94a3b8;">🔒 Locked</span></td>
+          <td style="padding:8px 10px; border-bottom:1px solid #e2e8f0; text-align:center;"><span style="color:#94a3b8;">🔒 Locked</span></td>
+        </tr>
+      `;
+    }).join("");
+    bodyHtml = `
+      <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:10px; padding:12px 14px; margin-bottom:14px; font-size:13px; color:#92400e;">
+        🔒 <strong>Active LIVE Signal Locked:</strong> Subscribe or log in with an active plan to unlock live strikes, entries, Payoff Graph, Greeks, and Day-by-Day analytics.
+      </div>
+      <div class="table-responsive" style="border:1px solid #cbd5e1; border-radius:8px;">
+        <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+          <thead>
+            <tr style="background:#f8fafc; color:#475569; font-size:11px; text-transform:uppercase;">
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Sr</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Strike</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">CE/PE</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Action</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Entry</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Live LTP</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Net P&amp;L</th>
+            </tr>
+          </thead>
+          <tbody>${legRowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+  } else {
+    const capTxt = analysis.capitalNeeded > 0 ? `₹${window.OCEngine.formatCompactInrVal(analysis.capitalNeeded)}` : "--";
+    const capSub = analysis.hasManualCapital ? "Entered Margin" : "Est. NSE Margin";
+    const profitLeftStr = !isLive
+      ? "Settled (Closed)"
+      : (analysis.maxProfitUnlimited ? "Unlimited" : `${formatSignedInr(analysis.profitLeft)}${analysis.profitLeftPct !== null ? ` (${analysis.profitLeftPct >= 0 ? "+" : ""}${analysis.profitLeftPct}%)` : ""}`);
+    const lossLeftStr = !isLive
+      ? "₹0 (Closed)"
+      : (analysis.maxLossUnlimited ? "Unlimited" : formatSignedInr(analysis.lossLeft));
+    const maxProfitStr = analysis.maxProfitUnlimited
+      ? "Unlimited"
+      : `${formatSignedInr(analysis.maxProfit)}${analysis.maxProfitPct !== null ? ` (+${analysis.maxProfitPct}%)` : ""}`;
+    const maxLossStr = analysis.maxLossUnlimited ? "Unlimited" : formatSignedInr(analysis.maxLoss);
+    const activeBreakevens = _analyzerState.breakevenMode === "target" && analysis.targetBreakevens.length > 0
+      ? analysis.targetBreakevens
+      : analysis.breakevens;
+    const breakevenStr = activeBreakevens.length > 0
+      ? activeBreakevens.map(be => {
+          const pct = analysis.spot > 0 ? (((be - analysis.spot) / analysis.spot) * 100).toFixed(1) : "0.0";
+          return `${be.toLocaleString("en-IN")} (${Number(pct) >= 0 ? "+" : ""}${pct}%)`;
+        }).join(" / ")
+      : "None";
+
+    const legCardsHtml = analysis.legAnalytics.map((leg, i) => {
+      const isProfit = leg.pnl >= 0;
+      const actWord = leg.isBuy ? "BUY" : "SELL";
+      return `
+        <div class="sb-leg-card ${leg.enabled ? "" : "muted"}">
+          <div class="sb-leg-head">
+            <label style="display:flex; align-items:center; gap:7px; cursor:pointer; font-weight:700; font-size:12.5px; color:#0f172a;">
+              <input type="checkbox" ${leg.enabled ? "checked" : ""} onchange="toggleAnalyzerLegEnabled(${i})" style="width:15px; height:15px; cursor:pointer;">
+              <span class="badge-action-${leg.action.toLowerCase()}">${leg.action}</span>
+              <span>${escapePlanHtml(expText)} ${escapePlanHtml(leg.strike)} ${escapePlanHtml(leg.type)}</span>
+            </label>
+            <span style="font-size:11px; color:#64748b; font-weight:600;">${actWord} • ${leg.lots} Lot${leg.lots === 1 ? "" : "s"}</span>
+          </div>
+          <div class="sb-leg-meta">
+            <div><span style="color:#64748b;">Lots:</span> <strong>${leg.lots}</strong></div>
+            <div><span style="color:#64748b;">Avg:</span> <strong>₹${leg.entry.toFixed(2)}</strong></div>
+            <div><span style="color:#64748b;">${isLive ? "LTP:" : "Exit:"}</span> <strong style="color:#2563eb;">₹${leg.ltp.toFixed(2)}</strong></div>
+          </div>
+          <div class="sb-leg-foot">
+            <span>Booked: <strong style="color:#0f172a;">${formatSignedInr(leg.booked)}</strong></span>
+            <span>Unbooked: <strong style="color:${leg.unbooked >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(leg.unbooked)}</strong></span>
+            <span style="font-weight:800; color:${isProfit ? "#059669" : "#dc2626"};">P&amp;L: ${formatSignedInr(leg.pnl)}</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    // Sub-Tab 2: Payoff Table rows
+    const tableSpots = [];
+    for (let pct = -5; pct <= 5; pct += 1) {
+      tableSpots.push({ pct, spot: Math.round(analysis.spot * (1 + pct / 100)) });
+    }
+    const payoffTableHtml = `
+      <div class="table-responsive" style="border:1px solid #cbd5e1; border-radius:8px; max-height:360px; overflow-y:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+          <thead>
+            <tr style="background:#f8fafc; color:#475569; font-size:11px; text-transform:uppercase;">
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Spot Price</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Move %</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">On Target Date (${analysis.targetDte}D)</th>
+              <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">On Expiry</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tableSpots.map(row => {
+              const tgtP = Math.round(analysis.evalTargetPnl(row.spot, analysis.targetDte));
+              const expP = Math.round(analysis.evalExpiryPnl(row.spot));
+              const isAtm = row.pct === 0;
+              return `
+                <tr style="${isAtm ? "background:#eff6ff; font-weight:700;" : ""}">
+                  <td style="padding:7px 10px; border-bottom:1px solid #e2e8f0; text-align:center;">${row.spot.toLocaleString("en-IN")}${isAtm ? " (Spot)" : ""}</td>
+                  <td style="padding:7px 10px; border-bottom:1px solid #e2e8f0; text-align:center; color:${row.pct >= 0 ? "#059669" : "#dc2626"};">${row.pct > 0 ? "+" : ""}${row.pct}%</td>
+                  <td style="padding:7px 10px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:${tgtP >= 0 ? "#2563eb" : "#dc2626"};">${formatSignedInr(tgtP)}</td>
+                  <td style="padding:7px 10px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:${expP >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(expP)}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    // Sub-Tab 3: Day-by-Day Activity Table
+    const dayRows = getEffectiveTradeDayHistory(trade);
+    const hasCustomHistory = Array.isArray(trade.dayByDayHistory) && trade.dayByDayHistory.length > 0;
+    const dayByDayHtml = `
+      ${isAdminCtx ? `
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:9px 12px; margin-bottom:10px;">
+          <input type="text" id="analyzerDayRemarkInput" placeholder="Day activity / adjustment note (e.g. Theta decay holding, hedged roll)" style="flex:1; min-width:200px; padding:6px 10px; font-size:12px; border:1px solid #cbd5e1; border-radius:6px;">
+          <button type="button" class="admin-btn-primary" style="padding:6px 12px; font-size:11.5px; background:linear-gradient(135deg,#10b981 0%,#059669 100%);" onclick="captureLiveTradeDaySnapshot('${escapePlanHtml(commonId)}')">📸 Capture Live Snapshot</button>
+        </div>
+      ` : ""}
+      <div class="table-responsive" style="border:1px solid #cbd5e1; border-radius:8px; max-height:330px; overflow-y:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:12px;">
+          <thead>
+            <tr style="background:#f8fafc; color:#475569; font-size:10.5px; text-transform:uppercase;">
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Date / Time</th>
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Spot</th>
+              ${orderedLegs.map(l => `<th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">${escapePlanHtml(l.strike)} ${escapePlanHtml(l.type)} (${escapePlanHtml(l.action)})</th>`).join("")}
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Day P&amp;L</th>
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Total P&amp;L</th>
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Activity / Remark</th>
+              ${isAdminCtx && hasCustomHistory ? `<th style="padding:8px 6px; border-bottom:1px solid #cbd5e1;">Del</th>` : ""}
+            </tr>
+          </thead>
+          <tbody>
+            ${dayRows.map((dr, rIdx) => {
+              const dPnl = Math.round(dr.dayPnl || 0);
+              const tPnl = Math.round(dr.totalPnl || 0);
+              const prices = Array.isArray(dr.legPrices) ? dr.legPrices : [];
+              return `
+                <tr>
+                  <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; white-space:nowrap;"><strong>${escapePlanHtml(dr.dateTime || dr.date || "--")}</strong></td>
+                  <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center;">${Number(dr.spot) > 0 ? Number(dr.spot).toFixed(2) : "--"}</td>
+                  ${orderedLegs.map((_, lIdx) => {
+                    const lp = prices[lIdx];
+                    return `<td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center;">${lp && typeof lp.ltp === "number" ? `₹${lp.ltp.toFixed(2)}` : "--"}</td>`;
+                  }).join("")}
+                  <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:700; color:${dPnl >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(dPnl)}</td>
+                  <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center; font-weight:800; color:${tPnl >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(tPnl)}</td>
+                  <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; color:#334155;">${escapePlanHtml(dr.remark || "--")}</td>
+                  ${isAdminCtx && hasCustomHistory ? `<td style="padding:7px 6px; border-bottom:1px solid #e2e8f0; text-align:center;"><button type="button" onclick="deleteTradeDayActivityRow('${escapePlanHtml(commonId)}', ${rIdx})" style="border:none; background:#fee2e2; color:#dc2626; border-radius:4px; padding:2px 6px; font-size:11px; cursor:pointer;">✕</button></td>` : ""}
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    // Sub-Tab 4: Greeks Tab
+    const pg = analysis.portfolioGreeks;
+    const greeksHtml = `
+      <div class="sb-greeks-cards">
+        <div class="sb-greek-box">
+          <div class="lbl">Delta (Δ)</div>
+          <div class="val" style="color:${pg.delta >= 0 ? "#059669" : "#dc2626"};">${pg.delta}</div>
+          <div class="sub">Lot-Adjusted Bias</div>
+        </div>
+        <div class="sb-greek-box">
+          <div class="lbl">Theta (Θ / day)</div>
+          <div class="val" style="color:${pg.theta >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(pg.theta)}</div>
+          <div class="sub">Daily Time Decay</div>
+        </div>
+        <div class="sb-greek-box">
+          <div class="lbl">Vega (ν)</div>
+          <div class="val" style="color:${pg.vega >= 0 ? "#2563eb" : "#dc2626"};">${formatSignedInr(pg.vega)}</div>
+          <div class="sub">Per 1% IV Move</div>
+        </div>
+        <div class="sb-greek-box">
+          <div class="lbl">Gamma (Γ)</div>
+          <div class="val">${pg.gamma}</div>
+          <div class="sub">Delta Sensitivity</div>
+        </div>
+      </div>
+      <div class="table-responsive" style="border:1px solid #cbd5e1; border-radius:8px;">
+        <table style="width:100%; border-collapse:collapse; font-size:12px;">
+          <thead>
+            <tr style="background:#f8fafc; color:#475569; font-size:10.5px; text-transform:uppercase;">
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Leg</th>
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">IV %</th>
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Delta</th>
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Theta</th>
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Vega</th>
+              <th style="padding:8px 8px; border-bottom:1px solid #cbd5e1;">Gamma</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${analysis.legAnalytics.map(l => `
+              <tr>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; font-weight:700;">${l.action} ${l.lots}L ${escapePlanHtml(l.strike)} ${escapePlanHtml(l.type)}</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center;">${Number(l.iv).toFixed(2)}%</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center;">${(l.sign * l.greeks.delta).toFixed(2)}</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center; color:${(l.sign * l.greeks.theta) >= 0 ? "#059669" : "#dc2626"};">${(l.sign * l.greeks.theta).toFixed(2)}</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center;">${(l.sign * l.greeks.vega).toFixed(2)}</td>
+                <td style="padding:7px 8px; border-bottom:1px solid #e2e8f0; text-align:center;">${(l.sign * l.greeks.gamma).toFixed(4)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    const spotMinSlider = Math.round(analysis.spotMin);
+    const spotMaxSlider = Math.round(analysis.spotMax);
+    const subTabContent = _analyzerState.subTab === "payoffTable"
+      ? payoffTableHtml
+      : (_analyzerState.subTab === "pnlTable"
+          ? dayByDayHtml
+          : (_analyzerState.subTab === "greeks"
+              ? greeksHtml
+              : `
+                <div id="analyzerHoverOiBar" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:11.5px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; padding:6px 10px; margin-bottom:8px;">
+                  <span>OI &amp; Payoff Readout</span>
+                </div>
+                <div class="sb-payoff-canvas-wrap">
+                  <canvas id="analyzerPayoffCanvas"></canvas>
+                </div>
+                <div class="sb-sliders-grid">
+                  <div class="sb-slider-card">
+                    <div class="sb-slider-head">
+                      <span>${escapePlanHtml(analysis.symbol)} Target: <strong id="analyzerTargetSpotVal" style="color:#2563eb;">${analysis.targetSpot.toFixed(2)}</strong></span>
+                      <div style="display:flex; gap:5px; align-items:center;">
+                        <button type="button" class="btn-export" style="padding:1px 7px; font-size:11px;" onclick="stepAnalyzerTargetSpot(-1)">-</button>
+                        <button type="button" class="btn-export" style="padding:1px 7px; font-size:11px;" onclick="stepAnalyzerTargetSpot(1)">+</button>
+                        <button type="button" onclick="resetAnalyzerTargetSpot()" style="border:none; background:none; color:#2563eb; font-size:11px; font-weight:700; cursor:pointer;">Reset</button>
+                      </div>
+                    </div>
+                    <input type="range" id="analyzerTargetSpotSlider" min="${spotMinSlider}" max="${spotMaxSlider}" step="${analysis.symbol === "BANKNIFTY" || analysis.symbol === "SENSEX" ? 50 : 25}" value="${analysis.targetSpot}" oninput="onAnalyzerTargetSpotChange(this.value)" style="width:100%; cursor:pointer;">
+                  </div>
+                  <div class="sb-slider-card">
+                    <div class="sb-slider-head">
+                      <span>Target Date: <strong id="analyzerTargetDteVal" style="color:#2563eb;">${analysis.targetDte}D to expiry</strong></span>
+                      <button type="button" onclick="resetAnalyzerTargetDte()" style="border:none; background:none; color:#2563eb; font-size:11px; font-weight:700; cursor:pointer;">Reset</button>
+                    </div>
+                    <input type="range" id="analyzerTargetDteSlider" min="0" max="${_analyzerState.maxDte}" step="1" value="${analysis.targetDte}" oninput="onAnalyzerTargetDteChange(this.value)" style="width:100%; cursor:pointer;">
+                  </div>
+                </div>
+              `));
+
+    bodyHtml = `
+      <div class="sb-analyzer-shell">
+        <div class="sb-analyzer-left">
+          <div class="sb-panel-card">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+              <div>
+                <div style="font-size:14px; font-weight:800; color:#0f172a;">${escapePlanHtml(analysis.symbol)} ${analysis.spot.toFixed(2)} <span style="font-size:12px; color:${analysis.spotChange >= 0 ? "#059669" : "#dc2626"};">${analysis.spotChangePct >= 0 ? "+" : ""}${analysis.spotChangePct}%</span></div>
+                <div style="font-size:11px; color:#64748b; margin-top:2px;">${escapePlanHtml(trade.tradeName || trade.strategy || "3-Strike Basket")}</div>
+              </div>
+              <span style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700;">${escapePlanHtml(expText)}</span>
+            </div>
+
+            <div class="sb-pnl-strip">
+              <div>
+                <div class="sb-pnl-strip-lbl">Total Booked</div>
+                <div class="sb-pnl-strip-val" style="color:${analysis.totalBooked >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(analysis.totalBooked)}</div>
+              </div>
+              <div>
+                <div class="sb-pnl-strip-lbl">Total Unbooked</div>
+                <div class="sb-pnl-strip-val" style="color:${analysis.totalUnbooked >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(analysis.totalUnbooked)}</div>
+              </div>
+              <div>
+                <div class="sb-pnl-strip-lbl">Total P&amp;L</div>
+                <div class="sb-pnl-strip-val" style="color:${analysis.totalPnl >= 0 ? "#059669" : "#dc2626"};">${formatSignedInr(analysis.totalPnl)}</div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${legCardsHtml}
+          </div>
+
+          <div class="sb-panel-card" style="background:#f8fafc;">
+            <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
+              <span style="color:#64748b; font-weight:600;">Capital Needed (${capSub})</span>
+              <strong style="color:#0f172a;">${capTxt}</strong>
+            </div>
+            <div style="display:flex; justify-content:space-between; font-size:12px;">
+              <span style="color:#64748b; font-weight:600;">Return on Capital</span>
+              <strong style="color:${analysis.totalPnl >= 0 ? "#059669" : "#dc2626"};">${analysis.capitalNeeded > 0 ? `${analysis.totalPnl >= 0 ? "+" : ""}${((analysis.totalPnl / analysis.capitalNeeded) * 100).toFixed(2)}%` : "--"}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="sb-analyzer-right">
+          <div class="sb-metrics-grid">
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">Profit Left</div>
+              <div class="sb-metric-val" style="color:${!isLive ? "#475569" : "#059669"};">${profitLeftStr}</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">Loss Left</div>
+              <div class="sb-metric-val" style="color:${analysis.maxLossUnlimited ? "#dc2626" : "#334155"};">${lossLeftStr}</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">Max Profit</div>
+              <div class="sb-metric-val" style="color:#059669;">${maxProfitStr}</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">Max Loss</div>
+              <div class="sb-metric-val" style="color:${analysis.maxLossUnlimited ? "#dc2626" : "#dc2626"};">${maxLossStr}</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl" style="display:flex; justify-content:space-between; align-items:center;">
+                <span>Breakeven</span>
+                <span style="display:inline-flex; gap:3px;">
+                  <button type="button" onclick="setAnalyzerBreakevenMode('target')" style="border:1px solid #cbd5e1; background:${_analyzerState.breakevenMode === "target" ? "#2563eb" : "#fff"}; color:${_analyzerState.breakevenMode === "target" ? "#fff" : "#475569"}; border-radius:4px; font-size:9px; padding:1px 4px; cursor:pointer;">Tgt</button>
+                  <button type="button" onclick="setAnalyzerBreakevenMode('expiry')" style="border:1px solid #cbd5e1; background:${_analyzerState.breakevenMode === "expiry" ? "#2563eb" : "#fff"}; color:${_analyzerState.breakevenMode === "expiry" ? "#fff" : "#475569"}; border-radius:4px; font-size:9px; padding:1px 4px; cursor:pointer;">Exp</button>
+                </span>
+              </div>
+              <div class="sb-metric-val" id="analyzerBreakevenValue" style="font-size:12px;">${breakevenStr}</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">Reward / Risk</div>
+              <div class="sb-metric-val">${analysis.rewardRisk}</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">POP</div>
+              <div class="sb-metric-val" style="color:#059669;">${analysis.popPct}%</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">Time Value</div>
+              <div class="sb-metric-val">${formatSignedInr(analysis.timeValue)}</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">Intrinsic Value</div>
+              <div class="sb-metric-val">${formatSignedInr(analysis.intrinsicValue)}</div>
+            </div>
+            <div class="sb-metric-cell">
+              <div class="sb-metric-lbl">Funds / Margin</div>
+              <div class="sb-metric-val" style="color:#1d4ed8;">${capTxt}</div>
+            </div>
+          </div>
+
+          <div class="sb-panel-card">
+            <div class="sb-subtab-bar">
+              <div class="sb-subtab-group">
+                <button type="button" class="sb-subtab-btn ${_analyzerState.subTab === "payoff" ? "active" : ""}" onclick="switchAnalyzerSubTab('payoff')">📈 Payoff Graph</button>
+                <button type="button" class="sb-subtab-btn ${_analyzerState.subTab === "payoffTable" ? "active" : ""}" onclick="switchAnalyzerSubTab('payoffTable')">📋 Payoff Table</button>
+                <button type="button" class="sb-subtab-btn ${_analyzerState.subTab === "pnlTable" ? "active" : ""}" onclick="switchAnalyzerSubTab('pnlTable')">📅 P&amp;L Table (Day-by-Day)</button>
+                <button type="button" class="sb-subtab-btn ${_analyzerState.subTab === "greeks" ? "active" : ""}" onclick="switchAnalyzerSubTab('greeks')">⚡ Greeks</button>
+              </div>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <label style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:600; color:#334155; cursor:pointer;">
+                  <input type="checkbox" ${_analyzerState.addBookedPnl ? "checked" : ""} onchange="toggleAnalyzerBookedPnl(this.checked)">
+                  <span>Add Booked P&amp;L</span>
+                </label>
+                ${_analyzerState.subTab === "payoff" ? `<button type="button" class="btn-export" style="padding:3px 9px; font-size:11px;" onclick="toggleAnalyzerZoom()">🔍 ${_analyzerState.zoomLevel > 0 ? "Reset Zoom" : "Zoom Out"}</button>` : ""}
+              </div>
+            </div>
+            <div style="margin-top:10px;">
+              ${subTabContent}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   if (typeof document !== "undefined" && document.body) {
     let overlay = document.getElementById("commonTradeDetailModalOverlay");
@@ -1260,40 +1973,18 @@ function openTradeDetailByIdModal(tradeIdOrQuery) {
       document.body.appendChild(overlay);
     }
     overlay.innerHTML = `
-      <div style="background:#ffffff; border-radius:14px; max-width:780px; width:100%; max-height:90vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 50px rgba(15,23,42,0.28); border:1px solid #cbd5e1;">
-        <div style="padding:14px 18px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; background:#f8fafc;">
+      <div style="background:#f8fafc; border-radius:14px; max-width:${canSeeFull ? "1120px" : "780px"}; width:100%; max-height:92vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 50px rgba(15,23,42,0.28); border:1px solid #cbd5e1;">
+        <div style="padding:13px 18px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; background:#ffffff;">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <span style="background:#1d4ed8; color:#ffffff; font-weight:700; font-size:13px; padding:4px 11px; border-radius:7px;">${escapePlanHtml(commonId)}</span>
             <span class="${isLive ? "badge-status-live" : "badge-status-closed"}">${isLive ? '<span class="live-pulse-dot"></span> LIVE' : "CLOSED"}</span>
             <span style="font-size:15px; font-weight:700; color:#0f172a;">${escapePlanHtml(trade.index || "NIFTY")} &bull; ${escapePlanHtml(trade.strategy || "LiveIPO Pro")}</span>
+            <span style="font-size:12px; font-weight:700; color:${canSeeFull ? (totalProfit >= 0 ? "#059669" : "#dc2626") : "#b45309"}; background:#f8fafc; border:1px solid #e2e8f0; border-radius:999px; padding:2px 10px;">${canSeeFull ? `P&L: ${pnlText}` : "🔒 Locked"}</span>
           </div>
           <button type="button" onclick="closeTradeDetailByIdModal()" style="border:none; background:none; font-size:20px; color:#64748b; cursor:pointer; line-height:1;">✕</button>
         </div>
-        <div style="padding:16px 18px; overflow-y:auto; flex:1;">
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px, 1fr)); gap:10px; margin-bottom:14px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px;">
-            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Common Trade ID</div><div style="font-weight:700; color:#1d4ed8;">${escapePlanHtml(commonId)}</div></div>
-            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Entry Date</div><div style="font-weight:600; color:#0f172a;">${escapePlanHtml(trade.entryDateTime || trade.date || "--")}</div></div>
-            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Expiry Date</div><div style="font-weight:600; color:#1d4ed8;">${escapePlanHtml(expText)}</div></div>
-            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Basket Strategy</div><div style="font-weight:600; color:#0f172a;">${escapePlanHtml(trade.tradeName || trade.strategy || "3-Strike Basket")}</div></div>
-            <div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Total Basket P&amp;L</div><div style="font-weight:700; color:${canSeeFull ? (totalProfit >= 0 ? "#059669" : "#dc2626") : "#b45309"};">${canSeeFull ? pnlText : "🔒 Locked"}</div></div>
-            ${(!isLive && trade.exitDateTime) ? `<div><div style="font-size:10.5px; color:#64748b; font-weight:600; text-transform:uppercase;">Exit Time</div><div style="font-weight:600; color:#475569;">${escapePlanHtml(trade.exitDateTime)}</div></div>` : ""}
-          </div>
-          <div class="table-responsive" style="border:1px solid #cbd5e1; border-radius:8px;">
-            <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
-              <thead>
-                <tr style="background:#f8fafc; color:#475569; font-size:11px; text-transform:uppercase;">
-                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Sr</th>
-                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Strike</th>
-                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">CE/PE</th>
-                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Action</th>
-                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Entry</th>
-                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">${isLive ? "Live LTP" : "Exit Price"}</th>
-                  <th style="padding:8px 10px; border-bottom:1px solid #cbd5e1;">Net P&amp;L</th>
-                </tr>
-              </thead>
-              <tbody>${legRowsHtml}</tbody>
-            </table>
-          </div>
+        <div style="padding:14px 16px; overflow-y:auto; flex:1;">
+          ${bodyHtml}
         </div>
         <div style="padding:12px 18px; border-top:1px solid #e2e8f0; background:#ffffff; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">${footerActionsHtml}</div>
@@ -1302,6 +1993,10 @@ function openTradeDetailByIdModal(tradeIdOrQuery) {
       </div>
     `;
     overlay.style.display = "flex";
+    if (canSeeFull && analysis && _analyzerState.subTab === "payoff") {
+      attachAnalyzerCanvasListeners();
+      updateAnalyzerDynamicViews(tradeForCalc);
+    }
   }
   return trade;
 }
@@ -1322,6 +2017,20 @@ if (typeof window !== "undefined") {
   window.getNextCommonTradeId = getNextCommonTradeId;
   window.findMultiStrikeTradeById = findMultiStrikeTradeById;
   window.isTradeExecutedInMap = isTradeExecutedInMap;
+  window.getEffectiveTradeDayHistory = getEffectiveTradeDayHistory;
+  window.upsertAutoDailySnapshotForTrade = upsertAutoDailySnapshotForTrade;
+  window.captureLiveTradeDaySnapshot = captureLiveTradeDaySnapshot;
+  window.deleteTradeDayActivityRow = deleteTradeDayActivityRow;
+  window.switchAnalyzerSubTab = switchAnalyzerSubTab;
+  window.toggleAnalyzerLegEnabled = toggleAnalyzerLegEnabled;
+  window.onAnalyzerTargetSpotChange = onAnalyzerTargetSpotChange;
+  window.stepAnalyzerTargetSpot = stepAnalyzerTargetSpot;
+  window.resetAnalyzerTargetSpot = resetAnalyzerTargetSpot;
+  window.onAnalyzerTargetDteChange = onAnalyzerTargetDteChange;
+  window.resetAnalyzerTargetDte = resetAnalyzerTargetDte;
+  window.toggleAnalyzerZoom = toggleAnalyzerZoom;
+  window.toggleAnalyzerBookedPnl = toggleAnalyzerBookedPnl;
+  window.setAnalyzerBreakevenMode = setAnalyzerBreakevenMode;
   window.openTradeDetailByIdModal = openTradeDetailByIdModal;
   window.closeTradeDetailByIdModal = closeTradeDetailByIdModal;
   window.lookupAndOpenTradeById = lookupAndOpenTradeById;
@@ -3182,6 +3891,9 @@ function exitMultiStrikeTrade(tradeKeyOrNo) {
         l.status = "CLOSED";
       });
     }
+    if (!Array.isArray(trade.dayByDayHistory)) trade.dayByDayHistory = [];
+    const prevRow = trade.dayByDayHistory.length > 0 ? trade.dayByDayHistory[trade.dayByDayHistory.length - 1] : null;
+    trade.dayByDayHistory.push(buildTradeSnapshotRow(trade, "Position Exited (Closed)", "exit", prevRow ? Number(prevRow.totalPnl || 0) : 0));
     saveMultiStrikeTrades(trades);
     if (typeof syncTradesToCloudWorker === "function") {
       syncTradesToCloudWorker(trades);
@@ -5271,6 +5983,7 @@ function syncLiveMultiStrikeTrades() {
       if (anyLiveUpdated && (Math.round(t.totalProfit || 0) !== bTotal || !t._upstoxSynced)) {
         t.totalProfit = bTotal;
         t._upstoxSynced = true;
+        upsertAutoDailySnapshotForTrade(t);
         modified = true;
       }
     }

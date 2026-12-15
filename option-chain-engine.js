@@ -1389,6 +1389,698 @@
   }
 
   // ========================================================
+  // 8B. SENSIBULL-STYLE BASKET ANALYTICS & PAYOFF CANVAS ENGINE
+  // ========================================================
+  function parseTradeExpiryToDaysLeft(rawExpiry) {
+    const istNow = getISTNow();
+    const todayMidnight = new Date(istNow.getFullYear(), istNow.getMonth(), istNow.getDate());
+    const s = String(rawExpiry || "").trim();
+    if (!s) return 3;
+    let targetDate = null;
+    const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (isoMatch) {
+      targetDate = new Date(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+    } else {
+      const dmyMatch = s.match(/^(\d{1,2})[-/\s]([A-Za-z]{3}|\d{1,2})[-/\s](\d{2,4})$/);
+      if (dmyMatch) {
+        const day = parseInt(dmyMatch[1], 10);
+        const mTok = dmyMatch[2];
+        const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+        const mIdx = /^\d+$/.test(mTok) ? (parseInt(mTok, 10) - 1) : months.indexOf(mTok.toLowerCase());
+        let yr = parseInt(dmyMatch[3], 10);
+        if (yr < 100) yr += 2000;
+        if (mIdx >= 0 && mIdx <= 11) {
+          targetDate = new Date(yr, mIdx, day);
+        }
+      }
+    }
+    if (!targetDate || isNaN(targetDate.getTime())) return 3;
+    const diffDays = Math.round((targetDate - todayMidnight) / 86400000);
+    return Math.max(0, diffDays);
+  }
+
+  function formatCompactInrVal(val) {
+    const abs = Math.abs(val);
+    const sign = val < 0 ? "-" : "";
+    if (abs >= 10000000) return `${sign}${(abs / 10000000).toFixed(2)}Cr`;
+    if (abs >= 100000) return `${sign}${(abs / 100000).toFixed(2)}L`;
+    if (abs >= 1000) return `${sign}${Math.round(abs).toLocaleString("en-IN")}`;
+    return `${sign}${Math.round(abs)}`;
+  }
+
+  function formatOiCrOrL(lakhsVal) {
+    const val = Number(lakhsVal) || 0;
+    if (val >= 100) return `${(val / 100).toFixed(2)}Cr`;
+    return `${val.toFixed(1)}L`;
+  }
+
+  function drawRoundedRectHelper(ctx, x, y, w, h, r) {
+    const radius = Math.min(r || 0, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
+  function getChainSnapshot(symbol, expiry) {
+    const sym = normalizeSymbolKey(symbol || _state.activeSymbol);
+    const idxState = _state.indices[sym];
+    const expIso = normalizeExpiryToIso(sym, expiry) || (idxState && idxState.selectedExpiry);
+    const chain = computeActiveOptionChain(sym, expIso);
+    const atmRow = chain.rows.find(r => r.isAtm) || chain.rows[Math.floor(chain.rows.length / 2)];
+    return {
+      symbol: sym,
+      cfg: chain.cfg,
+      spot: chain.spot,
+      prevClose: chain.prevClose || chain.cfg.prevClose || chain.spot,
+      atm: chain.atm,
+      atmIv: (atmRow && atmRow.iv) || chain.cfg.baseIv || 14.2,
+      expiryIso: expIso,
+      expiryObj: chain.expiry,
+      rows: chain.rows,
+      totalCallOi: chain.totalCallOi,
+      totalPutOi: chain.totalPutOi,
+      isUpstoxLive: _state.upstoxLiveActive
+    };
+  }
+
+  function analyzeBasket(trade, opts) {
+    const options = opts || {};
+    const t = trade || {};
+    const sym = normalizeSymbolKey(t.index || _state.activeSymbol);
+    const snap = getChainSnapshot(sym, t.expiry);
+    const lotSize = snap.cfg.lotSize || 65;
+    const spot = snap.spot || snap.cfg.baseSpot || 25600;
+    const prevClose = snap.prevClose || spot;
+    const spotChange = +(spot - prevClose).toFixed(2);
+    const spotChangePct = prevClose > 0 ? +((spotChange / prevClose) * 100).toFixed(2) : 0;
+
+    const isTradeLive = String(t.status || "").toUpperCase() === "LIVE";
+    const rawDte = t.expiry ? parseTradeExpiryToDaysLeft(t.expiry) : (snap.expiryObj ? snap.expiryObj.daysLeft : 3);
+    const currentDte = isTradeLive ? Math.max(0, rawDte) : 0;
+    const targetSpot = (typeof options.targetSpot === "number" && options.targetSpot > 0) ? options.targetSpot : spot;
+    const targetDte = (typeof options.targetDte === "number" && options.targetDte >= 0) ? options.targetDte : currentDte;
+    const addBookedPnl = options.addBookedPnl !== undefined ? Boolean(options.addBookedPnl) : true;
+
+    const rowByStrike = new Map();
+    snap.rows.forEach(r => rowByStrike.set(Number(r.strike), r));
+
+    const rawLegs = Array.isArray(t.legs) ? t.legs : [];
+    const enabledSet = options.enabledLegIndices instanceof Set
+      ? options.enabledLegIndices
+      : (Array.isArray(options.enabledLegIndices) ? new Set(options.enabledLegIndices) : null);
+
+    let totalBooked = 0;
+    let totalUnbooked = 0;
+    let portfolioDelta = 0;
+    let portfolioTheta = 0;
+    let portfolioGamma = 0;
+    let portfolioVega = 0;
+    let netIntrinsic = 0;
+    let netTimeValue = 0;
+
+    const legAnalytics = rawLegs.map((leg, idx) => {
+      const enabled = enabledSet ? enabledSet.has(idx) : true;
+      const strike = parseFloat(leg.strike) || spot;
+      const type = String(leg.type || "PE").toUpperCase() === "CE" ? "CE" : "PE";
+      const action = String(leg.action || "S").toUpperCase().startsWith("B") ? "B" : "S";
+      const isBuy = action === "B";
+      const sign = isBuy ? 1 : -1;
+      const lots = Math.max(1, Number(leg.lots) || 1);
+      const qty = lots * lotSize;
+      const entry = Number(leg.entry) || 0;
+      const currentRaw = (!isTradeLive && leg.exitPrice !== undefined) ? leg.exitPrice : leg.ltp;
+      const ltp = Number(currentRaw !== undefined ? currentRaw : entry) || 0;
+      const isLegClosed = !isTradeLive || String(leg.status || "").toUpperCase() === "CLOSED";
+      const legNet = typeof leg.netPnl === "number"
+        ? Math.round(leg.netPnl)
+        : Math.round(sign * (ltp - entry) * qty);
+
+      const booked = isLegClosed ? legNet : 0;
+      const unbooked = isLegClosed ? 0 : legNet;
+
+      const chainRow = rowByStrike.get(Math.round(strike));
+      const legIv = (chainRow && chainRow.iv) || snap.atmIv || 14.2;
+      const effDte = Math.max(0.2, currentDte);
+      const bs = calcBlackScholes(spot, strike, effDte, legIv, type);
+      const priceResidual = (isTradeLive && currentDte > 0 && ltp > 0) ? (ltp - bs.price) : 0;
+      const rawGreeks = chainRow
+        ? (type === "CE" ? chainRow.ceGreeks : chainRow.putGreeks)
+        : bs;
+      const greeks = rawGreeks || bs;
+
+      const intrinsicPerUnit = type === "CE" ? Math.max(0, spot - strike) : Math.max(0, strike - spot);
+      const timePerUnit = Math.max(0, ltp - intrinsicPerUnit);
+      const legIntrinsicTotal = Math.round(sign * intrinsicPerUnit * qty);
+      const legTimeTotal = Math.round(sign * timePerUnit * qty);
+
+      if (enabled) {
+        totalBooked += booked;
+        totalUnbooked += unbooked;
+        if (!isLegClosed || !isTradeLive) {
+          portfolioDelta += sign * (Number(greeks.delta) || 0) * qty;
+          portfolioTheta += sign * (Number(greeks.theta) || 0) * qty;
+          portfolioGamma += sign * (Number(greeks.gamma) || 0) * qty;
+          portfolioVega += sign * (Number(greeks.vega) || 0) * qty;
+          netIntrinsic += legIntrinsicTotal;
+          netTimeValue += legTimeTotal;
+        }
+      }
+
+      return {
+        index: idx,
+        enabled,
+        strike,
+        type,
+        action,
+        isBuy,
+        sign,
+        lots,
+        qty,
+        entry,
+        ltp,
+        booked,
+        unbooked,
+        pnl: legNet,
+        isClosed: isLegClosed,
+        iv: legIv,
+        priceResidual,
+        intrinsic: legIntrinsicTotal,
+        timeValue: legTimeTotal,
+        greeks: {
+          delta: +(Number(greeks.delta) || 0).toFixed(2),
+          theta: +(Number(greeks.theta) || 0).toFixed(2),
+          gamma: +(Number(greeks.gamma) || 0).toFixed(4),
+          vega: +(Number(greeks.vega) || 0).toFixed(2)
+        }
+      };
+    });
+
+    const activeLegs = legAnalytics.filter(l => l.enabled);
+    const totalPnl = (addBookedPnl ? totalBooked : 0) + totalUnbooked;
+    const baseBookedOffset = addBookedPnl ? activeLegs.filter(l => l.isClosed && isTradeLive).reduce((s, l) => s + l.booked, 0) : 0;
+
+    // Evaluation functions across any spot S
+    function evalExpiryPnl(s) {
+      if (activeLegs.length === 0) return 0;
+      let sum = isTradeLive ? baseBookedOffset : 0;
+      activeLegs.forEach(l => {
+        if (isTradeLive && l.isClosed) return;
+        const intrinsic = l.type === "CE" ? Math.max(0, s - l.strike) : Math.max(0, l.strike - s);
+        sum += l.sign * (intrinsic - l.entry) * l.qty;
+      });
+      return sum;
+    }
+
+    function evalTargetPnl(s, dteOverride) {
+      if (activeLegs.length === 0) return 0;
+      const d = dteOverride !== undefined ? dteOverride : targetDte;
+      if (d <= 0) return evalExpiryPnl(s);
+      let sum = isTradeLive ? baseBookedOffset : 0;
+      const decayRatio = (isTradeLive && currentDte > 0) ? Math.min(1, Math.max(0, d / Math.max(0.2, currentDte))) : 0;
+      activeLegs.forEach(l => {
+        if (isTradeLive && l.isClosed) return;
+        const bs = calcBlackScholes(Math.max(1, s), l.strike, Math.max(0.2, d), l.iv, l.type);
+        const theo = bs.price + (l.priceResidual || 0) * decayRatio;
+        sum += l.sign * (theo - l.entry) * l.qty;
+      });
+      return sum;
+    }
+
+    // Tail analysis for Unlimited Max Profit / Max Loss
+    const openOrAnalyticLegs = isTradeLive ? activeLegs.filter(l => !l.isClosed) : activeLegs;
+    let netCallQty = 0;
+    let netPutQty = 0;
+    const strikeSet = new Set();
+    let ceBuyLots = 0, ceSellLots = 0, peBuyLots = 0, peSellLots = 0, longDebit = 0;
+
+    openOrAnalyticLegs.forEach(l => {
+      strikeSet.add(l.strike);
+      if (l.type === "CE") {
+        netCallQty += l.sign * l.lots;
+        if (l.isBuy) ceBuyLots += l.lots;
+        else ceSellLots += l.lots;
+      } else {
+        netPutQty += l.sign * l.lots;
+        if (l.isBuy) peBuyLots += l.lots;
+        else peSellLots += l.lots;
+      }
+      if (l.isBuy) longDebit += l.entry * l.qty;
+    });
+
+    const sortedStrikes = Array.from(strikeSet).sort((a, b) => a - b);
+    const minStrike = sortedStrikes.length ? sortedStrikes[0] : spot;
+    const maxStrike = sortedStrikes.length ? sortedStrikes[sortedStrikes.length - 1] : spot;
+    const critPoints = [0, Math.max(1, Math.round(minStrike * 0.5)), ...sortedStrikes, Math.round(maxStrike * 1.5), Math.round(maxStrike * 3)];
+
+    const maxProfitUnlimited = netCallQty > 0;
+    const maxLossUnlimited = netCallQty < 0 || netPutQty < 0;
+
+    let maxProfit = -Infinity;
+    let maxLoss = Infinity;
+    critPoints.forEach(pt => {
+      const y = evalExpiryPnl(pt);
+      if (y > maxProfit) maxProfit = y;
+      if (y < maxLoss) maxLoss = y;
+    });
+    if (!Number.isFinite(maxProfit)) maxProfit = 0;
+    if (!Number.isFinite(maxLoss)) maxLoss = 0;
+    maxProfit = Math.round(maxProfit);
+    maxLoss = Math.round(maxLoss);
+
+    const profitLeft = maxProfitUnlimited ? null : Math.round(maxProfit - totalPnl);
+    const lossLeft = maxLossUnlimited ? null : Math.round(maxLoss - totalPnl);
+
+    // Exact breakevens on expiry curve
+    const scanBreakpoints = [0, ...sortedStrikes, Math.round(Math.max(spot, maxStrike) * 2.5)];
+    const breakevens = [];
+    for (let i = 0; i < scanBreakpoints.length - 1; i++) {
+      const x1 = scanBreakpoints[i];
+      const x2 = scanBreakpoints[i + 1];
+      if (x2 <= x1) continue;
+      const y1 = evalExpiryPnl(x1);
+      const y2 = evalExpiryPnl(x2);
+      if (Math.abs(y1) < 1 && (breakevens.length === 0 || Math.abs(breakevens[breakevens.length - 1] - x1) > 1)) {
+        breakevens.push(Math.round(x1));
+      } else if ((y1 < 0 && y2 > 0) || (y1 > 0 && y2 < 0)) {
+        const be = x1 - (y1 * (x2 - x1)) / (y2 - y1);
+        if (be > 0) breakevens.push(Math.round(be));
+      }
+    }
+
+    // Estimated Margin / Capital Needed (manual override if Admin entered capitalNeeded)
+    const ceHedged = Math.min(ceBuyLots, ceSellLots);
+    const ceNakedSell = Math.max(0, ceSellLots - ceBuyLots);
+    const peHedged = Math.min(peBuyLots, peSellLots);
+    const peNakedSell = Math.max(0, peSellLots - peBuyLots);
+    const notionalPerLot = spot * lotSize;
+    const totalSellLots = ceSellLots + peSellLots;
+    let estimatedMargin = totalSellLots > 0
+      ? Math.round(((ceHedged + peHedged) * notionalPerLot * 0.045 + (ceNakedSell + peNakedSell) * notionalPerLot * 0.115) / 100) * 100
+      : Math.round(longDebit);
+    if (estimatedMargin <= 0 && openOrAnalyticLegs.length > 0) estimatedMargin = Math.round(longDebit || notionalPerLot * 0.05);
+
+    const manualCap = Number(t.capitalNeeded);
+    const hasManualCapital = Number.isFinite(manualCap) && manualCap > 0;
+    const capitalNeeded = hasManualCapital ? Math.round(manualCap) : estimatedMargin;
+
+    // POP % (Probability of Profit using lognormal Black-Scholes distribution)
+    let popPct = 50;
+    if (openOrAnalyticLegs.length > 0) {
+      const effT = Math.max(0.5, currentDte || 1) / 365;
+      const sigma = Math.max(0.05, (snap.atmIv || 14.2) / 100);
+      const rRate = 0.068;
+      const logNormCdf = (x) => {
+        if (x <= 0) return 0;
+        const d2 = (Math.log(spot / x) + (rRate - 0.5 * sigma * sigma) * effT) / (sigma * Math.sqrt(effT));
+        return normCdf(-d2);
+      };
+      const lowB = spot * 0.5;
+      const highB = spot * 1.5;
+      const steps = 180;
+      const dx = (highB - lowB) / steps;
+      let probSum = 0;
+      if (evalExpiryPnl(lowB * 0.9) > 0) probSum += logNormCdf(lowB);
+      for (let i = 0; i < steps; i++) {
+        const a = lowB + i * dx;
+        const b = a + dx;
+        if (evalExpiryPnl((a + b) * 0.5) > 0) {
+          probSum += Math.max(0, logNormCdf(b) - logNormCdf(a));
+        }
+      }
+      if (evalExpiryPnl(highB * 1.1) > 0) probSum += (1 - logNormCdf(highB));
+      popPct = Math.max(1, Math.min(99, Math.round(probSum * 100)));
+    }
+
+    // Standard Deviation & Chart X-range
+    const sd1 = Math.max(snap.cfg.step * 3, Math.round(spot * (snap.atmIv / 100) * Math.sqrt(Math.max(1, currentDte || 1) / 365)));
+    const zoomLevel = Number(options.zoomLevel) || 0;
+    const sdMult = zoomLevel > 0 ? 3.2 : 2.3;
+    const rawMin = Math.min(spot - sd1 * sdMult, minStrike - snap.cfg.step * 4, breakevens[0] ? breakevens[0] - snap.cfg.step * 3 : spot);
+    const rawMax = Math.max(spot + sd1 * sdMult, maxStrike + snap.cfg.step * 4, breakevens[breakevens.length - 1] ? breakevens[breakevens.length - 1] + snap.cfg.step * 3 : spot);
+    const step = snap.cfg.step || 50;
+    const spotMin = Math.max(step, Math.floor(rawMin / step) * step);
+    const spotMax = Math.ceil(rawMax / step) * step;
+
+    const curvePoints = [];
+    const samples = 120;
+    for (let i = 0; i <= samples; i++) {
+      const x = spotMin + ((spotMax - spotMin) * i) / samples;
+      curvePoints.push({
+        x,
+        expiryPnl: evalExpiryPnl(x),
+        targetPnl: evalTargetPnl(x, targetDte)
+      });
+    }
+
+    const targetBreakevens = [];
+    for (let i = 0; i < curvePoints.length - 1; i++) {
+      const p1 = curvePoints[i];
+      const p2 = curvePoints[i + 1];
+      if ((p1.targetPnl < 0 && p2.targetPnl > 0) || (p1.targetPnl > 0 && p2.targetPnl < 0)) {
+        const tbe = p1.x - (p1.targetPnl * (p2.x - p1.x)) / (p2.targetPnl - p1.targetPnl);
+        targetBreakevens.push(Math.round(tbe));
+      }
+    }
+
+    const oiBars = snap.rows
+      .filter(r => r.strike >= spotMin && r.strike <= spotMax)
+      .map(r => ({ strike: r.strike, callOi: Number(r.callOi) || 0, putOi: Number(r.putOi) || 0 }));
+
+    const projectedPnl = Math.round(evalTargetPnl(targetSpot, targetDte));
+    const projectedPct = capitalNeeded > 0 ? +((projectedPnl / capitalNeeded) * 100).toFixed(1) : 0;
+    const maxProfitPct = (!maxProfitUnlimited && capitalNeeded > 0) ? +((maxProfit / capitalNeeded) * 100).toFixed(1) : null;
+    const profitLeftPct = (!maxProfitUnlimited && capitalNeeded > 0 && profitLeft !== null) ? +((profitLeft / capitalNeeded) * 100).toFixed(1) : null;
+    const rewardRisk = (!maxProfitUnlimited && !maxLossUnlimited && Math.abs(maxLoss) > 0)
+      ? `1 / ${(maxProfit / Math.abs(maxLoss)).toFixed(2)}`
+      : "NA";
+
+    return {
+      trade: t,
+      symbol: sym,
+      lotSize,
+      isLive: isTradeLive,
+      spot,
+      prevClose,
+      spotChange,
+      spotChangePct,
+      atm: snap.atm,
+      atmIv: snap.atmIv,
+      currentDte,
+      targetSpot,
+      targetDte,
+      sd1,
+      sdMarkers: [
+        { label: "-2SD", x: spot - 2 * sd1 },
+        { label: "-1SD", x: spot - sd1 },
+        { label: "+1SD", x: spot + sd1 },
+        { label: "+2SD", x: spot + 2 * sd1 }
+      ].filter(m => m.x >= spotMin && m.x <= spotMax),
+      totalBooked,
+      totalUnbooked,
+      totalPnl,
+      maxProfit,
+      maxLoss,
+      maxProfitUnlimited,
+      maxLossUnlimited,
+      profitLeft,
+      lossLeft,
+      maxProfitPct,
+      profitLeftPct,
+      rewardRisk,
+      breakevens,
+      targetBreakevens,
+      popPct,
+      intrinsicValue: Math.round(netIntrinsic),
+      timeValue: Math.round(netTimeValue),
+      capitalNeeded,
+      hasManualCapital,
+      estimatedMargin,
+      projectedPnl,
+      projectedPct,
+      portfolioGreeks: {
+        delta: +(portfolioDelta / lotSize).toFixed(2),
+        theta: Math.round(portfolioTheta),
+        gamma: +(portfolioGamma / lotSize).toFixed(4),
+        vega: Math.round(portfolioVega)
+      },
+      legAnalytics,
+      curvePoints,
+      oiBars,
+      spotMin,
+      spotMax,
+      totalCallOi: snap.totalCallOi,
+      totalPutOi: snap.totalPutOi,
+      isUpstoxLive: snap.isUpstoxLive,
+      evalExpiryPnl,
+      evalTargetPnl
+    };
+  }
+
+  function drawPayoffChartOnCanvas(ctx, rect, analysis, chartOpts) {
+    if (!ctx || !analysis || !analysis.curvePoints || analysis.curvePoints.length === 0) return;
+    const opts = chartOpts || {};
+    const maskStrikes = Boolean(opts.maskStrikes);
+    const showPnl = opts.showPnl !== undefined ? Boolean(opts.showPnl) : true;
+    const showOi = opts.showOi !== undefined ? Boolean(opts.showOi) : true;
+    const fontStack = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif";
+
+    const x0 = rect.x;
+    const y0 = rect.y;
+    const w = rect.w;
+    const h = rect.h;
+
+    const padLeft = 60;
+    const padRight = 52;
+    const padTop = 34;
+    const padBottom = 52;
+    const plotX = x0 + padLeft;
+    const plotY = y0 + padTop;
+    const plotW = Math.max(80, w - padLeft - padRight);
+    const plotH = Math.max(80, h - padTop - padBottom);
+
+    // Clear plot box
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x0, y0, w, h);
+
+    // Compute Y bounds cleanly
+    let minY = 0;
+    let maxY = 0;
+    analysis.curvePoints.forEach(p => {
+      if (p.expiryPnl < minY) minY = p.expiryPnl;
+      if (p.expiryPnl > maxY) maxY = p.expiryPnl;
+      if (p.targetPnl < minY) minY = p.targetPnl;
+      if (p.targetPnl > maxY) maxY = p.targetPnl;
+    });
+    const spanY = Math.max(5000, maxY - minY);
+    const yMax = maxY + spanY * 0.16;
+    const yMin = minY - spanY * 0.14;
+
+    const toPxX = (spotVal) => plotX + ((spotVal - analysis.spotMin) / Math.max(1, analysis.spotMax - analysis.spotMin)) * plotW;
+    const toPxY = (pnlVal) => plotY + ((yMax - pnlVal) / Math.max(1, yMax - yMin)) * plotH;
+    const zeroY = Math.max(plotY, Math.min(plotY + plotH, toPxY(0)));
+
+    // Horizontal gridlines & left Y labels
+    ctx.font = `500 10.5px ${fontStack}`;
+    ctx.textBaseline = "middle";
+    const gridSteps = 4;
+    for (let i = 0; i <= gridSteps; i++) {
+      const val = yMin + ((yMax - yMin) * i) / gridSteps;
+      const py = toPxY(val);
+      ctx.strokeStyle = "#f1f5f9";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(plotX, py);
+      ctx.lineTo(plotX + plotW, py);
+      ctx.stroke();
+
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "right";
+      ctx.fillText(showPnl ? formatCompactInrVal(val) : "--", plotX - 8, py);
+    }
+
+    // Zero P&L baseline
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(plotX, zeroY);
+    ctx.lineTo(plotX + plotW, zeroY);
+    ctx.stroke();
+
+    // Background Call / Put OI Histogram Bars (anchored upward from zeroY or bottom)
+    if (showOi && analysis.oiBars && analysis.oiBars.length > 0) {
+      let maxOi = 1;
+      analysis.oiBars.forEach(b => {
+        if (b.callOi > maxOi) maxOi = b.callOi;
+        if (b.putOi > maxOi) maxOi = b.putOi;
+      });
+      const oiHeadroom = Math.max(24, (zeroY - plotY) * 0.85);
+      const barW = Math.max(3, Math.min(10, (plotW / Math.max(8, analysis.oiBars.length)) * 0.34));
+
+      analysis.oiBars.forEach(b => {
+        const bx = toPxX(b.strike);
+        if (bx < plotX || bx > plotX + plotW) return;
+        const callH = (b.callOi / maxOi) * oiHeadroom;
+        const putH = (b.putOi / maxOi) * oiHeadroom;
+        ctx.fillStyle = "rgba(239, 68, 68, 0.28)";
+        ctx.fillRect(bx - barW - 1, zeroY - callH, barW, callH);
+        ctx.fillStyle = "rgba(16, 185, 129, 0.30)";
+        ctx.fillRect(bx + 1, zeroY - putH, barW, putH);
+      });
+
+      // Right OI Axis labels
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "left";
+      ctx.fillText(formatOiCrOrL(maxOi), plotX + plotW + 6, plotY + 10);
+      ctx.fillText(formatOiCrOrL(maxOi * 0.5), plotX + plotW + 6, (plotY + zeroY) / 2);
+      ctx.fillText("0", plotX + plotW + 6, zeroY);
+    }
+
+    // -2SD, -1SD, +1SD, +2SD Vertical dashed markers
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1;
+    analysis.sdMarkers.forEach(m => {
+      const mx = toPxX(m.x);
+      ctx.beginPath();
+      ctx.moveTo(mx, plotY);
+      ctx.lineTo(mx, plotY + plotH);
+      ctx.stroke();
+      ctx.fillStyle = "#64748b";
+      ctx.font = `600 10px ${fontStack}`;
+      ctx.textAlign = "center";
+      ctx.fillText(m.label, mx, plotY - 12);
+    });
+    ctx.restore();
+
+    // Expiry Profit/Loss shaded fills + Green Line
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plotX, plotY, plotW, zeroY - plotY);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(toPxX(analysis.curvePoints[0].x), zeroY);
+    analysis.curvePoints.forEach(p => ctx.lineTo(toPxX(p.x), toPxY(p.expiryPnl)));
+    ctx.lineTo(toPxX(analysis.curvePoints[analysis.curvePoints.length - 1].x), zeroY);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(22, 163, 74, 0.14)";
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plotX, zeroY, plotW, (plotY + plotH) - zeroY);
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(toPxX(analysis.curvePoints[0].x), zeroY);
+    analysis.curvePoints.forEach(p => ctx.lineTo(toPxX(p.x), toPxY(p.expiryPnl)));
+    ctx.lineTo(toPxX(analysis.curvePoints[analysis.curvePoints.length - 1].x), zeroY);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(220, 38, 38, 0.11)";
+    ctx.fill();
+    ctx.restore();
+
+    // On Expiry Line (Green)
+    ctx.beginPath();
+    analysis.curvePoints.forEach((p, idx) => {
+      const px = toPxX(p.x);
+      const py = toPxY(p.expiryPnl);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.strokeStyle = "#16a34a";
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // On Target Date Curve (Blue)
+    ctx.beginPath();
+    analysis.curvePoints.forEach((p, idx) => {
+      const px = toPxX(p.x);
+      const py = toPxY(p.targetPnl);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.strokeStyle = "#2563eb";
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Current / Target Spot Vertical Line & Pill
+    const focusSpot = Math.max(analysis.spotMin, Math.min(analysis.spotMax, analysis.targetSpot || analysis.spot));
+    const focusX = toPxX(focusSpot);
+    const focusY = toPxY(analysis.projectedPnl);
+    ctx.strokeStyle = "#16a34a";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(focusX, plotY);
+    ctx.lineTo(focusX, plotY + plotH);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(focusX, focusY, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#2563eb";
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Top Current/Target price pill
+    const isTargetMoved = Math.abs(focusSpot - analysis.spot) >= 1;
+    const spotLabel = maskStrikes
+      ? (isTargetMoved ? "Target Level" : "Current Spot")
+      : `${isTargetMoved ? "Target" : "Current price"}: ${focusSpot.toFixed(2)}`;
+    ctx.font = `600 10.5px ${fontStack}`;
+    const slW = ctx.measureText(spotLabel).width + 16;
+    const slX = Math.max(plotX + 4, Math.min(plotX + plotW - slW - 4, focusX - slW / 2));
+    drawRoundedRectHelper(ctx, slX, plotY + 2, slW, 20, 5);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#0f172a";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(spotLabel, slX + slW / 2, plotY + 12);
+
+    // X-Axis Spot ticks
+    const tickCount = 5;
+    ctx.fillStyle = "#64748b";
+    ctx.font = `500 10.5px ${fontStack}`;
+    ctx.textBaseline = "top";
+    for (let i = 0; i <= tickCount; i++) {
+      const sv = analysis.spotMin + ((analysis.spotMax - analysis.spotMin) * i) / tickCount;
+      const sx = toPxX(sv);
+      ctx.textAlign = "center";
+      const lbl = maskStrikes
+        ? (i === Math.floor(tickCount / 2) ? "ATM Zone" : `${Math.round(((sv - analysis.spot) / Math.max(1, analysis.spot)) * 100)}%`)
+        : Math.round(sv).toLocaleString("en-IN");
+      ctx.fillText(lbl, sx, plotY + plotH + 6);
+    }
+
+    // Bottom Projected Profit Pill
+    if (showPnl) {
+      const projSign = analysis.projectedPnl >= 0 ? "+" : "-";
+      const projStr = `Projected profit: ${projSign}₹${Math.abs(analysis.projectedPnl).toLocaleString("en-IN")} (${analysis.projectedPct >= 0 ? "+" : ""}${analysis.projectedPct}%)`;
+      ctx.font = `700 11px ${fontStack}`;
+      const pW = ctx.measureText(projStr).width + 20;
+      const pX = Math.max(plotX + 4, Math.min(plotX + plotW - pW - 4, focusX - pW / 2));
+      const pY = plotY + plotH + 24;
+      drawRoundedRectHelper(ctx, pX, pY, pW, 22, 6);
+      ctx.fillStyle = analysis.projectedPnl >= 0 ? "#16a34a" : "#dc2626";
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(projStr, pX + pW / 2, pY + 11);
+    }
+
+    // Optional hover crosshair
+    if (typeof opts.hoverSpot === "number" && opts.hoverSpot >= analysis.spotMin && opts.hoverSpot <= analysis.spotMax) {
+      const hx = toPxX(opts.hoverSpot);
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = "#475569";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, plotY);
+      ctx.lineTo(hx, plotY + plotH);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // ========================================================
   // 9. PUBLIC API (window.OCEngine & Backward Compatibility)
   // ========================================================
   const OCEngine = {
@@ -1571,6 +2263,14 @@
       const match = idxState.expiries.find(e => e.iso === idxState.selectedExpiry) || idxState.expiries[0];
       return match ? match.key : idxState.selectedExpiry;
     },
+    calcBlackScholes,
+    normCdf,
+    parseTradeExpiryToDaysLeft,
+    formatCompactInrVal,
+    formatOiCrOrL,
+    getChainSnapshot,
+    analyzeBasket,
+    drawPayoffChartOnCanvas,
     inspectJwtExpiry,
     checkWorkerStatus,
     fetchUpstoxOptionChainReadOnly,

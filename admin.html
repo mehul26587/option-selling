@@ -13,8 +13,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261215-1">
-  <link rel="stylesheet" href="style.css?v=20261215-1">
+  <link rel="stylesheet" href="admin.css?v=20261215-2">
+  <link rel="stylesheet" href="style.css?v=20261215-2">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -917,8 +917,9 @@
                   <input type="text" id="basketCommonTradeId" value="TRD-101" placeholder="TRD-101" required maxlength="24" style="width:86px; padding:3px 6px; font-size:12px; font-weight:700; color:#1d4ed8; background:#ffffff; border:1px solid #bfdbfe; border-radius:4px; text-transform:uppercase;">
                 </div>
                 <span id="modalSelectedExpiryBadge" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;">Exp: 08-Dec-2026</span>
-                <input type="text" id="basketStrategyName" value="LiveIPO Pro" placeholder="Strategy Name" required style="padding: 5px 9px; font-size: 12.5px; border: 1px solid #cbd5e1; border-radius: 6px; width: 130px;">
-                <input type="text" id="basketTradeName" value="NIFTY Weekly Ratio Put Spread" placeholder="Trade Name / Title" required style="padding: 5px 9px; font-size: 12.5px; border: 1px solid #cbd5e1; border-radius: 6px; width: 200px;">
+                <input type="text" id="basketStrategyName" value="LiveIPO Pro" placeholder="Strategy Name" required style="padding: 5px 9px; font-size: 12.5px; border: 1px solid #cbd5e1; border-radius: 6px; width: 125px;">
+                <input type="text" id="basketTradeName" value="NIFTY Weekly Ratio Put Spread" placeholder="Trade Name / Title" required style="padding: 5px 9px; font-size: 12.5px; border: 1px solid #cbd5e1; border-radius: 6px; width: 185px;">
+                <input type="number" id="basketCapitalNeeded" min="0" step="1000" placeholder="Capital Needed (₹ Auto)" title="Optional: Enter exact Broker Margin / Capital Required in ₹ (leave blank for Auto-Estimate)" style="padding: 5px 9px; font-size: 12px; border: 1px solid #cbd5e1; border-radius: 6px; width: 165px;">
                 <input type="hidden" id="basketIndex" value="NIFTY">
                 <input type="hidden" id="basketExpiry" value="08-Dec-2026">
                 <input type="hidden" id="basketTradeDate" value="25-11-2026">
@@ -1146,6 +1147,10 @@
               <div class="admin-form-group">
                 <label>EXIT DATE &amp; TIME (IF CLOSED)</label>
                 <input type="text" id="editExitDateTime" placeholder="05-12-2026 15:15" style="background: #ffffff;">
+              </div>
+              <div class="admin-form-group">
+                <label>CAPITAL / MARGIN NEEDED (₹)</label>
+                <input type="number" min="0" step="1000" id="editTradeCapitalNeeded" placeholder="Auto-Estimate (e.g. 1289000)" style="background: #ffffff;">
               </div>
             </div>
           </div>
@@ -1396,6 +1401,10 @@
       <div class="admin-modal-body" style="overflow-y: auto; padding: 16px 20px; background: #f8fafc; flex: 1;">
         <div class="share-trade-modal-layout">
           <div class="share-preview-column">
+            <div class="share-card-mode-bar">
+              <button type="button" id="shareModeFullBtn" class="share-mode-btn active" onclick="setShareCardMode('full')">📊 Full Sensibull Analytics Card</button>
+              <button type="button" id="shareModeCompactBtn" class="share-mode-btn" onclick="setShareCardMode('compact')">📋 Compact Trade Table</button>
+            </div>
             <div class="share-preview-frame">
               <img id="shareTradePreviewImg" src="" alt="Generated Trade Screenshot Preview">
             </div>
@@ -1443,8 +1452,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261215-1"></script>
-  <script src="script.js?v=20261215-1"></script>
-  <script src="admin.js?v=20261215-1"></script>
+  <script src="option-chain-engine.js?v=20261215-2"></script>
+  <script src="script.js?v=20261215-2"></script>
+  <script src="admin.js?v=20261215-2"></script>
 </body>
 </html>
