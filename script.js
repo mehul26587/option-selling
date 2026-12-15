@@ -1241,6 +1241,7 @@ function openTradeDetailByIdModal(tradeIdOrQuery) {
     ? `
       <button type="button" class="admin-btn-primary" style="background:linear-gradient(135deg,#10b981 0%,#059669 100%);" onclick="closeTradeDetailByIdModal(); if(typeof buildNewTradeFromTradeId==='function') buildNewTradeFromTradeId('${escapePlanHtml(commonId)}');">🧬 Build New Trade from ${escapePlanHtml(commonId)}</button>
       <button type="button" class="admin-btn-primary" onclick="closeTradeDetailByIdModal(); if(typeof openEditBasketTradeModal==='function') openEditBasketTradeModal('${escapePlanHtml(commonId)}');">✏️ Edit Basket</button>
+      <button type="button" class="admin-btn-primary" style="background:linear-gradient(135deg,#059669 0%,#047857 100%);" onclick="closeTradeDetailByIdModal(); if(typeof openShareTradeScreenshotModal==='function') openShareTradeScreenshotModal('${escapePlanHtml(commonId)}');">📤 Share Screenshot</button>
       <button type="button" class="btn-export" onclick="closeTradeDetailByIdModal(); if(typeof openAdminTradeExecutionBreakdownModal==='function') openAdminTradeExecutionBreakdownModal('${escapePlanHtml(commonId)}');">👥 Executed vs Not</button>
     `
     : (canSeeFull && accessCtx.isLoggedIn
@@ -3036,9 +3037,10 @@ function buildGroupedBasketRowsHtml(trades, opts) {
             : `<button type="button" class="oc-act-btn" style="background:#f8fafc; color:#334155; border:1px solid #cbd5e1; font-size:11px; padding:4px 8px; border-radius:6px; font-weight:600; cursor:pointer;" onclick="if(typeof openAdminTradeExecutionBreakdownModal==='function') openAdminTradeExecutionBreakdownModal('${safeCommonId}')">👥 View Traders</button>`;
           html += `<td rowspan="${legCount}" style="white-space:nowrap;">${execSummaryCell}</td>`;
           html += `<td rowspan="${legCount}" style="white-space:nowrap;">
-            <div style="display:flex; flex-direction:column; gap:5px; align-items:center; justify-content:center;">
-              <button type="button" class="oc-act-btn" style="background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="openEditBasketTradeModal('${safeCommonId}')" title="Edit Full Trade Details">✏️ Edit</button>
-              <button type="button" class="oc-act-btn" style="background:#fef2f2; color:#dc2626; border:1px solid #fecaca; font-size:11px; padding:4px 9px; border-radius:5px; font-weight:600; cursor:pointer; width:74px;" onclick="deleteMultiStrikeTrade('${safeCommonId}')" title="Delete Trade Permanently">🗑️ Delete</button>
+            <div class="admin-action-btn-stack">
+              <button type="button" class="oc-act-btn btn-admin-row-action edit" onclick="openEditBasketTradeModal('${safeCommonId}')" title="Edit Full Trade Details">✏️ Edit</button>
+              <button type="button" class="oc-act-btn btn-admin-row-action share" onclick="if(typeof openShareTradeScreenshotModal==='function') openShareTradeScreenshotModal('${safeCommonId}')" title="Generate Trade Screenshot & Share to Social Media">📤 Share</button>
+              <button type="button" class="oc-act-btn btn-admin-row-action delete" onclick="deleteMultiStrikeTrade('${safeCommonId}')" title="Delete Trade Permanently">🗑️ Delete</button>
             </div>
           </td>`;
         }
@@ -3051,11 +3053,32 @@ function buildGroupedBasketRowsHtml(trades, opts) {
   return html;
 }
 
+function syncAdminTradeSearchQuery(val, sourceId) {
+  const cleanVal = String(val === undefined || val === null ? "" : val);
+  ["adminTradeIdSearchInput", "adminStrategyTradeIdSearchInput"].forEach(id => {
+    if (id === sourceId) return;
+    const el = document.getElementById(id);
+    if (el && el.value !== cleanVal) el.value = cleanVal;
+  });
+  renderMultiStrikeTradeHistoryTable();
+}
+if (typeof window !== "undefined") {
+  window.syncAdminTradeSearchQuery = syncAdminTradeSearchQuery;
+}
+
 function renderMultiStrikeTradeHistoryTable() {
   const tbody = document.getElementById("multiStrikeTradeTableBody");
-  const adminTbody = document.getElementById("adminMultiStrikeTradeTableBody");
-  const adminOverviewTbody = document.getElementById("adminOverviewMultiStrikeTradeTableBody");
-  if (!tbody && !adminTbody && !adminOverviewTbody) return;
+  const adminLiveTbody = document.getElementById("adminMultiStrikeLiveTradeTableBody");
+  const adminClosedTbody = document.getElementById("adminMultiStrikeClosedTradeTableBody");
+  const adminOverviewLiveTbody = document.getElementById("adminOverviewLiveTradeTableBody");
+  const adminOverviewClosedTbody = document.getElementById("adminOverviewClosedTradeTableBody");
+  const adminLegacyTbody = document.getElementById("adminMultiStrikeTradeTableBody");
+  const adminOverviewLegacyTbody = document.getElementById("adminOverviewMultiStrikeTradeTableBody");
+
+  const hasAdminTargets = Boolean(
+    adminLiveTbody || adminClosedTbody || adminOverviewLiveTbody || adminOverviewClosedTbody || adminLegacyTbody || adminOverviewLegacyTbody
+  );
+  if (!tbody && !hasAdminTargets) return;
 
   const trades = getMultiStrikeTrades();
   const isFrontendSubscriber = getUserAccessContext().isPremium;
@@ -3068,20 +3091,61 @@ function renderMultiStrikeTradeHistoryTable() {
       emptyColspan: 14
     });
   }
-  if (adminTbody || adminOverviewTbody) {
-    const query = (document.getElementById("adminTradeIdSearchInput")?.value || "").trim().toUpperCase();
+
+  if (hasAdminTargets) {
+    const overviewInput = document.getElementById("adminTradeIdSearchInput");
+    const strategyInput = document.getElementById("adminStrategyTradeIdSearchInput");
+    const rawQuery = (overviewInput && overviewInput.value) || (strategyInput && strategyInput.value) || "";
+    const query = rawQuery.trim().toUpperCase();
     const adminFiltered = query
       ? trades.filter(t => getCommonTradeId(t).includes(query) || String(t.strategy || "").toUpperCase().includes(query) || String(t.index || "").toUpperCase().includes(query))
       : trades;
-    const adminHtml = buildGroupedBasketRowsHtml(adminFiltered, {
+
+    const liveTrades = adminFiltered.filter(t => String(t.status || "").toUpperCase() === "LIVE");
+    const closedTrades = adminFiltered.filter(t => String(t.status || "").toUpperCase() !== "LIVE");
+
+    const liveHtml = buildGroupedBasketRowsHtml(liveTrades, {
       isSubscriber: true,
       showAdminButtons: true,
+      showNewOnFirst: true,
       priceField: "ltp",
       emptyColspan: 16,
-      emptyMessage: query ? `No trade matching "${escapePlanHtml(query)}".` : "No trades available."
+      emptyMessage: query ? `No live trade matching "${escapePlanHtml(query)}".` : "No active LIVE trades right now. Click '+ Add New Trade' to publish one."
     });
-    if (adminTbody) adminTbody.innerHTML = adminHtml;
-    if (adminOverviewTbody) adminOverviewTbody.innerHTML = adminHtml;
+
+    const closedHtml = buildGroupedBasketRowsHtml(closedTrades, {
+      isSubscriber: true,
+      showAdminButtons: true,
+      priceField: "exitPrice",
+      emptyColspan: 16,
+      emptyMessage: query ? `No closed trade matching "${escapePlanHtml(query)}".` : "No closed trades yet — exited trades appear here automatically."
+    });
+
+    if (adminLiveTbody) adminLiveTbody.innerHTML = liveHtml;
+    if (adminClosedTbody) adminClosedTbody.innerHTML = closedHtml;
+    if (adminOverviewLiveTbody) adminOverviewLiveTbody.innerHTML = liveHtml;
+    if (adminOverviewClosedTbody) adminOverviewClosedTbody.innerHTML = closedHtml;
+
+    const setBadge = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setBadge("adminStrategyLiveCountBadge", `${liveTrades.length} Live`);
+    setBadge("adminStrategyClosedCountBadge", `${closedTrades.length} Closed`);
+    setBadge("adminOverviewLiveCountBadge", `${liveTrades.length} Live`);
+    setBadge("adminOverviewClosedCountBadge", `${closedTrades.length} Closed`);
+
+    if (adminLegacyTbody || adminOverviewLegacyTbody) {
+      const combinedHtml = buildGroupedBasketRowsHtml(adminFiltered, {
+        isSubscriber: true,
+        showAdminButtons: true,
+        priceField: "ltp",
+        emptyColspan: 16,
+        emptyMessage: query ? `No trade matching "${escapePlanHtml(query)}".` : "No trades available."
+      });
+      if (adminLegacyTbody) adminLegacyTbody.innerHTML = combinedHtml;
+      if (adminOverviewLegacyTbody) adminOverviewLegacyTbody.innerHTML = combinedHtml;
+    }
   }
 }
 
@@ -3180,23 +3244,33 @@ if (typeof window !== "undefined") {
   window.deleteMultiStrikeTrade = deleteMultiStrikeTrade;
 }
 
-function exportMultiStrikeTradesCSV() {
-  const trades = getMultiStrikeTrades();
-  let csv = "Sr.No,Trade ID,Date,Index,Strategy,Expiry Date,Strikes,CE/PE,Action,Entry,LTP,Net P&L,Total Profit,Status\n";
+function exportMultiStrikeTradesCSV(statusFilterOpt) {
+  const allTrades = getMultiStrikeTrades();
+  const filterStatus = String(statusFilterOpt || "").trim().toUpperCase();
+  const trades = filterStatus === "LIVE"
+    ? allTrades.filter(t => String(t.status || "").toUpperCase() === "LIVE")
+    : (filterStatus === "CLOSED"
+        ? allTrades.filter(t => String(t.status || "").toUpperCase() !== "LIVE")
+        : allTrades);
+
+  let csv = "Sr.No,Trade ID,Date,Index,Strategy,Expiry Date,Strikes,CE/PE,Action,Entry,LTP/Exit,Net P&L,Total Profit,Status\n";
 
   trades.forEach(t => {
     const expStr = formatTradeExpiryDate(t.expiry);
     const commonId = getCommonTradeId(t);
-    t.legs.forEach(l => {
-      csv += `${l.srNo},${commonId},"${t.date}","${t.index}","${t.strategy}","${expStr}","${l.strike}","${l.type}","${l.action}",${l.entry},${l.ltp},${l.netPnl},${t.totalProfit},"${t.status}"\n`;
+    const isLive = String(t.status || "").toUpperCase() === "LIVE";
+    (t.legs || []).forEach(l => {
+      const priceVal = (!isLive && l.exitPrice !== undefined) ? l.exitPrice : l.ltp;
+      csv += `${l.srNo},${commonId},"${t.date}","${t.index}","${t.strategy}","${expStr}","${l.strike}","${l.type}","${l.action}",${l.entry},${priceVal},${l.netPnl},${t.totalProfit},"${t.status}"\n`;
     });
   });
 
+  const prefix = filterStatus === "LIVE" ? "LiveTrades" : (filterStatus === "CLOSED" ? "ClosedTrades" : "3Strike_TradeHistory");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `LiveIPO_3Strike_TradeHistory_${new Date().toISOString().split("T")[0]}.csv`;
+  a.download = `LiveIPO_${prefix}_${new Date().toISOString().split("T")[0]}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }

@@ -3562,3 +3562,619 @@ if (typeof window !== "undefined") {
   window.setAllAdminUserTradesCheckboxes = setAllAdminUserTradesCheckboxes;
   window.handleAdminUserTradesSubmit = handleAdminUserTradesSubmit;
 }
+
+// ==========================================
+// 11. TRADE SCREENSHOT GENERATOR & SOCIAL SHARE
+// ==========================================
+let _activeShareTradeId = "";
+let _activeShareImageBlob = null;
+let _activeShareImageDataUrl = "";
+let _activeShareFileName = "LiveIPO-Trade.png";
+
+function drawCanvasRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r || 0, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function fitCanvasText(ctx, text, maxWidth) {
+  const str = String(text === undefined || text === null ? "" : text);
+  if (ctx.measureText(str).width <= maxWidth) return str;
+  let out = str;
+  while (out.length > 1 && ctx.measureText(out + "...").width > maxWidth) {
+    out = out.slice(0, -1);
+  }
+  return out + "...";
+}
+
+function buildTradeShareCaption(trade, opts) {
+  const maskStrikes = Boolean(opts && opts.maskStrikes);
+  const showPnl = opts && opts.showPnl !== undefined ? Boolean(opts.showPnl) : true;
+  const commonId = typeof getCommonTradeId === "function" ? getCommonTradeId(trade) : `TRD-${100 + (trade.tradeNo || 1)}`;
+  const isLive = String(trade.status || "").toUpperCase() === "LIVE";
+  const orderedLegs = typeof getOrderedBasketLegs === "function"
+    ? getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually))
+    : (trade.legs || []);
+  const expText = typeof formatTradeExpiryDate === "function" ? formatTradeExpiryDate(trade.expiry) : (trade.expiry || "--");
+  const totalProfit = Math.round(
+    typeof trade.totalProfit === "number"
+      ? trade.totalProfit
+      : orderedLegs.reduce((s, l) => s + (Number(l.netPnl) || 0), 0)
+  );
+  const pnlText = `${totalProfit >= 0 ? "+" : "-"}₹${Math.abs(totalProfit).toLocaleString("en-IN")}`;
+
+  const lines = [
+    `${isLive ? "🟢 LIVE TRADE ALERT" : "✅ CLOSED TRADE UPDATE"} | ${commonId}`,
+    `📊 ${trade.index || "NIFTY"} — ${trade.strategy || "LiveIPO Pro"}${trade.tradeName ? ` (${trade.tradeName})` : ""}`,
+    `📅 Date: ${trade.date || "--"} | Expiry: ${expText}`
+  ];
+
+  if (maskStrikes) {
+    const buyLegs = orderedLegs.filter(l => String(l.action || "S").toUpperCase() === "B").reduce((s, l) => s + (Number(l.lots) || 1), 0);
+    const sellLegs = orderedLegs.filter(l => String(l.action || "S").toUpperCase() !== "B").reduce((s, l) => s + (Number(l.lots) || 1), 0);
+    lines.push(`🎯 Multi-Strike Basket: ${orderedLegs.length} Legs (${buyLegs}L Buy Hedge + ${sellLegs}L Sell) [Strikes: Subscribers Only 🔒]`);
+  } else {
+    orderedLegs.forEach((leg, i) => {
+      const act = String(leg.action || "S").toUpperCase() === "B" ? "BUY" : "SELL";
+      const lots = Number(leg.lots) || 1;
+      const entry = (Number(leg.entry) || 0).toFixed(2);
+      const curr = (Number((!isLive && leg.exitPrice !== undefined) ? leg.exitPrice : leg.ltp) || Number(leg.entry) || 0).toFixed(2);
+      lines.push(`• Leg ${i + 1}: ${act} ${lots}L ${leg.strike} ${leg.type || "PE"} @ ₹${entry} → ₹${curr}`);
+    });
+  }
+
+  if (showPnl) {
+    lines.push(`💰 ${isLive ? "Live Basket P&L" : "Net Realized P&L"}: ${pnlText}`);
+  }
+  lines.push(`🌐 LiveIPO Options Desk: https://mehul26587.github.io/option-selling/`);
+  return lines.join("\n");
+}
+
+function renderTradeScreenshotPng(trade, opts) {
+  const maskStrikes = Boolean(opts && opts.maskStrikes);
+  const showPnl = opts && opts.showPnl !== undefined ? Boolean(opts.showPnl) : true;
+  const commonId = typeof getCommonTradeId === "function" ? getCommonTradeId(trade) : `TRD-${100 + (trade.tradeNo || 1)}`;
+  const isLive = String(trade.status || "").toUpperCase() === "LIVE";
+  const orderedLegs = typeof getOrderedBasketLegs === "function"
+    ? getOrderedBasketLegs(trade.legs || [], Boolean(trade.editedManually))
+    : (trade.legs || []);
+  const expText = typeof formatTradeExpiryDate === "function" ? formatTradeExpiryDate(trade.expiry) : (trade.expiry || "--");
+  const totalProfit = Math.round(
+    typeof trade.totalProfit === "number"
+      ? trade.totalProfit
+      : orderedLegs.reduce((s, l) => s + (Number(l.netPnl) || 0), 0)
+  );
+  const totalPnlStr = `${totalProfit >= 0 ? "+" : "-"}₹${Math.abs(totalProfit).toLocaleString("en-IN")}`;
+
+  const W = 1200;
+  const rowH = 66;
+  const legCount = Math.max(1, orderedLegs.length);
+  const tableHeight = 52 + legCount * rowH;
+  const H = 376 + tableHeight + 84;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const fontStack = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif";
+
+  // Canvas outer backdrop
+  ctx.fillStyle = "#eef2f7";
+  ctx.fillRect(0, 0, W, H);
+
+  const cardX = 28;
+  const cardY = 24;
+  const cardW = W - 56;
+  const cardH = H - 48;
+
+  // Card drop shadow + surface
+  ctx.save();
+  ctx.shadowColor = "rgba(15, 23, 42, 0.14)";
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 8;
+  drawCanvasRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.restore();
+
+  drawCanvasRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Header Banner (clipped rounded top)
+  ctx.save();
+  drawCanvasRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
+  ctx.clip();
+  const hdrGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + 116);
+  hdrGrad.addColorStop(0, "#0f172a");
+  hdrGrad.addColorStop(1, "#1e3a8a");
+  ctx.fillStyle = hdrGrad;
+  ctx.fillRect(cardX, cardY, cardW, 118);
+
+  // Brand Mark
+  drawCanvasRoundedRect(ctx, cardX + 28, cardY + 28, 60, 60, 14);
+  const logoGrad = ctx.createLinearGradient(cardX + 28, cardY + 28, cardX + 88, cardY + 88);
+  logoGrad.addColorStop(0, "#10b981");
+  logoGrad.addColorStop(1, "#2563eb");
+  ctx.fillStyle = logoGrad;
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `800 28px ${fontStack}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("L", cardX + 58, cardY + 59);
+
+  // Brand Title & Subtitle
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `700 28px ${fontStack}`;
+  ctx.fillText("LiveIPO Options", cardX + 104, cardY + 56);
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = `500 15px ${fontStack}`;
+  ctx.fillText("Institutional Options Selling Desk  •  SEBI Educational & Analytical Portal", cardX + 104, cardY + 84);
+
+  // Status Pill & Trade ID Pill on right
+  const statusText = isLive ? "●  LIVE POSITION" : "✓  CLOSED TRADE";
+  ctx.font = `700 15px ${fontStack}`;
+  const statusW = Math.max(166, ctx.measureText(statusText).width + 36);
+  const statusX = cardX + cardW - 28 - statusW;
+  const pillY = cardY + 36;
+  drawCanvasRoundedRect(ctx, statusX, pillY, statusW, 44, 22);
+  ctx.fillStyle = isLive ? "#16a34a" : "#334155";
+  ctx.fill();
+  ctx.strokeStyle = isLive ? "#86efac" : "#64748b";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(statusText, statusX + statusW / 2, pillY + 22);
+
+  ctx.font = `800 16px ${fontStack}`;
+  const idW = Math.max(114, ctx.measureText(commonId).width + 32);
+  const idX = statusX - 14 - idW;
+  drawCanvasRoundedRect(ctx, idX, pillY, idW, 44, 12);
+  ctx.fillStyle = "#2563eb";
+  ctx.fill();
+  ctx.strokeStyle = "#93c5fd";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(commonId, idX + idW / 2, pillY + 22);
+
+  // Summary Info Strip (4 KPI Boxes)
+  const kpiY = cardY + 142;
+  const kpiH = 104;
+  const kpiGap = 16;
+  const innerW = cardW - 56;
+  const kpiW = (innerW - kpiGap * 3) / 4;
+  const isProfitTotal = totalProfit >= 0;
+  const kpis = [
+    {
+      label: "INDEX & EXPIRY",
+      value: String(trade.index || "NIFTY").toUpperCase(),
+      sub: `Expiry: ${expText}`,
+      bg: "#f8fafc",
+      border: "#e2e8f0",
+      valColor: "#0f172a",
+      subColor: "#2563eb"
+    },
+    {
+      label: "STRATEGY",
+      value: fitCanvasText(ctx, trade.strategy || "LiveIPO Pro", kpiW - 28),
+      sub: fitCanvasText(ctx, trade.tradeName || `${legCount}-Strike Basket`, kpiW - 28),
+      bg: "#f8fafc",
+      border: "#e2e8f0",
+      valColor: "#0f172a",
+      subColor: "#64748b"
+    },
+    {
+      label: isLive ? "ENTRY DATE / TIME" : "ENTRY & EXIT",
+      value: String(trade.date || "--"),
+      sub: !isLive && trade.exitDateTime ? `Exit: ${trade.exitDateTime}` : (trade.entryDateTime ? `Time: ${trade.entryDateTime}` : "Active Session"),
+      bg: "#f8fafc",
+      border: "#e2e8f0",
+      valColor: "#0f172a",
+      subColor: "#64748b"
+    },
+    {
+      label: isLive ? "LIVE BASKET P&L" : "TOTAL REALIZED P&L",
+      value: showPnl ? totalPnlStr : "🔒 Subscriber Only",
+      sub: showPnl ? `${orderedLegs.length} Leg Basket (${isLive ? "Running" : "Settled"})` : "Unlock Full Access",
+      bg: showPnl ? (isProfitTotal ? "#ecfdf5" : "#fef2f2") : "#fffbeb",
+      border: showPnl ? (isProfitTotal ? "#86efac" : "#fecaca") : "#fcd34d",
+      valColor: showPnl ? (isProfitTotal ? "#059669" : "#dc2626") : "#b45309",
+      subColor: showPnl ? (isProfitTotal ? "#047857" : "#b91c1c") : "#92400e"
+    }
+  ];
+
+  kpis.forEach((box, idx) => {
+    const bx = cardX + 28 + idx * (kpiW + kpiGap);
+    drawCanvasRoundedRect(ctx, bx, kpiY, kpiW, kpiH, 12);
+    ctx.fillStyle = box.bg;
+    ctx.fill();
+    ctx.strokeStyle = box.border;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#64748b";
+    ctx.font = `700 12px ${fontStack}`;
+    ctx.fillText(box.label, bx + 16, kpiY + 26);
+
+    ctx.fillStyle = box.valColor;
+    ctx.font = `800 22px ${fontStack}`;
+    ctx.fillText(fitCanvasText(ctx, box.value, kpiW - 32), bx + 16, kpiY + 58);
+
+    ctx.fillStyle = box.subColor;
+    ctx.font = `600 13px ${fontStack}`;
+    ctx.fillText(fitCanvasText(ctx, box.sub, kpiW - 32), bx + 16, kpiY + 84);
+  });
+
+  // Legs Table Card
+  const tblX = cardX + 28;
+  const tblY = kpiY + kpiH + 22;
+  const tblW = innerW;
+  drawCanvasRoundedRect(ctx, tblX, tblY, tblW, tableHeight, 12);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Table Header Row
+  ctx.save();
+  drawCanvasRoundedRect(ctx, tblX, tblY, tblW, tableHeight, 12);
+  ctx.clip();
+  ctx.fillStyle = "#f1f5f9";
+  ctx.fillRect(tblX, tblY, tblW, 52);
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(tblX, tblY + 52);
+  ctx.lineTo(tblX + tblW, tblY + 52);
+  ctx.stroke();
+
+  const cols = [
+    { label: "SR", w: 72 },
+    { label: "STRIKE", w: 220 },
+    { label: "CE / PE", w: 120 },
+    { label: "ACTION & LOTS", w: 190 },
+    { label: "ENTRY (₹)", w: 165 },
+    { label: isLive ? "LIVE LTP (₹)" : "EXIT PRICE (₹)", w: 165 },
+    { label: "NET P&L (₹)", w: tblW - (72 + 220 + 120 + 190 + 165 + 165) }
+  ];
+
+  let cx = tblX;
+  ctx.fillStyle = "#475569";
+  ctx.font = `700 13px ${fontStack}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  cols.forEach(c => {
+    ctx.fillText(c.label, cx + c.w / 2, tblY + 26);
+    cx += c.w;
+  });
+
+  orderedLegs.forEach((leg, idx) => {
+    const ry = tblY + 52 + idx * rowH;
+    if (idx % 2 === 1) {
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(tblX, ry, tblW, rowH);
+    }
+    if (idx > 0) {
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(tblX, ry);
+      ctx.lineTo(tblX + tblW, ry);
+      ctx.stroke();
+    }
+
+    const midY = ry + rowH / 2;
+    const legAction = String(leg.action || "S").toUpperCase();
+    const legType = String(leg.type || "PE").toUpperCase();
+    const lots = Number(leg.lots) || 1;
+    const entryVal = Number(leg.entry) || 0;
+    const exitOrLtpRaw = (!isLive && leg.exitPrice !== undefined) ? leg.exitPrice : leg.ltp;
+    const exitOrLtp = Number(exitOrLtpRaw !== undefined ? exitOrLtpRaw : entryVal) || 0;
+    const netPnl = Math.round(leg.netPnl || 0);
+    const isLegProfit = netPnl >= 0;
+    const netPnlStr = `${isLegProfit ? "+" : "-"}₹${Math.abs(netPnl).toLocaleString("en-IN")}`;
+
+    let xPos = tblX;
+    // 1. Sr
+    ctx.fillStyle = "#475569";
+    ctx.font = `700 16px ${fontStack}`;
+    ctx.textAlign = "center";
+    ctx.fillText(String(idx + 1), xPos + cols[0].w / 2, midY);
+    xPos += cols[0].w;
+
+    // 2. Strike
+    if (maskStrikes) {
+      drawCanvasRoundedRect(ctx, xPos + 28, midY - 16, cols[1].w - 56, 32, 8);
+      ctx.fillStyle = "#fef3c7";
+      ctx.fill();
+      ctx.strokeStyle = "#fcd34d";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = "#b45309";
+      ctx.font = `700 13.5px ${fontStack}`;
+      ctx.fillText("🔒 VIP Only", xPos + cols[1].w / 2, midY);
+    } else {
+      ctx.fillStyle = "#0f172a";
+      ctx.font = `800 19px ${fontStack}`;
+      ctx.fillText(String(leg.strike || "--"), xPos + cols[1].w / 2, midY);
+    }
+    xPos += cols[1].w;
+
+    // 3. CE/PE badge
+    drawCanvasRoundedRect(ctx, xPos + 26, midY - 15, cols[2].w - 52, 30, 8);
+    ctx.fillStyle = legType === "CE" ? "#eff6ff" : "#f5f3ff";
+    ctx.fill();
+    ctx.fillStyle = legType === "CE" ? "#1d4ed8" : "#7c3aed";
+    ctx.font = `700 14px ${fontStack}`;
+    ctx.fillText(legType, xPos + cols[2].w / 2, midY);
+    xPos += cols[2].w;
+
+    // 4. Action & Lots badge
+    const isBuy = legAction === "B";
+    drawCanvasRoundedRect(ctx, xPos + 22, midY - 16, cols[3].w - 44, 32, 8);
+    ctx.fillStyle = isBuy ? "#eff6ff" : "#fef2f2";
+    ctx.fill();
+    ctx.strokeStyle = isBuy ? "#bfdbfe" : "#fecaca";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = isBuy ? "#2563eb" : "#dc2626";
+    ctx.font = `700 14px ${fontStack}`;
+    ctx.fillText(`${isBuy ? "BUY" : "SELL"} • ${lots} Lot${lots === 1 ? "" : "s"}`, xPos + cols[3].w / 2, midY);
+    xPos += cols[3].w;
+
+    // 5. Entry
+    ctx.fillStyle = maskStrikes ? "#94a3b8" : "#334155";
+    ctx.font = `600 16px ${fontStack}`;
+    ctx.fillText(maskStrikes ? "🔒 --" : `₹${entryVal.toFixed(2)}`, xPos + cols[4].w / 2, midY);
+    xPos += cols[4].w;
+
+    // 6. LTP / Exit
+    ctx.fillStyle = maskStrikes ? "#94a3b8" : (isLive ? "#047857" : "#0f172a");
+    ctx.font = `700 16px ${fontStack}`;
+    ctx.fillText(maskStrikes ? "🔒 --" : `₹${exitOrLtp.toFixed(2)}`, xPos + cols[5].w / 2, midY);
+    xPos += cols[5].w;
+
+    // 7. Net P&L
+    ctx.fillStyle = showPnl ? (isLegProfit ? "#059669" : "#dc2626") : "#94a3b8";
+    ctx.font = `800 17px ${fontStack}`;
+    ctx.fillText(showPnl ? netPnlStr : "🔒 --", xPos + cols[6].w / 2, midY);
+  });
+  ctx.restore();
+
+  // Footer Bar
+  const footerY = cardY + cardH - 54;
+  ctx.strokeStyle = "#e2e8f0";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cardX + 28, footerY);
+  ctx.lineTo(cardX + cardW - 28, footerY);
+  ctx.stroke();
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#2563eb";
+  ctx.font = `700 14px ${fontStack}`;
+  ctx.fillText("🌐 https://mehul26587.github.io/option-selling/", cardX + 28, footerY + 27);
+
+  const stamp = typeof getISTNowParts === "function" ? getISTNowParts().dateTime : new Date().toLocaleDateString("en-IN");
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#64748b";
+  ctx.font = `500 13px ${fontStack}`;
+  ctx.fillText(`Generated ${stamp} IST  •  For Educational & Analytical Study Only`, cardX + cardW - 28, footerY + 27);
+  ctx.restore();
+
+  const dataUrl = canvas.toDataURL("image/png");
+  return new Promise(resolve => {
+    canvas.toBlob(blob => {
+      resolve({
+        dataUrl,
+        blob: blob || null,
+        fileName: `LiveIPO-${commonId}-${String(trade.index || "NIFTY").toUpperCase()}.png`
+      });
+    }, "image/png");
+  });
+}
+
+function setShareModalStatusBanner(msg, isWarn) {
+  const banner = document.getElementById("shareTradeStatusBanner");
+  if (!banner) return;
+  banner.textContent = msg;
+  banner.style.display = msg ? "block" : "none";
+  if (isWarn) {
+    banner.style.background = "#fffbeb";
+    banner.style.color = "#92400e";
+    banner.style.borderColor = "#fcd34d";
+  } else {
+    banner.style.background = "#ecfdf5";
+    banner.style.color = "#065f46";
+    banner.style.borderColor = "#86efac";
+  }
+}
+
+async function refreshShareTradePreview(preserveCaption) {
+  const trade = typeof findMultiStrikeTradeById === "function" ? findMultiStrikeTradeById(_activeShareTradeId) : null;
+  if (!trade) return null;
+
+  const maskStrikes = Boolean(document.getElementById("shareMaskStrikesToggle")?.checked);
+  const showPnlEl = document.getElementById("shareShowPnlToggle");
+  const showPnl = showPnlEl ? Boolean(showPnlEl.checked) : true;
+
+  const result = await renderTradeScreenshotPng(trade, { maskStrikes, showPnl });
+  _activeShareImageBlob = result.blob;
+  _activeShareImageDataUrl = result.dataUrl;
+  _activeShareFileName = result.fileName;
+
+  const imgEl = document.getElementById("shareTradePreviewImg");
+  if (imgEl) imgEl.src = result.dataUrl;
+
+  if (!preserveCaption) {
+    const captionEl = document.getElementById("shareTradeCaptionInput");
+    if (captionEl) captionEl.value = buildTradeShareCaption(trade, { maskStrikes, showPnl });
+  }
+  return result;
+}
+
+async function openShareTradeScreenshotModal(tradeIdOrNo) {
+  const trade = typeof findMultiStrikeTradeById === "function" ? findMultiStrikeTradeById(tradeIdOrNo) : null;
+  if (!trade) {
+    if (typeof showToast === "function") showToast("⚠️ Trade મળ્યો નથી.");
+    return;
+  }
+  const commonId = typeof getCommonTradeId === "function" ? getCommonTradeId(trade) : `TRD-${100 + (trade.tradeNo || 1)}`;
+  _activeShareTradeId = commonId;
+
+  const badge = document.getElementById("shareTradeModalIdBadge");
+  if (badge) badge.textContent = `(${commonId})`;
+
+  const maskToggle = document.getElementById("shareMaskStrikesToggle");
+  const pnlToggle = document.getElementById("shareShowPnlToggle");
+  if (maskToggle) maskToggle.checked = false;
+  if (pnlToggle) pnlToggle.checked = true;
+
+  setShareModalStatusBanner("", false);
+  await refreshShareTradePreview(false);
+
+  const overlay = document.getElementById("adminShareTradeModalOverlay");
+  if (overlay) overlay.classList.add("active");
+}
+
+function closeShareTradeScreenshotModal() {
+  const overlay = document.getElementById("adminShareTradeModalOverlay");
+  if (overlay) overlay.classList.remove("active");
+}
+
+async function copyShareTradeImageToClipboard(silentSuccess) {
+  if (!_activeShareImageBlob) {
+    await refreshShareTradePreview(true);
+  }
+  if (_activeShareImageBlob && typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.write === "function" && typeof ClipboardItem !== "undefined") {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": _activeShareImageBlob })]);
+      if (!silentSuccess) {
+        setShareModalStatusBanner("✓ સ્ક્રીનશોટ ક્લિપબોર્ડ પર કોપી થઈ ગયો! હવે WhatsApp, Telegram કે સોશિયલ મીડિયામાં સીધો Paste (Ctrl+V) કરી શકો છો.", false);
+      }
+      return true;
+    } catch (err) {}
+  }
+  if (!silentSuccess) {
+    setShareModalStatusBanner("⚠️ બ્રાઉઝર સીધી ઈમેજ કોપી બ્લોક કરે છે — 'Download PNG' બટનથી ઈમેજ સેવ કરો.", true);
+  }
+  return false;
+}
+
+async function shareTradeNatively() {
+  if (!_activeShareImageBlob) {
+    await refreshShareTradePreview(true);
+  }
+  const caption = document.getElementById("shareTradeCaptionInput")?.value || "";
+  if (_activeShareImageBlob && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      const file = new File([_activeShareImageBlob], _activeShareFileName, { type: "image/png" });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: `LiveIPO Trade ${_activeShareTradeId}`,
+          text: caption,
+          files: [file]
+        });
+        setShareModalStatusBanner("✓ ટ્રેડ સ્ક્રીનશોટ શેર થઈ ગયો!", false);
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  const copied = await copyShareTradeImageToClipboard(true);
+  if (copied) {
+    setShareModalStatusBanner("ℹ️ Direct OS Share ઉપલબ્ધ નથી — સ્ક્રીનશોટ Clipboard પર કોપી કરી દીધો છે. નીચેના WhatsApp / Telegram બટન દબાવીને Paste (Ctrl+V) કરો.", true);
+  } else {
+    downloadShareTradeImage();
+  }
+}
+
+function downloadShareTradeImage() {
+  if (!_activeShareImageDataUrl) return;
+  const a = document.createElement("a");
+  a.href = _activeShareImageDataUrl;
+  a.download = _activeShareFileName;
+  a.click();
+  setShareModalStatusBanner(`✓ ${_activeShareFileName} ડાઉનલોડ થઈ ગયો છે!`, false);
+}
+
+async function copyShareTradeCaption() {
+  const caption = document.getElementById("shareTradeCaptionInput")?.value || "";
+  if (!caption) return;
+  try {
+    await navigator.clipboard.writeText(caption);
+    setShareModalStatusBanner("✓ ટ્રેડ ટેક્સ્ટ કેપ્શન કોપી થઈ ગયું!", false);
+  } catch (e) {
+    setShareModalStatusBanner("⚠️ Caption મેન્યુઅલી સિલેક્ટ કરીને Ctrl+C કરો.", true);
+  }
+}
+
+async function shareTradeToSocial(platform) {
+  const caption = document.getElementById("shareTradeCaptionInput")?.value || "";
+  const portalUrl = "https://mehul26587.github.io/option-selling/";
+  const copiedImg = await copyShareTradeImageToClipboard(true);
+
+  let shareUrl = "";
+  if (platform === "whatsapp") {
+    shareUrl = `https://wa.me/?text=${encodeURIComponent(caption)}`;
+  } else if (platform === "telegram") {
+    shareUrl = `https://t.me/share/url?url=${encodeURIComponent(portalUrl)}&text=${encodeURIComponent(caption)}`;
+  } else if (platform === "x") {
+    shareUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(caption)}`;
+  } else if (platform === "facebook") {
+    shareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(portalUrl)}&quote=${encodeURIComponent(caption)}`;
+  } else if (platform === "linkedin") {
+    shareUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(portalUrl)}`;
+  }
+
+  if (shareUrl && typeof window !== "undefined") {
+    window.open(shareUrl, "_blank", "noopener,noreferrer");
+  }
+  setShareModalStatusBanner(
+    copiedImg
+      ? "✓ સ્ક્રીનશોટ Clipboard પર કોપી થયો છે અને સોશિયલ વિન્ડો ખૂલી ગઈ છે — ત્યાં Paste (Ctrl+V) કરીને ઈમેજ સાથે શેર કરો!"
+      : "ℹ️ સોશિયલ વિન્ડો ખૂલી ગઈ છે. ઈમેજ અપલોડ કરવા માટે 'Download PNG' બટનનો ઉપયોગ કરો.",
+    !copiedImg
+  );
+}
+
+if (typeof document !== "undefined") {
+  const shareOverlay = document.getElementById("adminShareTradeModalOverlay");
+  if (shareOverlay) {
+    shareOverlay.addEventListener("click", (ev) => {
+      if (ev.target === shareOverlay) closeShareTradeScreenshotModal();
+    });
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.openShareTradeScreenshotModal = openShareTradeScreenshotModal;
+  window.closeShareTradeScreenshotModal = closeShareTradeScreenshotModal;
+  window.refreshShareTradePreview = refreshShareTradePreview;
+  window.copyShareTradeImageToClipboard = copyShareTradeImageToClipboard;
+  window.shareTradeNatively = shareTradeNatively;
+  window.downloadShareTradeImage = downloadShareTradeImage;
+  window.copyShareTradeCaption = copyShareTradeCaption;
+  window.shareTradeToSocial = shareTradeToSocial;
+}

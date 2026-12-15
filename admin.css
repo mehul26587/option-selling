@@ -1157,3 +1157,259 @@ body.admin-body .trade-history-table td.pnl-loss,
   outline: none;
   border-color: #2563eb;
 }
+
+/* ==========================================================
+   SPLIT LIVE / CLOSED TRADE TABLES & SHARE SCREENSHOT MODAL
+   ========================================================== */
+.admin-live-trades-card {
+  border: 1.5px solid #86efac !important;
+}
+
+.admin-live-trades-toolbar {
+  background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%) !important;
+  border-bottom: 1px solid #bbf7d0 !important;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-closed-trades-card {
+  border: 1px solid #cbd5e1 !important;
+}
+
+.admin-closed-trades-toolbar {
+  background: #f8fafc !important;
+  border-bottom: 1px solid #cbd5e1 !important;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-section-count-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.admin-section-count-pill.live {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.admin-section-count-pill.closed {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.admin-action-btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-admin-row-action {
+  font-size: 10.5px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-weight: 600;
+  cursor: pointer;
+  width: 76px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.btn-admin-row-action:hover {
+  transform: translateY(-1px);
+  filter: brightness(0.97);
+}
+
+.btn-admin-row-action.edit {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.btn-admin-row-action.share {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.btn-admin-row-action.delete {
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+}
+
+.share-trade-modal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 780px) {
+  .share-trade-modal-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.share-preview-frame {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 8px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+
+.share-preview-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.share-preview-options {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.share-option-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+}
+
+.share-caption-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 9px 11px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #0f172a;
+  background: #ffffff;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.share-caption-textarea:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+
+.share-primary-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.share-action-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.share-action-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.share-action-btn.primary {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  color: #ffffff;
+  border-color: #1d4ed8;
+}
+
+.share-action-btn.copy-img {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #86efac;
+}
+
+.share-action-btn.download {
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+.share-social-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.share-social-btn {
+  border: none;
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.share-social-btn:hover {
+  opacity: 0.93;
+  transform: translateY(-1px);
+}
+
+.share-social-btn.whatsapp { background: #16a34a; }
+.share-social-btn.telegram { background: #0284c7; }
+.share-social-btn.x { background: #0f172a; }
+.share-social-btn.facebook { background: #1d4ed8; }
+.share-social-btn.linkedin { background: #0369a1; grid-column: span 2; }
+
+.share-status-banner {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #86efac;
+  line-height: 1.4;
+}
