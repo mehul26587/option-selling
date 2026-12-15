@@ -1905,11 +1905,11 @@ function openTradeDetailByIdModal(tradeIdOrQuery, opts) {
               <div class="sb-metric-val" style="color:${analysis.maxLossUnlimited ? "#dc2626" : "#dc2626"};">${maxLossStr}</div>
             </div>
             <div class="sb-metric-cell">
-              <div class="sb-metric-lbl" style="display:flex; justify-content:space-between; align-items:center;">
+              <div class="sb-metric-lbl" style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:3px 4px;">
                 <span>Breakeven</span>
-                <span style="display:inline-flex; gap:3px;">
-                  <button type="button" onclick="setAnalyzerBreakevenMode('target')" style="border:1px solid #cbd5e1; background:${_analyzerState.breakevenMode === "target" ? "#2563eb" : "#fff"}; color:${_analyzerState.breakevenMode === "target" ? "#fff" : "#475569"}; border-radius:4px; font-size:9px; padding:1px 4px; cursor:pointer;">Tgt</button>
-                  <button type="button" onclick="setAnalyzerBreakevenMode('expiry')" style="border:1px solid #cbd5e1; background:${_analyzerState.breakevenMode === "expiry" ? "#2563eb" : "#fff"}; color:${_analyzerState.breakevenMode === "expiry" ? "#fff" : "#475569"}; border-radius:4px; font-size:9px; padding:1px 4px; cursor:pointer;">Exp</button>
+                <span style="display:inline-flex; gap:3px; flex-shrink:0;">
+                  <button type="button" onclick="setAnalyzerBreakevenMode('target')" style="border:1px solid #cbd5e1; background:${_analyzerState.breakevenMode === "target" ? "#2563eb" : "#fff"}; color:${_analyzerState.breakevenMode === "target" ? "#fff" : "#475569"}; border-radius:4px; font-size:8.5px; line-height:1.1; padding:1px 4px; cursor:pointer;">Tgt</button>
+                  <button type="button" onclick="setAnalyzerBreakevenMode('expiry')" style="border:1px solid #cbd5e1; background:${_analyzerState.breakevenMode === "expiry" ? "#2563eb" : "#fff"}; color:${_analyzerState.breakevenMode === "expiry" ? "#fff" : "#475569"}; border-radius:4px; font-size:8.5px; line-height:1.1; padding:1px 4px; cursor:pointer;">Exp</button>
                 </span>
               </div>
               <div class="sb-metric-val" id="analyzerBreakevenValue" style="font-size:12px;">${breakevenStr}</div>

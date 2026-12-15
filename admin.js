@@ -1918,7 +1918,7 @@ function loadBasketTemplateFromTradeId(explicitIdOpt) {
     ? getOrderedBasketLegs(template.legs || [], Boolean(template.editedManually))
     : (template.legs || []);
   const capEl = document.getElementById("basketCapitalNeeded");
-  if (capEl) capEl.value = (Number(t.capitalNeeded) > 0) ? Math.round(Number(t.capitalNeeded)) : "";
+  if (capEl) capEl.value = (Number(template.capitalNeeded) > 0) ? Math.round(Number(template.capitalNeeded)) : "";
   for (let i = 1; i <= 3; i++) {
     const leg = legs[i - 1];
     if (!leg) continue;
@@ -2321,8 +2321,6 @@ function renderSensibullOptionChainTable() {
 }
 
 function isLegSelected(strike, type, action) {
-  const capEl = document.getElementById("basketCapitalNeeded");
-  if (capEl) capEl.value = (Number(t.capitalNeeded) > 0) ? Math.round(Number(t.capitalNeeded)) : "";
   for (let i = 1; i <= 3; i++) {
     const sEl = document.getElementById(`leg${i}Strike`);
     const tEl = document.getElementById(`leg${i}Type`);
@@ -2346,8 +2344,6 @@ function selectSensibullStrike(strike, type, action, ltp) {
   // Find which leg to fill:
   // First check if already selected in a leg, if so replace that leg
   let targetLeg = 0;
-  const capEl = document.getElementById("basketCapitalNeeded");
-  if (capEl) capEl.value = (Number(t.capitalNeeded) > 0) ? Math.round(Number(t.capitalNeeded)) : "";
   for (let i = 1; i <= 3; i++) {
     const sEl = document.getElementById(`leg${i}Strike`);
     const tEl = document.getElementById(`leg${i}Type`);
