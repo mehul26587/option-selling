@@ -256,6 +256,27 @@ function renderUsersTable(users) {
       }
     }
 
+    const tgStatus = String(u.telegramInviteStatus || "").toUpperCase();
+    const tgLink = String(u.telegramInviteLink || "").trim();
+    const tgUserBadge = tgStatus === "JOINED"
+      ? `<span class="admin-tg-user-chip joined" title="${escapeHtmlAttr(u.telegramUsername || u.telegramUserId || "")}">✈️ TG Joined ${u.telegramUsername ? escapeHtmlAttr(u.telegramUsername) : ""}</span>`
+      : (tgLink && tgStatus === "PENDING_JOIN"
+          ? `<span class="admin-tg-user-chip pending" title="1-Time Revocable Link Ready">🔗 TG Link Ready</span>`
+          : ((tgStatus === "REVOKED" || tgStatus === "REMOVED")
+              ? `<span class="admin-tg-user-chip revoked">🚫 TG ${tgStatus === "REMOVED" ? "Removed" : "Revoked"}</span>`
+              : ""));
+    const tgActionsHtml = isLifetime ? "" : `
+      <div class="admin-tg-mini-actions">
+        ${(hasSub && !isExpired) ? `
+          ${tgLink ? `<button type="button" class="btn-tg-mini" onclick="copyTelegramInviteLinkFromAdmin('${escapeHtmlAttr(tgLink)}','${safeEmail}')" title="Copy subscriber's 1-time Telegram link">📋 TG Link</button>` : ""}
+          <button type="button" class="btn-tg-mini" onclick="issueTelegramInviteFromAdmin('${safeEmail}', ${tgLink || tgStatus === "JOINED" ? "true" : "false"})" title="Generate fresh single-use Telegram invite link">${tgLink || tgStatus === "JOINED" ? "🔄 New Link" : "📲 Issue TG Link"}</button>
+        ` : ""}
+        ${(tgLink || tgStatus === "JOINED" || tgStatus === "PENDING_JOIN") ? `
+          <button type="button" class="btn-tg-mini revoke" onclick="revokeTelegramAccessFromAdmin('${safeEmail}')" title="Revoke Telegram invite link & remove user from channel">🚫 Revoke TG</button>
+        ` : ""}
+      </div>
+    `;
+
     const planClass = isLifetime ? "lifetime" : (hasSub && !isExpired ? "paid" : "free");
     return {
       isExpired,
@@ -272,12 +293,13 @@ function renderUsersTable(users) {
             <span class="${isExpired ? "badge-expired" : "badge-active"}">
               ${badgeText}
             </span>
+            ${tgUserBadge}
           </td>
           <td>${execStatusHtml}</td>
           <td>
             ${isLifetime
               ? `<span class="admin-owner-action-pill">✓ Owner Full Rights</span>`
-              : `<button class="admin-btn-primary admin-extend-btn" onclick="openExtendModal('${safeEmail}')">⏳ Extend Expiry</button>`}
+              : `<button class="admin-btn-primary admin-extend-btn" onclick="openExtendModal('${safeEmail}')">⏳ Extend Expiry</button>${tgActionsHtml}`}
           </td>
         </tr>
       `
@@ -407,7 +429,12 @@ function saveNewUserExpiry(email, newExpiryDate) {
       startDate: isoData.startDate,
       expiryDate: newExpiryDate,
       subscriptionVerified: true
-    });
+    }).then(res => {
+      if (res && res.subscription && res.subscription.telegramInviteLink) {
+        saveUserTelegramFieldsLocally(cleanEmail, res.subscription);
+        refreshAdminDashboard();
+      }
+    }).catch(() => {});
   }
 
   closeExtendModal();
@@ -943,10 +970,13 @@ function saveAdminEmailConfig() {
     : "✓ Email સેટિંગ્સ સેવ થઈ ગઈ.");
 }
 
-function buildGmailComposeUrl(paymentRecord, planObj, expiryStr) {
+function buildGmailComposeUrl(paymentRecord, planObj, expiryStr, telegramLinkOpt) {
   const email = paymentRecord.userEmail || "";
   const subject = `LiveIPO Options - Payment Confirmed (${paymentRecord.invoiceId})`;
-  const body = `Namaste ${paymentRecord.userName || "Trader"},\n\nતમારું ₹${(paymentRecord.amount || 0).toLocaleString("en-IN")} (${planObj ? planObj.name : paymentRecord.planName}) નું UPI પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે!\n\nInvoice ID: ${paymentRecord.invoiceId}\nUTR / Ref: ${paymentRecord.utr || "Screenshot Verified"}\nMembership Valid Till: ${expiryStr || "Active"}\n\nThank you for joining LiveIPO Options Selling Desk!\nLogin Portal: https://mehul26587.github.io/option-selling/`;
+  const tgBlock = telegramLinkOpt
+    ? `\n\nPrivate Premium Telegram Channel Invite (1-Time Personal Link):\n${telegramLinkOpt}`
+    : "";
+  const body = `Namaste ${paymentRecord.userName || "Trader"},\n\nતમારું ₹${(paymentRecord.amount || 0).toLocaleString("en-IN")} (${planObj ? planObj.name : paymentRecord.planName}) નું UPI પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે!\n\nInvoice ID: ${paymentRecord.invoiceId}\nUTR / Ref: ${paymentRecord.utr || "Screenshot Verified"}\nMembership Valid Till: ${expiryStr || "Active"}${tgBlock}\n\nThank you for joining LiveIPO Options Selling Desk!\nLogin Portal: https://mehul26587.github.io/option-selling/`;
   return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
@@ -956,7 +986,7 @@ function openGmailConfirmForInvoice(invoiceId) {
   if (!target || !target.userEmail) return;
   const users = getAdminUsers();
   const usr = users.find(u => u.email === target.userEmail);
-  const url = buildGmailComposeUrl(target, { name: target.planName }, usr ? usr.expiryDate : "Active");
+  const url = buildGmailComposeUrl(target, { name: target.planName }, usr ? usr.expiryDate : "Active", usr && usr.telegramInviteLink);
   window.open(url, "_blank", "noopener");
 }
 
@@ -1096,14 +1126,15 @@ function syncUserPaymentStatus(userEmail, invoiceId, newStatus, planObj, confirm
   return updatedExpiry;
 }
 
-async function dispatchCustomerConfirmationEmail(target, planObj, expiryStr) {
+async function dispatchCustomerConfirmationEmail(target, planObj, expiryStr, telegramLinkOpt) {
   const banner = document.getElementById("adminEmailDeliveryBanner");
   const email = target.userEmail || "";
   if (!email) return;
 
   const cfg = getAdminEmailConfig();
-  const gmailUrl = buildGmailComposeUrl(target, planObj, expiryStr);
-  const msgText = `તમારું ₹${(target.amount || 0).toLocaleString("en-IN")} (${planObj.name}) નું પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે! Invoice: ${target.invoiceId} | Valid Till: ${expiryStr}`;
+  const tgLink = String(telegramLinkOpt || "").trim();
+  const gmailUrl = buildGmailComposeUrl(target, planObj, expiryStr, tgLink);
+  const msgText = `તમારું ₹${(target.amount || 0).toLocaleString("en-IN")} (${planObj.name}) નું પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે! Invoice: ${target.invoiceId} | Valid Till: ${expiryStr}${tgLink ? ` | Premium Telegram Invite: ${tgLink}` : ""}`;
 
   if (cfg.serviceId && cfg.templateId && cfg.publicKey) {
     try {
@@ -1122,6 +1153,7 @@ async function dispatchCustomerConfirmationEmail(target, planObj, expiryStr) {
             invoice_id: target.invoiceId,
             utr: target.utr || "Screenshot Verified",
             expiry_date: expiryStr,
+            telegram_link: tgLink,
             reply_to: cfg.replyTo || "mehul2687@gmail.com",
             message: msgText
           }
@@ -1132,7 +1164,7 @@ async function dispatchCustomerConfirmationEmail(target, planObj, expiryStr) {
         banner.style.background = "#ecfdf5";
         banner.style.borderColor = "#6ee7b7";
         banner.style.color = "#065f46";
-        banner.innerHTML = `<span>✉️ પેમેન્ટ <strong>${target.invoiceId}</strong> અપ્રૂવ થયું &amp; <strong>${email}</strong> પર ઓટોમેટિક કન્ફર્મેશન મેઈલ મોકલાઈ ગયો!</span>`;
+        banner.innerHTML = `<span>✉️ પેમેન્ટ <strong>${target.invoiceId}</strong> અપ્રૂવ થયું &amp; <strong>${email}</strong> પર ઓટોમેટિક કન્ફર્મેશન મેઈલ મોકલાઈ ગયો!${tgLink ? ` &nbsp;🔗 Telegram Link Ready` : ""}</span>`;
         return;
       }
     } catch (e) {}
@@ -1144,8 +1176,11 @@ async function dispatchCustomerConfirmationEmail(target, planObj, expiryStr) {
     banner.style.borderColor = "#6ee7b7";
     banner.style.color = "#065f46";
     banner.innerHTML = `
-      <span>✓ પેમેન્ટ <strong>${target.invoiceId}</strong> અપ્રૂવ થયું &amp; <strong>${email}</strong> ના પોર્ટલ પર કન્ફર્મેશન મેસેજ ડિસ્પ્લે થઈ ગયો છે.</span>
-      <a href="${gmailUrl}" target="_blank" rel="noopener" style="background:#2563eb; color:#ffffff; text-decoration:none; padding:5px 11px; border-radius:6px; font-size:12px; font-weight:600;">📧 Send Confirmation via Gmail</a>
+      <span>✓ પેમેન્ટ <strong>${target.invoiceId}</strong> અપ્રૂવ થયું &amp; <strong>${email}</strong> ના પોર્ટલ પર કન્ફર્મેશન${tgLink ? " + Private Telegram Invite Link" : ""} ડિસ્પ્લે થઈ ગયો છે.</span>
+      <span style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${tgLink ? `<button type="button" onclick="copyTelegramInviteLinkFromAdmin('${escapeHtmlAttr(tgLink)}','${escapeHtmlAttr(email)}')" style="background:#0284c7; color:#ffffff; border:none; padding:5px 11px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">📲 Copy Telegram Link</button>` : ""}
+        <a href="${gmailUrl}" target="_blank" rel="noopener" style="background:#2563eb; color:#ffffff; text-decoration:none; padding:5px 11px; border-radius:6px; font-size:12px; font-weight:600;">📧 Send Confirmation via Gmail</a>
+      </span>
     `;
   }
 }
@@ -1209,12 +1244,23 @@ async function approvePaymentRecord(invoiceId) {
   }
 
   refreshAdminDashboard();
-  syncPaymentActionToCloudWorker("/payments/approve", {
-    invoiceId,
-    confirmationMessage: confirmMsg,
-    newExpiryDate: newExpiryStr
-  });
-  dispatchCustomerConfirmationEmail(target, planObj, newExpiryStr);
+  let cloudApproveRes = null;
+  if (typeof syncPaymentActionToCloudWorker === "function") {
+    cloudApproveRes = await syncPaymentActionToCloudWorker("/payments/approve", {
+      invoiceId,
+      confirmationMessage: confirmMsg,
+      newExpiryDate: newExpiryStr
+    });
+  }
+  const tgInviteLink = (cloudApproveRes && cloudApproveRes.telegramInviteLink) || "";
+  if (tgInviteLink && buyerEmail) {
+    saveUserTelegramFieldsLocally(buyerEmail, {
+      telegramInviteLink: tgInviteLink,
+      telegramInviteStatus: (cloudApproveRes && cloudApproveRes.telegramInviteStatus) || "PENDING_JOIN"
+    });
+    refreshAdminDashboard();
+  }
+  dispatchCustomerConfirmationEmail(target, planObj, newExpiryStr, tgInviteLink);
 }
 
 function rejectPaymentRecord(invoiceId) {
@@ -1340,10 +1386,10 @@ async function connectAdminCloudKeyFromHeader() {
 
 async function syncPaymentActionToCloudWorker(endpoint, payload) {
   const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
-  if (!workerUrl) return;
+  if (!workerUrl) return null;
   if (!workerAdminKey) {
     notifyMissingAdminCloudKey();
-    return;
+    return null;
   }
   try {
     const res = await fetch(`${workerUrl}${endpoint}`, {
@@ -1353,10 +1399,13 @@ async function syncPaymentActionToCloudWorker(endpoint, payload) {
     });
     if (res.status === 401 || res.status === 403) {
       updateAdminCloudSyncStatusUi(false, "⚠️ Invalid Admin Key");
+      return null;
     } else if (res.ok) {
       updateAdminCloudSyncStatusUi(true);
+      return await res.json().catch(() => ({ status: "ok" }));
     }
   } catch (e) {}
+  return null;
 }
 
 async function pullCloudPaymentsIntoAdmin() {
@@ -1723,6 +1772,13 @@ function saveMultiLegStrategyLive() {
 
     alert(`✓ Multi-Leg Strategy Live Prices updated!\nTotal Combined P&L: ₹${strat.totalPnl.toLocaleString("en-IN")}`);
     refreshAdminDashboard();
+    try {
+      const latestTrades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
+      const activeT1 = latestTrades.find(t => t && t.tradeNo === 1 && String(t.status || "").toUpperCase() === "LIVE");
+      if (activeT1 && typeof notifyTradeToTelegram === "function") {
+        notifyTradeToTelegram(activeT1, "LTP_UPDATED", "Live Quotes Updated from Admin");
+      }
+    } catch (_) {}
   }
 }
 
@@ -1819,6 +1875,9 @@ function switchAdminTab(tabKey) {
   } else if (tabKey === "payments") {
     loadAdminUpiAndPlans();
     renderPaymentsTable(getAdminPayments());
+  } else if (tabKey === "telegram") {
+    if (typeof populateTelegramBroadcastTradeSelect === "function") populateTelegramBroadcastTradeSelect();
+    if (typeof loadTelegramAdminConfig === "function") loadTelegramAdminConfig(false);
   }
   if (typeof forcePullAllAdminCloudData === "function") {
     forcePullAllAdminCloudData(false);
@@ -1839,6 +1898,9 @@ document.addEventListener("DOMContentLoaded", () => {
     renderMultiStrikeTradeHistoryTable();
   }
   setTimeout(() => forcePullAllAdminCloudData(false), 350);
+  setTimeout(() => {
+    if (typeof loadTelegramAdminConfig === "function") loadTelegramAdminConfig(false);
+  }, 550);
 
   if (typeof window !== "undefined") {
     const onAdminFocusSync = () => forcePullAllAdminCloudData(false);
@@ -2127,6 +2189,9 @@ function handlePublishBasketTradeSubmit(e) {
   renderMultiStrikeTradeHistoryTable();
   if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
   if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+  if (typeof notifyTradeToTelegram === "function") {
+    notifyTradeToTelegram(newTrade, "PUBLISHED", "New Live Trade Signal Published");
+  }
   alert(`✓ ${commonTradeId} (${strategyName} - ${formattedLegs.length} Strikes) Published LIVE successfully!\nTotal Basket P&L: ₹${totalPnl.toLocaleString("en-IN")}`);
 }
 
@@ -2979,6 +3044,11 @@ function handleEditBasketTradeSubmit(e) {
   if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
   if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
   if (typeof refreshAdminDashboard === "function") refreshAdminDashboard();
+  if (typeof notifyTradeToTelegram === "function") {
+    const prevSt = String(trades[tradeIdx] && trades[tradeIdx].status || "").toUpperCase();
+    const evType = statusVal === "CLOSED" ? "CLOSED" : (prevSt === "CLOSED" ? "REOPENED" : "UPDATED");
+    notifyTradeToTelegram(updatedTrade, evType, statusVal === "CLOSED" ? "Trade Exited / Closed by Admin" : "Trade Strikes / Prices Updated");
+  }
   if (typeof showToast === "function") {
     showToast(`✓ ${nextCommonId} updated across Admin, Trade History & PNL Analysis!`);
   }
@@ -3203,11 +3273,18 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
         expiryDate: isLifetime ? "Lifetime" : (cu.expiryDate || (idx >= 0 ? mergedUsers[idx].expiryDate : "")),
         subscriptionVerified: isLifetime || Boolean(cu.subscriptionVerified || (idx >= 0 && mergedUsers[idx].subscriptionVerified)),
         status: isLifetime ? "LIFETIME" : (cu.status || (idx >= 0 ? mergedUsers[idx].status : "FREE")),
+        telegramInviteLink: cu.telegramInviteLink !== undefined ? cu.telegramInviteLink : (idx >= 0 ? mergedUsers[idx].telegramInviteLink : ""),
+        telegramInviteStatus: cu.telegramInviteStatus !== undefined ? cu.telegramInviteStatus : (idx >= 0 ? mergedUsers[idx].telegramInviteStatus : ""),
+        telegramUserId: cu.telegramUserId !== undefined ? cu.telegramUserId : (idx >= 0 ? mergedUsers[idx].telegramUserId : ""),
+        telegramUsername: cu.telegramUsername !== undefined ? cu.telegramUsername : (idx >= 0 ? mergedUsers[idx].telegramUsername : ""),
+        telegramJoinedAt: cu.telegramJoinedAt !== undefined ? cu.telegramJoinedAt : (idx >= 0 ? mergedUsers[idx].telegramJoinedAt : ""),
         lastActive: cu.updatedAt || new Date().toISOString()
       };
       if (idx >= 0) {
         if (JSON.stringify(mergedUsers[idx].expiryDate || "") !== JSON.stringify(profileUpdate.expiryDate || "") ||
             JSON.stringify(mergedUsers[idx].status || "") !== JSON.stringify(profileUpdate.status || "") ||
+            JSON.stringify(mergedUsers[idx].telegramInviteStatus || "") !== JSON.stringify(profileUpdate.telegramInviteStatus || "") ||
+            JSON.stringify(mergedUsers[idx].telegramInviteLink || "") !== JSON.stringify(profileUpdate.telegramInviteLink || "") ||
             !mergedUsers[idx].provider) {
           mergedUsers[idx] = { ...mergedUsers[idx], ...profileUpdate };
           usersChanged = true;
@@ -4616,4 +4693,545 @@ if (typeof window !== "undefined") {
   window.downloadShareTradeImage = downloadShareTradeImage;
   window.copyShareTradeCaption = copyShareTradeCaption;
   window.shareTradeToSocial = shareTradeToSocial;
+}
+
+// ==========================================
+// 12. TELEGRAM BOT AUTOMATION, ALERTS & INVITE LINKS
+// ==========================================
+let _telegramClientCfg = null;
+
+function saveUserTelegramFieldsLocally(emailInput, tgFields) {
+  const cleanEmail = String(emailInput || "").trim().toLowerCase();
+  if (!cleanEmail || !tgFields) return;
+  try {
+    const users = getAdminUsers();
+    const uIdx = users.findIndex(u => u && String(u.email || "").trim().toLowerCase() === cleanEmail);
+    if (uIdx >= 0) {
+      if (tgFields.telegramInviteLink !== undefined) users[uIdx].telegramInviteLink = tgFields.telegramInviteLink;
+      if (tgFields.telegramInviteStatus !== undefined) users[uIdx].telegramInviteStatus = tgFields.telegramInviteStatus;
+      if (tgFields.telegramUserId !== undefined) users[uIdx].telegramUserId = tgFields.telegramUserId;
+      if (tgFields.telegramUsername !== undefined) users[uIdx].telegramUsername = tgFields.telegramUsername;
+      localStorage.setItem("liveipo_users_db", JSON.stringify(users));
+    }
+    const isoKey = `liveipo_user_${cleanEmail}`;
+    const raw = localStorage.getItem(isoKey);
+    const isoData = raw ? (JSON.parse(raw) || { email: cleanEmail }) : { email: cleanEmail };
+    if (tgFields.telegramInviteLink !== undefined) isoData.telegramInviteLink = tgFields.telegramInviteLink;
+    if (tgFields.telegramInviteStatus !== undefined) isoData.telegramInviteStatus = tgFields.telegramInviteStatus;
+    localStorage.setItem(isoKey, JSON.stringify(isoData));
+  } catch (_) {}
+}
+
+function updateTelegramStatusUi(cfg, permissionsOpt) {
+  if (typeof document === "undefined") return;
+  const quickBadge = document.getElementById("adminTelegramQuickBadge");
+  const statusBadge = document.getElementById("tgConnectionStatusBadge");
+  const configured = Boolean(cfg && cfg.hasBotToken && cfg.premiumChannelId);
+  const webhookOk = Boolean(cfg && cfg.webhookSet);
+
+  if (quickBadge) {
+    if (configured && cfg.autoNotifyTrades) {
+      quickBadge.textContent = `🤖 Telegram: LIVE ${cfg.botUsername ? `(${cfg.botUsername})` : ""}`;
+      quickBadge.style.background = "#ecfdf5";
+      quickBadge.style.color = "#047857";
+      quickBadge.style.borderColor = "#6ee7b7";
+    } else if (configured) {
+      quickBadge.textContent = "🤖 Telegram: Connected (Alerts Paused)";
+      quickBadge.style.background = "#fffbeb";
+      quickBadge.style.color = "#b45309";
+      quickBadge.style.borderColor = "#fcd34d";
+    } else {
+      quickBadge.textContent = "🤖 Telegram: Setup Required";
+      quickBadge.style.background = "#eff6ff";
+      quickBadge.style.color = "#1d4ed8";
+      quickBadge.style.borderColor = "#bfdbfe";
+    }
+  }
+
+  if (statusBadge) {
+    if (configured && webhookOk) {
+      statusBadge.textContent = `🟢 Active (${cfg.botUsername || "Bot"} • ${cfg.premiumTitle || cfg.premiumChannelId})`;
+      statusBadge.style.background = "#dcfce7";
+      statusBadge.style.color = "#15803d";
+      statusBadge.style.borderColor = "#86efac";
+    } else if (configured) {
+      statusBadge.textContent = "🟡 Connected (Check Permissions)";
+      statusBadge.style.background = "#fef3c7";
+      statusBadge.style.color = "#92400e";
+      statusBadge.style.borderColor = "#fcd34d";
+    } else {
+      statusBadge.textContent = "⚪ Not Configured";
+      statusBadge.style.background = "#f1f5f9";
+      statusBadge.style.color = "#475569";
+      statusBadge.style.borderColor = "#cbd5e1";
+    }
+  }
+
+  const permBox = document.getElementById("tgPermissionsSummary");
+  if (permBox && permissionsOpt) {
+    const p = permissionsOpt;
+    const tag = (ok, label) => `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${ok ? "#dcfce7" : "#fee2e2"};color:${ok ? "#15803d" : "#b91c1c"};margin-right:6px;">${ok ? "✓" : "✕"} ${label}</span>`;
+    permBox.innerHTML = `
+      <div style="font-weight:700;margin-bottom:6px;color:#0f172a;">Bot Permissions &amp; Webhook Check (${cfg && cfg.botUsername ? escapeHtmlAttr(cfg.botUsername) : "Bot"}):</div>
+      <div>
+        ${tag(p.isAdmin || p.status === "administrator" || p.status === "creator", "Channel Admin")}
+        ${tag(p.canPostMessages, "Post Messages / Photos")}
+        ${tag(p.canInviteUsers, "Invite Users / Approve Requests")}
+        ${tag(p.canRestrictMembers, "Ban / Remove Expired Members")}
+        ${tag(Boolean(cfg && cfg.webhookSet), "Auto-Join Webhook")}
+      </div>
+    `;
+  }
+}
+
+function renderTelegramLogsTable(logs) {
+  const tbody = document.getElementById("tgActivityLogsTableBody");
+  if (!tbody) return;
+  if (!Array.isArray(logs) || logs.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: #64748b; padding: 14px;">No Telegram activity recorded yet.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = logs.map(item => {
+    const st = String(item.status || "ok").toLowerCase();
+    const stStyle = st === "error"
+      ? "background:#fee2e2;color:#b91c1c;"
+      : (st === "warn" ? "background:#fef3c7;color:#92400e;" : "background:#dcfce7;color:#15803d;");
+    const timeStr = item.at ? new Date(item.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "--";
+    return `
+      <tr>
+        <td style="font-size:11.5px;color:#475569;">${escapeHtmlAttr(timeStr)}</td>
+        <td><span style="font-weight:700;font-size:11px;text-transform:uppercase;color:#0369a1;">${escapeHtmlAttr(item.type || "event")}</span></td>
+        <td><span style="padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;${stStyle}">${escapeHtmlAttr(st.toUpperCase())}</span></td>
+        <td style="font-size:12px;color:#0f172a;"><strong>${escapeHtmlAttr(item.summary || "")}</strong>${item.detail ? ` <span style="color:#64748b;">— ${escapeHtmlAttr(item.detail)}</span>` : ""}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+async function loadTelegramAdminConfig(checkLivePermissions) {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) {
+    updateTelegramStatusUi(null);
+    return null;
+  }
+  try {
+    const res = await fetch(`${workerUrl}/telegram/config?check=${checkLivePermissions ? "1" : "0"}&_t=${Date.now()}`, {
+      headers: { "x-admin-key": workerAdminKey },
+      cache: "no-store"
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || data.status !== "ok" || !data.config) return null;
+    _telegramClientCfg = data.config;
+
+    const tokEl = document.getElementById("tgBotTokenInput");
+    const premEl = document.getElementById("tgPremiumChannelInput");
+    const pubEl = document.getElementById("tgPublicChannelInput");
+    const modeEl = document.getElementById("tgCardModeSelect");
+    const cNotify = document.getElementById("tgAutoNotifyTrades");
+    const cPub = document.getElementById("tgAutoNotifyPublic");
+    const cInv = document.getElementById("tgAutoInviteApprove");
+    const cRem = document.getElementById("tgAutoRemoveExpiry");
+
+    if (tokEl) tokEl.placeholder = data.config.hasBotToken ? `Saved (${data.config.botTokenMasked}) — leave blank to keep` : "Paste Bot Token from @BotFather";
+    if (premEl && !premEl.value) premEl.value = data.config.premiumChannelId || "";
+    if (pubEl && !pubEl.value) pubEl.value = data.config.publicChannelId || "";
+    if (modeEl) modeEl.value = data.config.cardMode || "full";
+    if (cNotify) cNotify.checked = data.config.autoNotifyTrades !== false;
+    if (cPub) cPub.checked = Boolean(data.config.autoNotifyPublicTeaser);
+    if (cInv) cInv.checked = data.config.autoInviteOnApprove !== false;
+    if (cRem) cRem.checked = data.config.autoRemoveOnExpiry !== false;
+
+    updateTelegramStatusUi(data.config, data.permissions);
+    renderTelegramLogsTable(data.logs || []);
+    return data.config;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function saveAndTestTelegramConfig() {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    alert("⚠️ પહેલા ઉપર Header માં Worker Admin Key (Connect Cloud Sync) સેટ કરો.");
+    return;
+  }
+  const botToken = (document.getElementById("tgBotTokenInput")?.value || "").trim();
+  const premiumChannelId = (document.getElementById("tgPremiumChannelInput")?.value || "").trim();
+  const publicChannelId = (document.getElementById("tgPublicChannelInput")?.value || "").trim();
+  const cardMode = document.getElementById("tgCardModeSelect")?.value === "compact" ? "compact" : "full";
+  const autoNotifyTrades = Boolean(document.getElementById("tgAutoNotifyTrades")?.checked);
+  const autoNotifyPublicTeaser = Boolean(document.getElementById("tgAutoNotifyPublic")?.checked);
+  const autoInviteOnApprove = Boolean(document.getElementById("tgAutoInviteApprove")?.checked);
+  const autoRemoveOnExpiry = Boolean(document.getElementById("tgAutoRemoveExpiry")?.checked);
+
+  if (!premiumChannelId) {
+    alert("⚠️ Premium Telegram Channel ID (દા.ત. -1001234567890) દાખલ કરો.");
+    return;
+  }
+
+  try {
+    const res = await fetch(`${workerUrl}/telegram/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: JSON.stringify({
+        botToken,
+        premiumChannelId,
+        publicChannelId,
+        cardMode,
+        autoNotifyTrades,
+        autoNotifyPublicTeaser,
+        autoInviteOnApprove,
+        autoRemoveOnExpiry
+      })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status !== "ok") {
+      alert(`❌ Telegram Setup Error: ${json.error || `HTTP ${res.status}`}`);
+      return;
+    }
+    const tokEl = document.getElementById("tgBotTokenInput");
+    if (tokEl) tokEl.value = "";
+    await loadTelegramAdminConfig(true);
+    const p = json.permissions || {};
+    const permWarn = (!p.isAdmin || !p.canPostMessages || !p.canInviteUsers || !p.canRestrictMembers)
+      ? "\n\n⚠️ ચેનલમાં બોટને Admin બનાવીને 'Post Messages', 'Invite Users' અને 'Ban Users' પરમિશન આપવાનું ચેક કરો."
+      : "";
+    alert(`✓ Telegram Bot (${json.botUsername || "Bot"}) ચેનલ '${json.premiumTitle || premiumChannelId}' સાથે જોડાઈ ગયો!\nWebhook: ${json.webhookSet ? "Active ✓" : "Pending"}${permWarn}`);
+  } catch (err) {
+    alert(`❌ Telegram Connect Error: ${err.message}`);
+  }
+}
+
+function populateTelegramBroadcastTradeSelect() {
+  const sel = document.getElementById("tgBroadcastAttachTradeId");
+  if (!sel) return;
+  const trades = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : [];
+  const prevVal = sel.value;
+  sel.innerHTML = `<option value="">📝 Text Message Only (No Image)</option>` + trades.map(t => {
+    const cid = typeof getCommonTradeId === "function" ? getCommonTradeId(t) : `TRD-${100 + (t.tradeNo || 1)}`;
+    const st = String(t.status || "").toUpperCase();
+    return `<option value="${escapeHtmlAttr(cid)}">${escapeHtmlAttr(cid)} • ${escapeHtmlAttr(t.index || "NIFTY")} (${st}) — ${escapeHtmlAttr(t.strategy || "LiveIPO Pro")}</option>`;
+  }).join("");
+  if (prevVal) sel.value = prevVal;
+}
+
+function insertTelegramBroadcastTemplate(kind) {
+  const box = document.getElementById("tgBroadcastMessage");
+  if (!box) return;
+  const templates = {
+    open: "🌅 GOOD MORNING TRADERS!\n\nMarket Setup Ready — Stay disciplined with position sizing and strict hedge protection.\nLive Trade Updates: https://mehul26587.github.io/option-selling/",
+    risk: "🛡️ RISK MANAGEMENT REMINDER\n\n• Always keep both Buy (Hedge) + Sell legs active together.\n• Never remove your hedge leg without Admin adjustment alert.\n• Follow target capital allocation per lot.",
+    expiry: "⏰ EXPIRY DAY ADJUSTMENT ALERT\n\nWatch Live Option Chain & Payoff Chart inside our portal for theta decay and breakeven updates.\nPortal: https://mehul26587.github.io/option-selling/",
+    promo: "💎 LIVEIPO PREMIUM OPTION SELLING\n\nGet real-time NIFTY / BANKNIFTY Multi-Strike Basket Signals + Live Sensibull Payoff & Greeks!\nJoin Now: https://mehul26587.github.io/option-selling/"
+  };
+  box.value = templates[kind] || "";
+}
+
+async function renderTradeCardBlobForTelegram(trade, opts) {
+  const mode = (opts && opts.cardMode) || "full";
+  if (mode === "compact" || typeof renderFullSensibullAnalyticsPng !== "function") {
+    return await renderTradeScreenshotPng(trade, opts);
+  }
+  return await renderFullSensibullAnalyticsPng(trade, opts);
+}
+
+function buildTelegramEventCaption(trade, eventType, eventNote, maskStrikes) {
+  const commonId = typeof getCommonTradeId === "function" ? getCommonTradeId(trade) : `TRD-${100 + (trade.tradeNo || 1)}`;
+  const badgeMap = {
+    PUBLISHED: "🟢 NEW LIVE TRADE SIGNAL",
+    UPDATED: "📝 TRADE UPDATED",
+    CLOSED: "🏁 TRADE CLOSED / BOOKED",
+    REOPENED: "⚡ TRADE REOPENED LIVE",
+    SNAPSHOT: "📸 LIVE MTM / ACTIVITY UPDATE",
+    LTP_UPDATED: "🔄 LIVE QUOTES UPDATED"
+  };
+  const header = badgeMap[eventType] || "📊 TRADE NOTIFICATION";
+  const baseCaption = buildTradeShareCaption(trade, { maskStrikes, showPnl: true });
+  return `${header} | ${commonId}${eventNote ? `\n📌 ${eventNote}` : ""}\n\n${baseCaption}`;
+}
+
+async function notifyTradeToTelegram(trade, eventType, eventNote, forceManualOpts) {
+  if (!trade) return { ok: false, skipped: "no_trade" };
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) return { ok: false, skipped: "no_worker_key" };
+
+  if (!_telegramClientCfg) {
+    await loadTelegramAdminConfig(false);
+  }
+  const cfg = _telegramClientCfg;
+  if (!cfg || !cfg.hasBotToken || !cfg.premiumChannelId) {
+    return { ok: false, skipped: "not_configured" };
+  }
+  const isManual = Boolean(forceManualOpts && forceManualOpts.manual);
+  if (!isManual && !cfg.autoNotifyTrades) {
+    return { ok: false, skipped: "auto_disabled" };
+  }
+
+  try {
+    const commonId = typeof getCommonTradeId === "function" ? getCommonTradeId(trade) : `TRD-${100 + (trade.tradeNo || 1)}`;
+    const cardMode = (forceManualOpts && forceManualOpts.cardMode) || cfg.cardMode || "full";
+    const maskPrem = Boolean(forceManualOpts && forceManualOpts.maskStrikes);
+    const showPnl = forceManualOpts && forceManualOpts.showPnl !== undefined ? Boolean(forceManualOpts.showPnl) : true;
+
+    const premRes = await renderTradeCardBlobForTelegram(trade, { cardMode, maskStrikes: maskPrem, showPnl });
+    const premCaption = (forceManualOpts && forceManualOpts.caption) || buildTelegramEventCaption(trade, eventType, eventNote, maskPrem);
+
+    const shouldAlsoPublic = Boolean(!isManual && cfg.publicChannelId && cfg.autoNotifyPublicTeaser);
+    const target = (forceManualOpts && forceManualOpts.target) || (shouldAlsoPublic ? "both" : "premium");
+
+    const fd = new FormData();
+    fd.append("target", target);
+    fd.append("tradeId", commonId);
+    fd.append("caption", premCaption);
+    if (premRes && premRes.blob) {
+      fd.append("photo", premRes.blob, `${commonId}-${eventType || "alert"}.png`);
+    }
+
+    if (shouldAlsoPublic) {
+      const pubRes = await renderTradeCardBlobForTelegram(trade, { cardMode, maskStrikes: true, showPnl });
+      const pubCaption = buildTelegramEventCaption(trade, eventType, eventNote, true);
+      fd.append("publicCaption", pubCaption);
+      if (pubRes && pubRes.blob) {
+        fd.append("publicPhoto", pubRes.blob, `${commonId}-teaser.png`);
+      }
+    }
+
+    const res = await fetch(`${workerUrl}/telegram/notify-trade`, {
+      method: "POST",
+      headers: { "x-admin-key": workerAdminKey },
+      body: fd
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.status === "ok") {
+      if (typeof showToast === "function") showToast(`✈️ ${commonId} સ્ક્રીનશોટ Telegram ચેનલમાં મોકલાઈ ગયો!`);
+      loadTelegramAdminConfig(false);
+      return { ok: true, deliveries: json.deliveries };
+    }
+    if (typeof showToast === "function") {
+      showToast(`⚠️ Telegram Alert Failed: ${json.error || res.status}`);
+    }
+    return { ok: false, error: json.error || `HTTP ${res.status}` };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+async function sendCurrentSharePreviewToTelegramBot() {
+  const trade = typeof findMultiStrikeTradeById === "function" ? findMultiStrikeTradeById(_activeShareTradeId) : null;
+  if (!trade) return;
+  const { workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    alert("⚠️ પહેલા ઉપર Cloud Sync Admin Key કનેક્ટ કરો અને '🤖 Telegram Bot & Channel' ટેબમાં Bot સેટ કરો.");
+    return;
+  }
+  const maskStrikes = Boolean(document.getElementById("shareMaskStrikesToggle")?.checked);
+  const showPnlEl = document.getElementById("shareShowPnlToggle");
+  const showPnl = showPnlEl ? Boolean(showPnlEl.checked) : true;
+  const caption = document.getElementById("shareTradeCaptionInput")?.value || "";
+
+  setShareModalStatusBanner("⏳ Telegram Bot દ્વારા ચેનલમાં સ્ક્રીનશોટ મોકલાઈ રહ્યો છે...", false);
+  const res = await notifyTradeToTelegram(trade, "MANUAL_POST", "", {
+    manual: true,
+    cardMode: _activeShareCardMode,
+    maskStrikes,
+    showPnl,
+    caption,
+    target: maskStrikes && _telegramClientCfg && _telegramClientCfg.publicChannelId ? "public" : "premium"
+  });
+  if (res && res.ok) {
+    setShareModalStatusBanner("✓ Telegram Bot દ્વારા ચેનલમાં સ્ક્રીનશોટ અને કેપ્શન સફળતાપૂર્વક પોસ્ટ થઈ ગયા છે!", false);
+  } else if (res && res.skipped === "not_configured") {
+    setShareModalStatusBanner("⚠️ પહેલા Admin Sidebar -> '🤖 Telegram Bot & Channel' માં Bot Token અને Channel ID સેટ કરો.", true);
+  } else {
+    setShareModalStatusBanner(`❌ મોકલવામાં ભૂલ: ${(res && res.error) || "Telegram error"}`, true);
+  }
+}
+
+async function sendTelegramAdminBroadcast() {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    alert("⚠️ પહેલા Worker Admin Key કનેક્ટ કરો.");
+    return;
+  }
+  const target = document.getElementById("tgBroadcastTarget")?.value || "premium";
+  const attachId = (document.getElementById("tgBroadcastAttachTradeId")?.value || "").trim();
+  const msg = (document.getElementById("tgBroadcastMessage")?.value || "").trim();
+  const banner = document.getElementById("tgBroadcastStatusBanner");
+
+  if (!msg && !attachId) {
+    alert("⚠️ મેસેજ લખો અથવા કોઈ ટ્રેડનો સ્ક્રીનશોટ પસંદ કરો.");
+    return;
+  }
+  if (banner) {
+    banner.textContent = "⏳ Bot દ્વારા મોકલાઈ રહ્યું છે...";
+    banner.style.color = "#0369a1";
+  }
+
+  try {
+    let res;
+    if (attachId) {
+      const trade = typeof findMultiStrikeTradeById === "function" ? findMultiStrikeTradeById(attachId) : null;
+      if (!trade) {
+        if (banner) banner.textContent = "❌ Trade not found";
+        return;
+      }
+      const isPublic = target === "public";
+      const cardMode = (_telegramClientCfg && _telegramClientCfg.cardMode) || "full";
+      const shot = await renderTradeCardBlobForTelegram(trade, { cardMode, maskStrikes: isPublic, showPnl: true });
+      const fd = new FormData();
+      fd.append("target", target);
+      fd.append("tradeId", attachId);
+      fd.append("caption", msg || buildTradeShareCaption(trade, { maskStrikes: isPublic, showPnl: true }));
+      if (shot && shot.blob) fd.append("photo", shot.blob, `${attachId}.png`);
+      if (target === "both") {
+        const maskShot = await renderTradeCardBlobForTelegram(trade, { cardMode, maskStrikes: true, showPnl: true });
+        fd.append("publicCaption", msg || buildTradeShareCaption(trade, { maskStrikes: true, showPnl: true }));
+        if (maskShot && maskShot.blob) fd.append("publicPhoto", maskShot.blob, `${attachId}-teaser.png`);
+      }
+      res = await fetch(`${workerUrl}/telegram/broadcast`, {
+        method: "POST",
+        headers: { "x-admin-key": workerAdminKey },
+        body: fd
+      });
+    } else {
+      res = await fetch(`${workerUrl}/telegram/broadcast`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+        body: JSON.stringify({ target, message: msg })
+      });
+    }
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status !== "ok") {
+      if (banner) {
+        banner.textContent = `❌ Failed: ${json.error || `HTTP ${res.status}`}`;
+        banner.style.color = "#b91c1c";
+      }
+      return;
+    }
+    if (banner) {
+      banner.textContent = `✓ Telegram Bot દ્વારા '${target}' માં મેસેજ મોકલાઈ ગયો!`;
+      banner.style.color = "#15803d";
+    }
+    loadTelegramAdminConfig(false);
+  } catch (err) {
+    if (banner) {
+      banner.textContent = `❌ Error: ${err.message}`;
+      banner.style.color = "#b91c1c";
+    }
+  }
+}
+
+async function copyTelegramInviteLinkFromAdmin(link, email) {
+  if (!link) return;
+  try {
+    await navigator.clipboard.writeText(link);
+    if (typeof showToast === "function") showToast(`📋 ${email || "Subscriber"} ની Telegram Link કોપી થઈ ગઈ!`);
+  } catch (_) {
+    prompt(`Copy Telegram 1-Time Link for ${email || "User"}:`, link);
+  }
+}
+
+async function issueTelegramInviteFromAdmin(emailInput, forceNew) {
+  const email = String(emailInput || "").trim().toLowerCase();
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    return;
+  }
+  try {
+    const res = await fetch(`${workerUrl}/telegram/invite/create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: JSON.stringify({ email, forceNew: Boolean(forceNew) })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status !== "ok" || !json.inviteLink) {
+      alert(`❌ Invite Error (${email}): ${json.error || `HTTP ${res.status}`}`);
+      return;
+    }
+    saveUserTelegramFieldsLocally(email, {
+      telegramInviteLink: json.inviteLink,
+      telegramInviteStatus: json.inviteStatus || "PENDING_JOIN"
+    });
+    refreshAdminDashboard();
+    await copyTelegramInviteLinkFromAdmin(json.inviteLink, email);
+    alert(`✓ ${email} માટે 1-Time Revocable Telegram Invite Link બની ગઈ અને Clipboard પર કોપી થઈ ગઈ:\n\n${json.inviteLink}`);
+  } catch (err) {
+    alert(`❌ Error: ${err.message}`);
+  }
+}
+
+async function revokeTelegramAccessFromAdmin(emailInput) {
+  const email = String(emailInput || "").trim().toLowerCase();
+  if (!confirm(`⚠️ શું તમે ${email} ની Telegram ઇન્વાઇટ લિંક રદ (Revoke) કરીને તેમને ચેનલમાંથી દૂર કરવા માંગો છો?`)) {
+    return;
+  }
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    return;
+  }
+  try {
+    const res = await fetch(`${workerUrl}/telegram/invite/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: JSON.stringify({ email, removeFromChannel: true })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status !== "ok") {
+      alert(`❌ Revoke Error: ${json.error || `HTTP ${res.status}`}`);
+      return;
+    }
+    saveUserTelegramFieldsLocally(email, {
+      telegramInviteLink: "",
+      telegramInviteStatus: json.telegramStatus || "REVOKED"
+    });
+    refreshAdminDashboard();
+    if (typeof showToast === "function") showToast(`🚫 ${email} ની Telegram ઍક્સેસ રદ/રિમૂવ થઈ ગઈ.`);
+  } catch (err) {
+    alert(`❌ Error: ${err.message}`);
+  }
+}
+
+async function cleanupExpiredTelegramMembers() {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    return;
+  }
+  try {
+    const res = await fetch(`${workerUrl}/telegram/cleanup-expired`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: "{}"
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status !== "ok") {
+      alert(`❌ Cleanup Error: ${json.error || json.reason || `HTTP ${res.status}`}`);
+      return;
+    }
+    await pullCloudUsersAndTradesIntoAdmin(true);
+    await loadTelegramAdminConfig(false);
+    alert(`✓ Telegram Expired Member Check પૂર્ણ થયું!\nદૂર/રિવોક કરેલા યુઝર્સ: ${json.removed || 0}`);
+  } catch (err) {
+    alert(`❌ Error: ${err.message}`);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.loadTelegramAdminConfig = loadTelegramAdminConfig;
+  window.saveAndTestTelegramConfig = saveAndTestTelegramConfig;
+  window.populateTelegramBroadcastTradeSelect = populateTelegramBroadcastTradeSelect;
+  window.insertTelegramBroadcastTemplate = insertTelegramBroadcastTemplate;
+  window.sendTelegramAdminBroadcast = sendTelegramAdminBroadcast;
+  window.notifyTradeToTelegram = notifyTradeToTelegram;
+  window.sendCurrentSharePreviewToTelegramBot = sendCurrentSharePreviewToTelegramBot;
+  window.copyTelegramInviteLinkFromAdmin = copyTelegramInviteLinkFromAdmin;
+  window.issueTelegramInviteFromAdmin = issueTelegramInviteFromAdmin;
+  window.revokeTelegramAccessFromAdmin = revokeTelegramAccessFromAdmin;
+  window.cleanupExpiredTelegramMembers = cleanupExpiredTelegramMembers;
 }

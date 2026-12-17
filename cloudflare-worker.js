@@ -9,13 +9,22 @@
  * 3. Secure Admin Token Updater (`POST /live/admin-token`) backed by Cloudflare KV (`UPSTOX_KV` or `DHAN_KV`).
  * 4. Strictly Read-Only: uses Upstox Analytics read-only market-data & option-chain APIs ONLY (zero order placement).
  * 5. Multi-Provider Cloud Auth (`/auth/register`, `/auth/login`, `/auth/oauth`) backed by Worker KV.
+ * 6. Automated Telegram Bot Integration: Trade Screenshot (`sendPhoto`) & Message Broadcasting,
+ *    Single-Use Revocable Subscriber Invite Links (`creates_join_request` + `/telegram/webhook`),
+ *    and Auto-Removal (`banChatMember`) on Subscription Expiry (via Admin & Cron `scheduled` handler).
  *
  * Cloudflare Dashboard Setup (Bindings / Variables):
  * - Variables & Secrets (encrypted):
- *     UPSTOX_ACCESS_TOKEN = your 1-year Upstox Analytics Access Token (fallback if KV is empty)
- *     ADMIN_UPDATE_KEY    = any private passphrase chosen by you (for Admin token updates)
- * - KV Namespace Binding (Optional, recommended for 1-click Admin token updates + Cloud Auth):
+ *     UPSTOX_ACCESS_TOKEN     = your 1-year Upstox Analytics Access Token (fallback if KV is empty)
+ *     ADMIN_UPDATE_KEY        = any private passphrase chosen by you (for Admin updates)
+ *     TELEGRAM_BOT_TOKEN      = (optional Secret fallback) @BotFather Bot Token
+ *     TELEGRAM_CHANNEL_ID     = (optional Var) Premium Channel ID (e.g. -100xxxxxxxxxx)
+ *     TELEGRAM_PUBLIC_CHANNEL_ID = (optional Var) Public/Free Teaser Channel ID
+ *     TELEGRAM_WEBHOOK_SECRET = (optional Secret) Webhook validation token
+ * - KV Namespace Binding (Required for Auth, Payments, Subscriptions & Telegram Config/Invites):
  *     Variable name: UPSTOX_KV (or legacy DHAN_KV — both are automatically supported)
+ * - Cron Triggers (Optional for daily auto-kick on expiry):
+ *     e.g. `5 18 * * *` (23:35 IST daily) -> calls `scheduled()` to remove expired channel members.
  */
 
 const INDEX_CATALOG = {
@@ -177,6 +186,11 @@ async function upsertCloudUserDirectoryEntry(kv, entry) {
     expiryDate: entry.expiryDate !== undefined ? String(entry.expiryDate) : (prev.expiryDate || undefined),
     subscriptionVerified: entry.subscriptionVerified !== undefined ? Boolean(entry.subscriptionVerified) : prev.subscriptionVerified,
     status: entry.status !== undefined ? String(entry.status) : (prev.status || undefined),
+    telegramInviteLink: entry.telegramInviteLink !== undefined ? String(entry.telegramInviteLink || "") : (prev.telegramInviteLink || ""),
+    telegramInviteStatus: entry.telegramInviteStatus !== undefined ? String(entry.telegramInviteStatus || "") : (prev.telegramInviteStatus || ""),
+    telegramUserId: entry.telegramUserId !== undefined ? String(entry.telegramUserId || "") : (prev.telegramUserId || ""),
+    telegramUsername: entry.telegramUsername !== undefined ? String(entry.telegramUsername || "") : (prev.telegramUsername || ""),
+    telegramJoinedAt: entry.telegramJoinedAt !== undefined ? String(entry.telegramJoinedAt || "") : (prev.telegramJoinedAt || ""),
     updatedAt: new Date().toISOString()
   };
   if (idx >= 0) list[idx] = nextRec;
@@ -198,6 +212,386 @@ function verifyAdminAuth(request, env) {
     return { ok: false, status: 401, error: "Invalid Admin Key." };
   }
   return { ok: true };
+}
+
+// ========================================================
+// TELEGRAM BOT & CHANNEL AUTOMATION HELPERS
+// ========================================================
+function maskSecretToken(tok) {
+  const s = String(tok || "").trim();
+  if (!s) return "";
+  if (s.length <= 10) return "••••••••";
+  return `${s.slice(0, 6)}••••••${s.slice(-4)}`;
+}
+
+async function resolveTelegramConfig(env, kv) {
+  let kvCfg = null;
+  if (kv) {
+    try {
+      kvCfg = await kv.get("telegram_config", { type: "json" });
+    } catch (_) {}
+  }
+  const c = (kvCfg && typeof kvCfg === "object") ? kvCfg : {};
+  const botToken = String(c.botToken || env.TELEGRAM_BOT_TOKEN || "").trim();
+  const premiumChannelId = String(c.premiumChannelId || env.TELEGRAM_CHANNEL_ID || "").trim();
+  const publicChannelId = String(c.publicChannelId || env.TELEGRAM_PUBLIC_CHANNEL_ID || "").trim();
+  const webhookSecret = String(c.webhookSecret || env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+  return {
+    botToken,
+    botTokenSource: c.botToken ? "kv" : (env.TELEGRAM_BOT_TOKEN ? "env" : "none"),
+    premiumChannelId,
+    publicChannelId,
+    webhookSecret,
+    autoNotifyTrades: c.autoNotifyTrades !== undefined ? Boolean(c.autoNotifyTrades) : true,
+    autoNotifyPublicTeaser: c.autoNotifyPublicTeaser !== undefined ? Boolean(c.autoNotifyPublicTeaser) : Boolean(publicChannelId),
+    autoInviteOnApprove: c.autoInviteOnApprove !== undefined ? Boolean(c.autoInviteOnApprove) : true,
+    autoRemoveOnExpiry: c.autoRemoveOnExpiry !== undefined ? Boolean(c.autoRemoveOnExpiry) : true,
+    cardMode: c.cardMode === "compact" ? "compact" : "full",
+    botUsername: String(c.botUsername || "").trim(),
+    premiumTitle: String(c.premiumTitle || "").trim(),
+    publicTitle: String(c.publicTitle || "").trim(),
+    webhookUrl: String(c.webhookUrl || "").trim(),
+    webhookSet: Boolean(c.webhookSet),
+    updatedAt: c.updatedAt || null
+  };
+}
+
+async function appendTelegramLog(kv, entry) {
+  if (!kv || !entry) return;
+  try {
+    const prev = (await kv.get("telegram_logs", { type: "json" })) || [];
+    const list = Array.isArray(prev) ? prev : [];
+    list.unshift({
+      at: new Date().toISOString(),
+      type: String(entry.type || "info"),
+      status: String(entry.status || "ok"),
+      summary: String(entry.summary || "").slice(0, 180),
+      detail: String(entry.detail || "").slice(0, 260)
+    });
+    await kv.put("telegram_logs", JSON.stringify(list.slice(0, 30)));
+  } catch (_) {}
+}
+
+async function telegramJsonCall(botToken, method, payload) {
+  if (!botToken) return { ok: false, description: "Telegram Bot Token not configured." };
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload || {})
+    });
+    const json = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+    return { ...json, httpStatus: res.status };
+  } catch (err) {
+    return { ok: false, description: (err && err.message) || "Telegram API fetch error." };
+  }
+}
+
+async function telegramMultipartCall(botToken, method, formData) {
+  if (!botToken) return { ok: false, description: "Telegram Bot Token not configured." };
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+      method: "POST",
+      body: formData
+    });
+    const json = await res.json().catch(() => ({ ok: false, description: `HTTP ${res.status}` }));
+    return { ...json, httpStatus: res.status };
+  } catch (err) {
+    return { ok: false, description: (err && err.message) || "Telegram multipart fetch error." };
+  }
+}
+
+function sanitizeTelegramCaption(text, limit = 1024) {
+  const clean = String(text || "").trim();
+  if (clean.length <= limit) return clean;
+  return clean.slice(0, Math.max(0, limit - 3)) + "...";
+}
+
+async function registerTelegramInviteInIndex(kv, inviteLink, email) {
+  if (!kv || !inviteLink || !email) return;
+  try {
+    const raw = (await kv.get("tg_invite_index", { type: "json" })) || {};
+    const indexObj = (raw && typeof raw === "object" && !Array.isArray(raw)) ? raw : {};
+    indexObj[inviteLink] = { email: String(email).trim().toLowerCase(), createdAt: Date.now() };
+    const entries = Object.entries(indexObj)
+      .sort((a, b) => Number((b[1] && b[1].createdAt) || 0) - Number((a[1] && a[1].createdAt) || 0))
+      .slice(0, 800);
+    await kv.put("tg_invite_index", JSON.stringify(Object.fromEntries(entries)));
+  } catch (_) {}
+}
+
+async function ensureUserTelegramInviteLink(kv, cfg, subRecord, options = {}) {
+  if (!kv || !cfg || !cfg.botToken || !cfg.premiumChannelId || !subRecord || !subRecord.email) {
+    return { created: false, reason: "telegram_not_configured" };
+  }
+  const email = String(subRecord.email).trim().toLowerCase();
+  const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+  const isLifetime = String(subRecord.planId || "").toLowerCase() === "lifetime" || String(subRecord.expiryDate || "").toLowerCase() === "lifetime";
+  const isExpired = !isLifetime && (!subRecord.expiryDate || istToday > subRecord.expiryDate);
+  if (!subRecord.subscriptionVerified || isExpired) {
+    return { created: false, reason: "subscription_inactive" };
+  }
+  if (!options.forceNew && subRecord.telegramInviteLink && subRecord.telegramInviteStatus === "PENDING_JOIN") {
+    return { created: false, reused: true, inviteLink: subRecord.telegramInviteLink, status: "PENDING_JOIN" };
+  }
+
+  // If user previously left/removed and now renewed or re-issued, unban first (with only_if_banned=true)
+  if (subRecord.telegramUserId && (subRecord.telegramInviteStatus === "REMOVED" || options.forceNew)) {
+    await telegramJsonCall(cfg.botToken, "unbanChatMember", {
+      chat_id: cfg.premiumChannelId,
+      user_id: Number(subRecord.telegramUserId),
+      only_if_banned: true
+    });
+  }
+
+  // Revoke previous unused invite link before issuing a new one
+  if (subRecord.telegramInviteLink && subRecord.telegramInviteStatus === "PENDING_JOIN") {
+    await telegramJsonCall(cfg.botToken, "revokeChatInviteLink", {
+      chat_id: cfg.premiumChannelId,
+      invite_link: subRecord.telegramInviteLink
+    });
+  }
+
+  const label = `Sub ${email}`.slice(0, 32);
+  const useJoinReq = cfg.webhookSet !== false;
+  const params = {
+    chat_id: cfg.premiumChannelId,
+    name: label
+  };
+  if (useJoinReq) {
+    params.creates_join_request = true;
+  } else {
+    params.member_limit = 1;
+  }
+
+  const res = await telegramJsonCall(cfg.botToken, "createChatInviteLink", params);
+  if (!res || !res.ok || !res.result || !res.result.invite_link) {
+    await appendTelegramLog(kv, {
+      type: "invite",
+      status: "error",
+      summary: `Invite failed for ${email}`,
+      detail: (res && res.description) || "createChatInviteLink error"
+    });
+    return { created: false, reason: (res && res.description) || "telegram_api_error" };
+  }
+
+  const inviteLink = res.result.invite_link;
+  subRecord.telegramInviteLink = inviteLink;
+  subRecord.telegramInviteStatus = "PENDING_JOIN";
+  subRecord.telegramInviteUpdatedAt = new Date().toISOString();
+  await kv.put(`sub_user:${email}`, JSON.stringify(subRecord));
+  await registerTelegramInviteInIndex(kv, inviteLink, email);
+  await upsertCloudUserDirectoryEntry(kv, {
+    email,
+    telegramInviteLink: inviteLink,
+    telegramInviteStatus: "PENDING_JOIN"
+  });
+  await appendTelegramLog(kv, {
+    type: "invite",
+    status: "ok",
+    summary: `Invite issued for ${email}`,
+    detail: useJoinReq ? "Join-Request 1-time link" : "1-member limit link"
+  });
+  return { created: true, inviteLink, status: "PENDING_JOIN" };
+}
+
+async function revokeOrRemoveUserTelegram(kv, cfg, emailInput, removeFromChannel = true) {
+  const email = String(emailInput || "").trim().toLowerCase();
+  if (!kv || !email) return { ok: false, error: "Invalid email" };
+  const sub = (await kv.get(`sub_user:${email}`, { type: "json" })) || { email };
+  const errors = [];
+
+  if (cfg && cfg.botToken && cfg.premiumChannelId) {
+    if (sub.telegramInviteLink) {
+      const r1 = await telegramJsonCall(cfg.botToken, "revokeChatInviteLink", {
+        chat_id: cfg.premiumChannelId,
+        invite_link: sub.telegramInviteLink
+      });
+      if (!r1.ok && r1.description && !r1.description.toLowerCase().includes("revoked")) {
+        errors.push(r1.description);
+      }
+    }
+    if (removeFromChannel && sub.telegramUserId) {
+      const r2 = await telegramJsonCall(cfg.botToken, "banChatMember", {
+        chat_id: cfg.premiumChannelId,
+        user_id: Number(sub.telegramUserId)
+      });
+      if (!r2.ok) errors.push(r2.description || "banChatMember failed");
+    }
+  }
+
+  const nextStatus = removeFromChannel && sub.telegramUserId ? "REMOVED" : "REVOKED";
+  sub.telegramInviteLink = "";
+  sub.telegramInviteStatus = nextStatus;
+  sub.telegramInviteUpdatedAt = new Date().toISOString();
+  await kv.put(`sub_user:${email}`, JSON.stringify(sub));
+  await upsertCloudUserDirectoryEntry(kv, {
+    email,
+    telegramInviteLink: "",
+    telegramInviteStatus: nextStatus
+  });
+  await appendTelegramLog(kv, {
+    type: "revoke",
+    status: errors.length ? "warn" : "ok",
+    summary: `${nextStatus}: ${email}`,
+    detail: errors.length ? errors.join("; ") : (removeFromChannel ? "Link revoked & member removed" : "Invite link revoked")
+  });
+  return { ok: true, status: nextStatus, warnings: errors };
+}
+
+async function cleanupExpiredTelegramSubscribers(env, kv) {
+  if (!kv) return { ok: false, reason: "KV_NOT_BOUND", removed: 0 };
+  const cfg = await resolveTelegramConfig(env, kv);
+  if (!cfg.botToken || !cfg.premiumChannelId) {
+    return { ok: false, reason: "TELEGRAM_NOT_CONFIGURED", removed: 0 };
+  }
+  const dir = (await kv.get("users_directory", { type: "json" })) || [];
+  const kvSubEmails = await listKvEmailsByPrefix(kv, "sub_user:");
+  const emailSet = new Set(kvSubEmails);
+  if (Array.isArray(dir)) {
+    dir.forEach(item => {
+      const em = String((item && item.email) || "").trim().toLowerCase();
+      if (em && em.includes("@")) emailSet.add(em);
+    });
+  }
+  const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+  const LIFETIME_OWNERS = new Set(["mehul26587@gmail.com"]);
+
+  let checked = 0;
+  let removedCount = 0;
+  const removedEmails = [];
+
+  for (const email of Array.from(emailSet).slice(0, 250)) {
+    if (!email || LIFETIME_OWNERS.has(email)) continue;
+    const sub = await kv.get(`sub_user:${email}`, { type: "json" });
+    if (!sub || !sub.expiryDate) continue;
+    if (String(sub.expiryDate).toLowerCase() === "lifetime") continue;
+    if (istToday <= sub.expiryDate) continue;
+    if (sub.telegramInviteStatus === "REMOVED" && !sub.telegramInviteLink) continue;
+    if (!sub.telegramInviteLink && !sub.telegramUserId) continue;
+
+    checked += 1;
+    await revokeOrRemoveUserTelegram(kv, cfg, email, Boolean(sub.telegramUserId));
+    removedCount += 1;
+    removedEmails.push(email);
+  }
+  return { ok: true, checked, removed: removedCount, emails: removedEmails };
+}
+
+async function handleTelegramWebhookUpdate(request, env, kv) {
+  const cfg = await resolveTelegramConfig(env, kv);
+  if (!cfg.botToken || !cfg.premiumChannelId) {
+    return jsonResponse({ ok: true, ignored: "not_configured" });
+  }
+  if (cfg.webhookSecret) {
+    const hdr = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
+    if (!constantTimeEqual(hdr, cfg.webhookSecret)) {
+      return jsonResponse({ ok: false, error: "Unauthorized webhook secret" }, 401);
+    }
+  }
+  let update;
+  try {
+    update = await request.json();
+  } catch (_) {
+    return jsonResponse({ ok: true, ignored: "bad_json" });
+  }
+
+  // Handle single-use join request approvals strictly verified against KV subscriptions
+  const req = update && update.chat_join_request;
+  if (req && req.chat && req.from) {
+    const chatIdStr = String(req.chat.id || "");
+    const userId = Number(req.from.id);
+    const username = req.from.username ? `@${req.from.username}` : (req.from.first_name || String(userId));
+    const inviteUrl = String((req.invite_link && req.invite_link.invite_link) || "");
+
+    const indexObj = (await kv.get("tg_invite_index", { type: "json" })) || {};
+    const entry = inviteUrl && indexObj ? indexObj[inviteUrl] : null;
+    const email = entry && entry.email ? String(entry.email).trim().toLowerCase() : "";
+
+    let shouldApprove = false;
+    let reason = "Unknown or expired invite link";
+    let sub = email ? await kv.get(`sub_user:${email}`, { type: "json" }) : null;
+
+    if (email && sub && sub.subscriptionVerified) {
+      const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+      const isLife = String(sub.planId || "").toLowerCase() === "lifetime" || String(sub.expiryDate || "").toLowerCase() === "lifetime";
+      const isActive = isLife || (sub.expiryDate && istToday <= sub.expiryDate);
+      const linkMatches = sub.telegramInviteLink === inviteUrl && sub.telegramInviteStatus === "PENDING_JOIN";
+      const notBoundToAnother = !sub.telegramUserId || String(sub.telegramUserId) === String(userId);
+      if (isActive && linkMatches && notBoundToAnother) {
+        shouldApprove = true;
+      } else {
+        reason = !isActive ? "Plan expired" : (!linkMatches ? "Invite already used/revoked" : "Invite bound to another account");
+      }
+    }
+
+    if (shouldApprove) {
+      const appRes = await telegramJsonCall(cfg.botToken, "approveChatJoinRequest", {
+        chat_id: chatIdStr,
+        user_id: userId
+      });
+      if (inviteUrl) {
+        await telegramJsonCall(cfg.botToken, "revokeChatInviteLink", {
+          chat_id: chatIdStr,
+          invite_link: inviteUrl
+        });
+      }
+      if (appRes && appRes.ok) {
+        const joinedAt = new Date().toISOString();
+        sub.telegramInviteLink = "";
+        sub.telegramLastInviteLink = inviteUrl;
+        sub.telegramInviteStatus = "JOINED";
+        sub.telegramUserId = String(userId);
+        sub.telegramUsername = username;
+        sub.telegramJoinedAt = joinedAt;
+        await kv.put(`sub_user:${email}`, JSON.stringify(sub));
+        await upsertCloudUserDirectoryEntry(kv, {
+          email,
+          telegramInviteLink: "",
+          telegramInviteStatus: "JOINED",
+          telegramUserId: String(userId),
+          telegramUsername: username,
+          telegramJoinedAt: joinedAt
+        });
+        await appendTelegramLog(kv, {
+          type: "join_approved",
+          status: "ok",
+          summary: `Joined: ${email} (${username})`,
+          detail: `Approved & 1-time link auto-revoked`
+        });
+      }
+    } else {
+      await telegramJsonCall(cfg.botToken, "declineChatJoinRequest", {
+        chat_id: chatIdStr,
+        user_id: userId
+      });
+      if (inviteUrl) {
+        await telegramJsonCall(cfg.botToken, "revokeChatInviteLink", {
+          chat_id: chatIdStr,
+          invite_link: inviteUrl
+        });
+      }
+      await appendTelegramLog(kv, {
+        type: "join_declined",
+        status: "warn",
+        summary: `Declined join for ${username}`,
+        detail: reason
+      });
+    }
+    return jsonResponse({ ok: true, handled: "chat_join_request", approved: shouldApprove });
+  }
+
+  // Helpful /start reply if user opens the Bot directly
+  const msg = update && update.message;
+  if (msg && msg.chat && msg.chat.type === "private" && typeof msg.text === "string" && msg.text.trim().startsWith("/start")) {
+    await telegramJsonCall(cfg.botToken, "sendMessage", {
+      chat_id: msg.chat.id,
+      text: "👋 Welcome to LiveIPO Option Selling Bot!\n\nTo access our Premium Telegram Channel, log in to your subscribed account on https://mehul26587.github.io/option-selling/ -> My Subscription and click 'Join Premium Telegram Channel'."
+    });
+    return jsonResponse({ ok: true, handled: "start_command" });
+  }
+
+  return jsonResponse({ ok: true });
 }
 
 async function fetchUpstoxExpiryList(idx, creds, symbol) {
@@ -479,6 +873,7 @@ export default {
     // 1. Public Read-Only Status Check (safe metadata only, never exposes token)
     if (request.method === "GET" && (path === "/" || path === "/live/status")) {
       const creds = await resolveUpstoxCreds(env);
+      const tgCfg = await resolveTelegramConfig(env, kv);
       const hasCreds = Boolean(creds.accessToken);
       const jwtMeta = hasCreds ? decodeJwtMeta(creds.accessToken) : { valid: false, reason: "Not configured" };
       return jsonResponse({
@@ -496,6 +891,8 @@ export default {
         usersDirectorySyncEnabled: Boolean(kv),
         statePullEnabled: Boolean(kv),
         strategySyncEnabled: Boolean(kv),
+        telegramConfigured: Boolean(tgCfg.botToken && tgCfg.premiumChannelId),
+        telegramWebhookEnabled: Boolean(tgCfg.webhookSet),
         adminKeyConfigured: Boolean(env.ADMIN_UPDATE_KEY),
         hasCredentials: hasCreds,
         userIdMasked: maskId(creds.userId),
@@ -802,11 +1199,13 @@ export default {
       await kv.put("payments_list", JSON.stringify(next));
 
       // Bind verified subscription strictly to the buyer's Email ID
+      let inviteResult = null;
       if (newStatus === "PAID" && approvedTarget && approvedTarget.userEmail) {
         const buyerEmail = String(approvedTarget.userEmail).trim().toLowerCase();
         const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
         const prevSub = (await kv.get(`sub_user:${buyerEmail}`, { type: "json" })) || {};
         const subRecord = {
+          ...prevSub,
           email: buyerEmail,
           plan: approvedTarget.planName || prevSub.plan || "Basic Starter",
           planId: approvedTarget.planId || prevSub.planId || "basic",
@@ -830,9 +1229,20 @@ export default {
           subscriptionVerified: true,
           status: subRecord.status
         });
+        const tgCfg = await resolveTelegramConfig(env, kv);
+        if (tgCfg.autoInviteOnApprove && tgCfg.botToken && tgCfg.premiumChannelId) {
+          const forceFresh = subRecord.telegramInviteStatus === "REMOVED" || subRecord.telegramInviteStatus === "REVOKED";
+          inviteResult = await ensureUserTelegramInviteLink(kv, tgCfg, subRecord, { forceNew: forceFresh });
+        }
       }
 
-      return jsonResponse({ status: "ok", invoiceId, updatedStatus: newStatus });
+      return jsonResponse({
+        status: "ok",
+        invoiceId,
+        updatedStatus: newStatus,
+        telegramInviteLink: (inviteResult && inviteResult.inviteLink) || "",
+        telegramInviteStatus: (inviteResult && inviteResult.status) || ""
+      });
     }
 
     // 6B. Email-Bound Subscription Status Verification & Admin Extension
@@ -907,6 +1317,13 @@ export default {
       }
 
       const isExpired = istToday > sub.expiryDate;
+      const tgCfg = await resolveTelegramConfig(env, kv);
+      if (!isExpired && sub.subscriptionVerified && tgCfg.botToken && tgCfg.premiumChannelId && tgCfg.autoInviteOnApprove) {
+        const neverIssued = !sub.telegramInviteLink && (!sub.telegramInviteStatus || sub.telegramInviteStatus === "NOT_ISSUED");
+        if (neverIssued) {
+          await ensureUserTelegramInviteLink(kv, tgCfg, sub, { forceNew: false });
+        }
+      }
       return jsonResponse({
         status: "ok",
         email,
@@ -921,7 +1338,12 @@ export default {
           verifiedInvoiceId: sub.verifiedInvoiceId || "",
           verifiedAmount: sub.verifiedAmount || 0,
           paymentMethod: sub.paymentMethod || "",
-          status: isExpired ? "EXPIRED" : "ACTIVE"
+          status: isExpired ? "EXPIRED" : "ACTIVE",
+          telegramInviteLink: !isExpired && sub.telegramInviteStatus === "PENDING_JOIN" ? (sub.telegramInviteLink || "") : "",
+          telegramInviteStatus: sub.telegramInviteStatus || "NOT_ISSUED",
+          telegramUsername: sub.telegramUsername || "",
+          telegramJoinedAt: sub.telegramJoinedAt || "",
+          telegramBotUsername: tgCfg.botUsername || ""
         }
       }, 200, NO_STORE_HEADERS);
     }
@@ -944,6 +1366,7 @@ export default {
       const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
       const existing = (await kv.get(`sub_user:${email}`, { type: "json" })) || {};
       const record = {
+        ...existing,
         email,
         plan: String((body && body.plan) || existing.plan || "Basic Starter"),
         planId: String((body && body.planId) || existing.planId || "basic"),
@@ -965,6 +1388,15 @@ export default {
         subscriptionVerified: record.subscriptionVerified,
         status: record.status
       });
+      const tgCfg = await resolveTelegramConfig(env, kv);
+      if (record.status === "ACTIVE" && record.subscriptionVerified && tgCfg.botToken && tgCfg.premiumChannelId && tgCfg.autoInviteOnApprove) {
+        const shouldIssue = !record.telegramInviteLink && record.telegramInviteStatus !== "JOINED";
+        if (shouldIssue || record.telegramInviteStatus === "REMOVED") {
+          await ensureUserTelegramInviteLink(kv, tgCfg, record, { forceNew: record.telegramInviteStatus === "REMOVED" });
+        }
+      } else if (record.status === "EXPIRED" && tgCfg.autoRemoveOnExpiry && (record.telegramUserId || record.telegramInviteLink)) {
+        await revokeOrRemoveUserTelegram(kv, tgCfg, email, Boolean(record.telegramUserId));
+      }
       return jsonResponse({ status: "ok", email, subscription: record });
     }
 
@@ -1181,6 +1613,11 @@ export default {
           status,
           executedTrades: (tEntry && tEntry.executedTrades && typeof tEntry.executedTrades === "object") ? tEntry.executedTrades : {},
           tradesUpdatedAt: (tEntry && typeof tEntry.updatedAt === "number") ? tEntry.updatedAt : 0,
+          telegramInviteLink: (subInfo && subInfo.telegramInviteLink) || dirInfo.telegramInviteLink || "",
+          telegramInviteStatus: (subInfo && subInfo.telegramInviteStatus) || dirInfo.telegramInviteStatus || "NOT_ISSUED",
+          telegramUserId: (subInfo && subInfo.telegramUserId) || dirInfo.telegramUserId || "",
+          telegramUsername: (subInfo && subInfo.telegramUsername) || dirInfo.telegramUsername || "",
+          telegramJoinedAt: (subInfo && subInfo.telegramJoinedAt) || dirInfo.telegramJoinedAt || "",
           updatedAt: dirInfo.updatedAt || ""
         });
       }
@@ -1325,6 +1762,274 @@ export default {
       }, 200, NO_STORE_HEADERS);
     }
 
+    // 11. Telegram Bot Automation: Config, Photo/Text Alerts, Broadcast, Invite Links & Webhook
+    if (request.method === "GET" && path === "/telegram/config") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status, NO_STORE_HEADERS);
+      const cfg = await resolveTelegramConfig(env, kv);
+      let webhookInfo = null;
+      let permissions = null;
+      if (cfg.botToken && url.searchParams.get("check") === "1") {
+        const wh = await telegramJsonCall(cfg.botToken, "getWebhookInfo", {});
+        if (wh && wh.ok) webhookInfo = wh.result;
+        if (cfg.premiumChannelId && cfg.botUsername) {
+          const me = await telegramJsonCall(cfg.botToken, "getMe", {});
+          if (me && me.ok && me.result && me.result.id) {
+            const member = await telegramJsonCall(cfg.botToken, "getChatMember", {
+              chat_id: cfg.premiumChannelId,
+              user_id: me.result.id
+            });
+            if (member && member.ok && member.result) {
+              permissions = {
+                status: member.result.status,
+                canPostMessages: Boolean(member.result.can_post_messages),
+                canInviteUsers: Boolean(member.result.can_invite_users),
+                canRestrictMembers: Boolean(member.result.can_restrict_members)
+              };
+            }
+          }
+        }
+      }
+      const logs = kv ? ((await kv.get("telegram_logs", { type: "json" })) || []) : [];
+      return jsonResponse({
+        status: "ok",
+        config: {
+          hasBotToken: Boolean(cfg.botToken),
+          botTokenMasked: maskSecretToken(cfg.botToken),
+          botTokenSource: cfg.botTokenSource,
+          premiumChannelId: cfg.premiumChannelId,
+          publicChannelId: cfg.publicChannelId,
+          autoNotifyTrades: cfg.autoNotifyTrades,
+          autoNotifyPublicTeaser: cfg.autoNotifyPublicTeaser,
+          autoInviteOnApprove: cfg.autoInviteOnApprove,
+          autoRemoveOnExpiry: cfg.autoRemoveOnExpiry,
+          cardMode: cfg.cardMode,
+          botUsername: cfg.botUsername,
+          premiumTitle: cfg.premiumTitle,
+          publicTitle: cfg.publicTitle,
+          webhookUrl: cfg.webhookUrl,
+          webhookSet: cfg.webhookSet,
+          updatedAt: cfg.updatedAt
+        },
+        webhookInfo,
+        permissions,
+        logs: Array.isArray(logs) ? logs : []
+      }, 200, NO_STORE_HEADERS);
+    }
+
+    if (request.method === "POST" && path === "/telegram/config") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const prev = await resolveTelegramConfig(env, kv);
+      const botToken = String(body.botToken || "").trim() || prev.botToken;
+      const premiumChannelId = String(body.premiumChannelId !== undefined ? body.premiumChannelId : prev.premiumChannelId).trim();
+      const publicChannelId = String(body.publicChannelId !== undefined ? body.publicChannelId : prev.publicChannelId).trim();
+      if (!botToken) {
+        return jsonResponse({ status: "error", error: "Telegram Bot Token is required." }, 400);
+      }
+      if (!premiumChannelId) {
+        return jsonResponse({ status: "error", error: "Premium Channel ID is required (e.g. -100xxxxxxxxxx)." }, 400);
+      }
+
+      const me = await telegramJsonCall(botToken, "getMe", {});
+      if (!me || !me.ok || !me.result) {
+        return jsonResponse({ status: "error", error: `Bot Token invalid: ${(me && me.description) || "getMe failed"}` }, 400);
+      }
+      const chatRes = await telegramJsonCall(botToken, "getChat", { chat_id: premiumChannelId });
+      if (!chatRes || !chatRes.ok || !chatRes.result) {
+        return jsonResponse({
+          status: "error",
+          error: `Channel unreachable (${premiumChannelId}): ${(chatRes && chatRes.description) || "Add the bot as Admin in your channel first."}`
+        }, 400);
+      }
+      const memberRes = await telegramJsonCall(botToken, "getChatMember", {
+        chat_id: premiumChannelId,
+        user_id: me.result.id
+      });
+      const memberInfo = memberRes && memberRes.ok ? memberRes.result : {};
+      const isChannelAdmin = memberInfo.status === "administrator" || memberInfo.status === "creator";
+      const permissions = {
+        isAdmin: isChannelAdmin,
+        canPostMessages: Boolean(memberInfo.can_post_messages || memberInfo.status === "creator"),
+        canInviteUsers: Boolean(memberInfo.can_invite_users || memberInfo.status === "creator"),
+        canRestrictMembers: Boolean(memberInfo.can_restrict_members || memberInfo.status === "creator")
+      };
+
+      let publicTitle = "";
+      if (publicChannelId) {
+        const pubChat = await telegramJsonCall(botToken, "getChat", { chat_id: publicChannelId });
+        if (pubChat && pubChat.ok && pubChat.result) publicTitle = pubChat.result.title || "";
+      }
+
+      const webhookSecret = prev.webhookSecret || crypto.randomUUID().replace(/-/g, "");
+      const webhookUrl = `${url.origin}/telegram/webhook`;
+      const whRes = await telegramJsonCall(botToken, "setWebhook", {
+        url: webhookUrl,
+        allowed_updates: ["chat_join_request", "chat_member", "message"],
+        secret_token: webhookSecret
+      });
+
+      const saved = {
+        botToken,
+        premiumChannelId,
+        publicChannelId,
+        webhookSecret,
+        webhookUrl,
+        webhookSet: Boolean(whRes && whRes.ok),
+        autoNotifyTrades: body.autoNotifyTrades !== undefined ? Boolean(body.autoNotifyTrades) : prev.autoNotifyTrades,
+        autoNotifyPublicTeaser: body.autoNotifyPublicTeaser !== undefined ? Boolean(body.autoNotifyPublicTeaser) : prev.autoNotifyPublicTeaser,
+        autoInviteOnApprove: body.autoInviteOnApprove !== undefined ? Boolean(body.autoInviteOnApprove) : prev.autoInviteOnApprove,
+        autoRemoveOnExpiry: body.autoRemoveOnExpiry !== undefined ? Boolean(body.autoRemoveOnExpiry) : prev.autoRemoveOnExpiry,
+        cardMode: body.cardMode === "compact" ? "compact" : "full",
+        botUsername: me.result.username ? `@${me.result.username}` : "",
+        premiumTitle: chatRes.result.title || premiumChannelId,
+        publicTitle,
+        updatedAt: new Date().toISOString()
+      };
+      await kv.put("telegram_config", JSON.stringify(saved));
+      await appendTelegramLog(kv, {
+        type: "config",
+        status: saved.webhookSet && isChannelAdmin ? "ok" : "warn",
+        summary: `Bot ${saved.botUsername} connected to ${saved.premiumTitle}`,
+        detail: `Webhook: ${saved.webhookSet ? "Active" : "Pending"} | Admin: ${isChannelAdmin}`
+      });
+
+      return jsonResponse({
+        status: "ok",
+        botUsername: saved.botUsername,
+        premiumTitle: saved.premiumTitle,
+        publicTitle: saved.publicTitle,
+        webhookSet: saved.webhookSet,
+        webhookError: (whRes && !whRes.ok) ? whRes.description : "",
+        permissions
+      });
+    }
+
+    if (request.method === "POST" && (path === "/telegram/notify-trade" || path === "/telegram/broadcast")) {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      const cfg = await resolveTelegramConfig(env, kv);
+      if (!cfg.botToken || !cfg.premiumChannelId) {
+        return jsonResponse({ status: "error", error: "Telegram Bot Token & Channel ID must be configured first." }, 400);
+      }
+
+      const contentType = request.headers.get("content-type") || "";
+      let target = "premium";
+      let caption = "";
+      let publicCaption = "";
+      let photoBlob = null;
+      let publicPhotoBlob = null;
+      let tradeIdTag = "";
+
+      if (contentType.includes("multipart/form-data")) {
+        const form = await request.formData();
+        target = String(form.get("target") || "premium");
+        caption = String(form.get("caption") || "").trim();
+        publicCaption = String(form.get("publicCaption") || caption).trim();
+        tradeIdTag = String(form.get("tradeId") || "").trim();
+        const p1 = form.get("photo");
+        const p2 = form.get("publicPhoto");
+        if (p1 && typeof p1 === "object" && p1.size > 0) photoBlob = p1;
+        if (p2 && typeof p2 === "object" && p2.size > 0) publicPhotoBlob = p2;
+      } else {
+        const body = await request.json().catch(() => ({}));
+        target = String(body.target || "premium");
+        caption = String(body.message || body.caption || "").trim();
+        publicCaption = String(body.publicCaption || caption).trim();
+        tradeIdTag = String(body.tradeId || "").trim();
+      }
+
+      if (!caption && !photoBlob) {
+        return jsonResponse({ status: "error", error: "Message or photo is required." }, 400);
+      }
+
+      const sendToChat = async (chatId, blob, textStr) => {
+        if (blob) {
+          const fd = new FormData();
+          fd.append("chat_id", chatId);
+          fd.append("photo", blob, tradeIdTag ? `${tradeIdTag}.png` : "LiveIPO-Alert.png");
+          if (textStr) fd.append("caption", sanitizeTelegramCaption(textStr, 1024));
+          return await telegramMultipartCall(cfg.botToken, "sendPhoto", fd);
+        }
+        return await telegramJsonCall(cfg.botToken, "sendMessage", {
+          chat_id: chatId,
+          text: sanitizeTelegramCaption(textStr, 4096),
+          disable_web_page_preview: false
+        });
+      };
+
+      const deliveries = [];
+      if (target === "premium" || target === "both") {
+        const r = await sendToChat(cfg.premiumChannelId, photoBlob, caption);
+        deliveries.push({ channel: "premium", ok: Boolean(r && r.ok), error: (r && !r.ok) ? r.description : "" });
+      }
+      if ((target === "public" || target === "both") && cfg.publicChannelId) {
+        const r = await sendToChat(cfg.publicChannelId, publicPhotoBlob || photoBlob, publicCaption);
+        deliveries.push({ channel: "public", ok: Boolean(r && r.ok), error: (r && !r.ok) ? r.description : "" });
+      }
+
+      const allOk = deliveries.length > 0 && deliveries.every(d => d.ok);
+      await appendTelegramLog(kv, {
+        type: path.includes("broadcast") ? "broadcast" : "trade_alert",
+        status: allOk ? "ok" : "error",
+        summary: tradeIdTag ? `${tradeIdTag} -> ${target}` : `Broadcast -> ${target}`,
+        detail: allOk ? `${photoBlob ? "PNG + Caption" : "Text"} delivered` : deliveries.map(d => d.error).filter(Boolean).join("; ")
+      });
+
+      if (!allOk) {
+        return jsonResponse({ status: "error", deliveries, error: deliveries.map(d => d.error).filter(Boolean).join("; ") || "Telegram send failed." }, 502);
+      }
+      return jsonResponse({ status: "ok", deliveries });
+    }
+
+    if (request.method === "POST" && path === "/telegram/invite/create") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      const body = await request.json().catch(() => ({}));
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!email || !email.includes("@")) return jsonResponse({ status: "error", error: "Valid email required." }, 400);
+      const cfg = await resolveTelegramConfig(env, kv);
+      let sub = (await kv.get(`sub_user:${email}`, { type: "json" })) || null;
+      if (!sub) return jsonResponse({ status: "error", error: "No subscription record found for this user." }, 404);
+      const res = await ensureUserTelegramInviteLink(kv, cfg, sub, { forceNew: Boolean(body.forceNew) });
+      if (!res || !res.inviteLink) {
+        return jsonResponse({ status: "error", error: (res && res.reason) || "Could not create invite link." }, 400);
+      }
+      return jsonResponse({ status: "ok", email, inviteLink: res.inviteLink, inviteStatus: res.status });
+    }
+
+    if (request.method === "POST" && path === "/telegram/invite/revoke") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      const body = await request.json().catch(() => ({}));
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!email || !email.includes("@")) return jsonResponse({ status: "error", error: "Valid email required." }, 400);
+      const cfg = await resolveTelegramConfig(env, kv);
+      const out = await revokeOrRemoveUserTelegram(kv, cfg, email, body.removeFromChannel !== false);
+      return jsonResponse({ status: "ok", ok: Boolean(out && out.ok), telegramStatus: (out && out.status) || "REVOKED", warnings: (out && out.warnings) || [] });
+    }
+
+    if (request.method === "POST" && path === "/telegram/cleanup-expired") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      const out = await cleanupExpiredTelegramSubscribers(env, kv);
+      return jsonResponse({ status: "ok", ...out });
+    }
+
+    if (request.method === "POST" && path === "/telegram/webhook") {
+      return await handleTelegramWebhookUpdate(request, env, kv);
+    }
+
     // Block all other paths cleanly
     return jsonResponse({
       status: "blocked",
@@ -1336,5 +2041,10 @@ export default {
         error: (err && err.message) || "Worker unexpected error."
       }, 500, NO_STORE_HEADERS);
     }
+  },
+  async scheduled(event, env, ctx) {
+    const kv = getKvBinding(env);
+    if (!kv) return;
+    ctx.waitUntil(cleanupExpiredTelegramSubscribers(env, kv));
   }
 };

@@ -120,7 +120,9 @@ function getUserAccessContext() {
       statusLabel: pendingPayment ? "Verification Pending" : "Free User",
       pendingPayment,
       latestPaidPayment: paidPayments[0] || null,
-      payments
+      payments,
+      telegramInviteLink: "",
+      telegramInviteStatus: "NOT_ISSUED"
     };
   }
 
@@ -140,7 +142,10 @@ function getUserAccessContext() {
       statusLabel: "Expired",
       pendingPayment,
       latestPaidPayment: paidPayments[0] || null,
-      payments
+      payments,
+      telegramInviteLink: "",
+      telegramInviteStatus: userData.telegramInviteStatus === "REMOVED" ? "REMOVED" : "EXPIRED",
+      telegramUsername: userData.telegramUsername || ""
     };
   }
 
@@ -160,7 +165,12 @@ function getUserAccessContext() {
     statusLabel: daysLeft === 0 ? "Expires Today" : `${daysLeft} Days Left`,
     pendingPayment,
     latestPaidPayment: paidPayments[0] || null,
-    payments
+    payments,
+    telegramInviteLink: userData.telegramInviteLink || "",
+    telegramInviteStatus: userData.telegramInviteStatus || "NOT_ISSUED",
+    telegramUsername: userData.telegramUsername || "",
+    telegramJoinedAt: userData.telegramJoinedAt || "",
+    telegramBotUsername: userData.telegramBotUsername || ""
   };
 }
 
@@ -1311,6 +1321,9 @@ function captureLiveTradeDaySnapshot(tradeIdOrNo, customRemarkOpt) {
   if (typeof syncTradesToCloudWorker === "function") syncTradesToCloudWorker(trades);
   if (inputEl) inputEl.value = "";
   openTradeDetailByIdModal(getCommonTradeId(trade), { preserveState: true, subTab: "pnlTable" });
+  if (typeof window.notifyTradeToTelegram === "function") {
+    window.notifyTradeToTelegram(trade, "SNAPSHOT", remark);
+  }
   if (typeof showToast === "function") showToast(`📸 Day activity saved for ${getCommonTradeId(trade)}!`);
 }
 
@@ -2057,12 +2070,17 @@ async function syncUserSubscriptionFromCloud() {
     const sub = json.subscription;
     const userData = getUserIsolatedData(email);
     if (sub.subscriptionVerified && sub.expiryDate) {
+      const nextTgLink = sub.telegramInviteLink || "";
+      const nextTgStatus = sub.telegramInviteStatus || "NOT_ISSUED";
       const changed =
         !userData.subscriptionVerified ||
         userData.expiryDate !== sub.expiryDate ||
         userData.plan !== sub.plan ||
         userData.planId !== sub.planId ||
-        userData.status !== sub.status;
+        userData.status !== sub.status ||
+        (userData.telegramInviteLink || "") !== nextTgLink ||
+        (userData.telegramInviteStatus || "NOT_ISSUED") !== nextTgStatus ||
+        (userData.telegramUsername || "") !== (sub.telegramUsername || "");
       if (changed) {
         userData.subscriptionVerified = true;
         userData.plan = sub.plan || userData.plan;
@@ -2071,6 +2089,11 @@ async function syncUserSubscriptionFromCloud() {
         userData.expiryDate = sub.expiryDate;
         userData.verifiedInvoiceId = sub.verifiedInvoiceId || userData.verifiedInvoiceId || "";
         userData.status = sub.status || (sub.isPremium ? "ACTIVE" : "EXPIRED");
+        userData.telegramInviteLink = nextTgLink;
+        userData.telegramInviteStatus = nextTgStatus;
+        userData.telegramUsername = sub.telegramUsername || "";
+        userData.telegramJoinedAt = sub.telegramJoinedAt || "";
+        userData.telegramBotUsername = sub.telegramBotUsername || "";
         saveUserIsolatedData(email, userData);
         renderAuthUI();
         loadDashboardData();
@@ -3256,7 +3279,88 @@ function loadDashboardData() {
   syncFrontendPlanCards();
 }
 
-function renderDashboardAccessWidgets(ctx, liveCount) {
+async function copyUserTelegramInviteLink(link) {
+  if (!link) return;
+  try {
+    await navigator.clipboard.writeText(link);
+    if (typeof showToast === "function") showToast("📋 Telegram 1-Time Invite Link કોપી થઈ ગઈ!");
+  } catch (_) {
+    prompt("Copy your Private Telegram Channel Link:", link);
+  }
+}
+
+async function refreshUserTelegramAccessStatus() {
+  await syncUserSubscriptionFromCloud();
+  if (typeof showToast === "function") showToast("🔄 Telegram Subscription status refreshed!");
+}
+
+function buildUserTelegramAccessCardHtml(ctx) {
+  if (!ctx || !ctx.isLoggedIn) return "";
+  if (ctx.mode === "EXPIRED_SUBSCRIBER") {
+    return `
+      <div style="background:#fff1f2; border:1px solid #fecdd3; border-radius:10px; padding:12px 14px; margin-top:14px; font-size:12.5px; color:#9f1239; line-height:1.45;">
+        ✈️ <strong>Premium Telegram Channel:</strong> પ્લાન એક્સપાયર થવાથી ટેલિગ્રામ ઍક્સેસ બંધ થઈ છે. પ્લાન રિન્યુ કરતા જ નવી <strong>1-Time Private Invite Link</strong> તરત જ અનલૉક થઈ જશે.
+      </div>
+    `;
+  }
+  if (!ctx.isPremium) return "";
+
+  const tgStatus = String(ctx.telegramInviteStatus || "").toUpperCase();
+  const tgLink = String(ctx.telegramInviteLink || "").trim();
+
+  if (tgStatus === "JOINED") {
+    const joinedDateStr = ctx.telegramJoinedAt ? new Date(ctx.telegramJoinedAt).toLocaleDateString("en-IN") : "";
+    return `
+      <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:10px; padding:12px 15px; margin-top:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <div style="font-size:12.5px; font-weight:700; color:#15803d;">✅ Premium Telegram Channel Connected ${ctx.telegramUsername ? `(${escapePlanHtml(ctx.telegramUsername)})` : ""}</div>
+          <div style="font-size:11.5px; color:#166534; margin-top:2px;">તમારું 1-Time લિંક વેરિફાય થઈને ચેનલમાં જોઈન થઈ ગયું છે${joinedDateStr ? ` (${joinedDateStr})` : ""}. લાઇવ ટ્રેડ સ્ક્રીનશોટ્સ ચેનલમાં મળશે.</div>
+        </div>
+        <button type="button" class="btn-export" style="font-size:11.5px; padding:5px 10px;" onclick="refreshUserTelegramAccessStatus()">🔄 Refresh</button>
+      </div>
+    `;
+  }
+
+  if (tgLink && tgStatus === "PENDING_JOIN") {
+    const safeLink = escapePlanHtml(tgLink);
+    return `
+      <div style="background:linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 100%); border:1.5px solid #38bdf8; border-radius:10px; padding:14px 16px; margin-top:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+          <span style="font-size:13px; font-weight:800; color:#0369a1;">✈️ Join Private Premium Telegram Channel</span>
+          <span style="background:#ffffff; color:#0284c7; border:1px solid #7dd3fc; border-radius:999px; padding:2px 9px; font-size:10.5px; font-weight:700;">🔒 1-Time Revocable Link</span>
+        </div>
+        <p style="font-size:12px; color:#0c4a6e; margin:0 0 10px 0; line-height:1.45;">
+          આ તમારી પર્સનલ <strong>1-ટાઇમ રિવોકેબલ</strong> લિંક છે. <em>Join Telegram Channel</em> દબાવો — બોટ તમારો મેમ્બરશીપ પ્લાન વેરિફાય કરી તરત અપ્રૂવ કરશે અને લિંક આપોઆપ રદ થઈ જશે.
+        </p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <a href="${safeLink}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0284c7 0%,#0369a1 100%); color:#ffffff; text-decoration:none; padding:8px 15px; border-radius:7px; font-size:12.5px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">📲 Join Telegram Channel ↗</a>
+          <button type="button" class="btn-export" style="padding:7px 12px; font-size:12px;" onclick="copyUserTelegramInviteLink('${safeLink}')">📋 Copy Link</button>
+          <button type="button" class="btn-export" style="padding:7px 10px; font-size:11.5px;" onclick="refreshUserTelegramAccessStatus()">🔄 Refresh Status</button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (tgStatus === "REVOKED" || tgStatus === "REMOVED") {
+    return `
+      <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:10px; padding:12px 14px; margin-top:14px; font-size:12px; color:#92400e;">
+        ⚠️ <strong>Telegram Access Revoked:</strong> તમારી જૂની ઇન્વાઇટ લિંક રદ કરવામાં આવી છે. નવી લિંક માટે Admin નો સંપર્ક કરો અથવા <button type="button" onclick="refreshUserTelegramAccessStatus()" style="background:none;border:none;color:#1d4ed8;font-weight:700;cursor:pointer;text-decoration:underline;padding:0;">સ્ટેટસ રિફ્રેશ</button> કરો.
+      </div>
+    `;
+  }
+
+  return `
+    <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:11px 14px; margin-top:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:12px; color:#475569;">
+      <span>✈️ <strong>Premium Telegram Channel:</strong> સબ્સ્ક્રિપ્શન એક્ટિવ છે — Admin Bot કનેક્ટ થતાં જ તમારી 1-ટાઇમ લિંક અહીં દેખાશે.</span>
+      <button type="button" class="btn-export" style="padding:5px 10px; font-size:11.5px;" onclick="refreshUserTelegramAccessStatus()">🔄 Check Link</button>
+    </div>
+  `;
+}
+
+  window.copyUserTelegramInviteLink = copyUserTelegramInviteLink;
+  window.refreshUserTelegramAccessStatus = refreshUserTelegramAccessStatus;
+  window.buildUserTelegramAccessCardHtml = buildUserTelegramAccessCardHtml;
+  function renderDashboardAccessWidgets(ctx, liveCount) {
   const tagEl = document.getElementById("dashWorkspaceAccessTag");
   const mainBody = document.getElementById("dashboardPremiumBody");
   const sideBody = document.getElementById("dashboardAccountSideBody");
@@ -3282,6 +3386,7 @@ function renderDashboardAccessWidgets(ctx, liveCount) {
             <button type="button" class="btn-select-plan" style="max-width:210px; padding:9px 14px;" onclick="switchTab('trades')">🟢 View Live Signals</button>
             <button type="button" class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Trade Report</button>
           </div>
+          ${buildUserTelegramAccessCardHtml(ctx)}
         </div>
       `;
     } else if (ctx.mode === "GUEST") {
@@ -3307,6 +3412,7 @@ function renderDashboardAccessWidgets(ctx, liveCount) {
             Your subscription for <strong>${ctx.email}</strong> expired on <strong>${ctx.expiryDate}</strong>. Closed P&amp;L Analysis &amp; Trade History remain available; renew to restore premium features.
           </p>
           <button type="button" class="btn-select-plan" style="max-width:220px; padding:9px 16px; margin:0 auto;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
+          ${buildUserTelegramAccessCardHtml(ctx)}
         </div>
       `;
     } else {
@@ -3901,6 +4007,9 @@ function exitMultiStrikeTrade(tradeKeyOrNo) {
     renderMultiStrikeTradeHistoryTable();
     if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
     if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+    if (typeof window.notifyTradeToTelegram === "function") {
+      window.notifyTradeToTelegram(trade, "CLOSED", "Position Exited (Closed)");
+    }
     showToast(`✓ ${commonId} CLOSED! Moved to Trade History & updated in PNL Analysis (₹${(trade.totalProfit || 0).toLocaleString("en-IN")}).`);
   }
 }
@@ -3927,6 +4036,9 @@ function reopenMultiStrikeTrade(tradeKeyOrNo) {
   renderMultiStrikeTradeHistoryTable();
   if (typeof renderFrontendTradeHistoryPage === "function") renderFrontendTradeHistoryPage();
   if (typeof renderPnlAnalysisPage === "function") renderPnlAnalysisPage();
+  if (typeof window.notifyTradeToTelegram === "function") {
+    window.notifyTradeToTelegram(trade, "REOPENED", "Trade Reopened LIVE");
+  }
   showToast(`⚡ ${commonId} reopened to LIVE mode!`);
 }
 
@@ -4160,6 +4272,7 @@ function renderSubscriptionTab(userData) {
           ${isLifetime ? `<button class="btn-export" onclick="switchTab('analytics')">📈 PNL Analysis</button>` : ""}
         ` : ""}
       </div>
+      ${buildUserTelegramAccessCardHtml(ctx)}
     </div>
   `;
 }

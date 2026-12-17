@@ -13,8 +13,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261215-3">
-  <link rel="stylesheet" href="style.css?v=20261215-3">
+  <link rel="stylesheet" href="admin.css?v=20261215-4">
+  <link rel="stylesheet" href="style.css?v=20261215-4">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -63,6 +63,11 @@
           <span>💳</span> Payments & Revenue
         </a>
       </li>
+      <li class="admin-nav-item">
+        <a class="admin-nav-link" data-tab="telegram" onclick="switchAdminTab('telegram')">
+          <span>🤖</span> Telegram Bot &amp; Channel
+        </a>
+      </li>
       <li class="admin-nav-item admin-nav-divider">
         <a href="index.html" class="admin-nav-link admin-nav-external" target="_blank">
           <span>🌐</span> Open Live Frontend ↗
@@ -86,6 +91,7 @@
         <p>Control user subscriptions, expiry extension, live trading signals &amp; platform billing</p>
       </div>
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <button type="button" id="adminTelegramQuickBadge" onclick="switchAdminTab('telegram')" style="background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 999px; padding: 6px 12px; font-size: 11.5px; font-weight: 700; cursor: pointer;" title="Configure Telegram Bot, Channel Alerts & Subscriber Invite Links">🤖 Telegram: Setup</button>
         <span id="adminCloudSyncPill" style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 999px; padding: 6px 12px; font-size: 11.5px; font-weight: 700;">☁️ Cloud Sync...</span>
         <button type="button" class="btn-export" style="padding: 7px 12px; font-size: 12px; font-weight: 700;" onclick="if(typeof forcePullAllAdminCloudData==='function') forcePullAllAdminCloudData(true)" title="Pull latest Cloud data from all PCs">🔄 Sync Now</button>
         <a href="index.html" class="admin-btn-primary" target="_blank">
@@ -679,6 +685,148 @@
             </thead>
             <tbody id="adminPaymentsTableBody">
               <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SECTION 5: TELEGRAM BOT & CHANNEL AUTOMATION ==================== -->
+    <section class="admin-tab-section" id="adminTab-telegram" style="display: none;">
+      <!-- Card 1: Bot Token, Channels & Auto-Automation Settings -->
+      <div class="admin-card" style="border: 1px solid #0284c7; background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%); margin-bottom: 14px;">
+        <div class="admin-card-head" style="background: rgba(240, 249, 255, 0.9); border-bottom: 1px solid #bae6fd; display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <h2 style="font-size: 16px; font-weight: 700; color: #0369a1; display: flex; align-items: center; gap: 8px; margin: 0;">
+              <span>🤖</span> Telegram Bot, Trade Screenshot Alerts &amp; Channel Membership Control
+            </h2>
+            <p style="font-size: 12px; color: #0c4a6e; margin: 3px 0 0 0;">
+              નવા ટ્રેડ Publish / Edit / Update / Exit / Snapshot થતાં જ ઓટોમેટિક સ્ક્રીનશોટ મોકલો અને પેઇડ યુઝર્સને 1-ટાઇમ Revocable ઇન્વાઇટ લિંક આપો.
+            </p>
+          </div>
+          <div id="tgConnectionStatusBadge" style="background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; padding: 5px 12px; border-radius: 999px; font-size: 11.5px; font-weight: 700;">
+            Checking Telegram Config...
+          </div>
+        </div>
+
+        <div class="admin-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; padding: 14px 18px 8px;">
+          <div class="admin-form-group">
+            <label style="font-size: 11px; font-weight: 700; color: #0369a1;">TELEGRAM BOT TOKEN (@BotFather)</label>
+            <input type="password" id="tgBotTokenInput" placeholder="e.g. 7412345678:AAExxxxxxxxx..." style="background: #ffffff; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px;">
+          </div>
+          <div class="admin-form-group">
+            <label style="font-size: 11px; font-weight: 700; color: #0369a1;">PREMIUM CHANNEL ID (Full Trades + Invites)</label>
+            <input type="text" id="tgPremiumChannelInput" placeholder="e.g. -1001234567890" style="background: #ffffff; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px;">
+          </div>
+          <div class="admin-form-group">
+            <label style="font-size: 11px; font-weight: 700; color: #0369a1;">PUBLIC / TEASER CHANNEL ID (Optional - Masked)</label>
+            <input type="text" id="tgPublicChannelInput" placeholder="Optional: -100... or @channel" style="background: #ffffff; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px;">
+          </div>
+          <div class="admin-form-group">
+            <label style="font-size: 11px; font-weight: 700; color: #0369a1;">AUTO-ALERT SCREENSHOT CARD STYLE</label>
+            <select id="tgCardModeSelect" style="background: #ffffff; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px;">
+              <option value="full">📊 Full Sensibull Analytics Card (1400×860 PNG)</option>
+              <option value="compact">📋 Compact Trade Table (1200×710 PNG)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="tg-options-grid" style="padding: 8px 18px 12px;">
+          <label class="tg-toggle-chip">
+            <input type="checkbox" id="tgAutoNotifyTrades" checked>
+            <span>📸 ટ્રેડ Publish / Edit / Exit / Snapshot પર ઓટો PNG સ્ક્રીનશોટ મોકલો</span>
+          </label>
+          <label class="tg-toggle-chip">
+            <input type="checkbox" id="tgAutoNotifyPublic" checked>
+            <span>🔒 Public Channel (જો સેટ હોય) પર Masked Teaser પણ મોકલો</span>
+          </label>
+          <label class="tg-toggle-chip">
+            <input type="checkbox" id="tgAutoInviteApprove" checked>
+            <span>🔗 Approve / Extend થતાં યુઝરને 1-ટાઇમ Revocable ઇન્વાઇટ લિંક બનાવો</span>
+          </label>
+          <label class="tg-toggle-chip">
+            <input type="checkbox" id="tgAutoRemoveExpiry" checked>
+            <span>🚫 પ્લાન Expire થતાં યુઝરને ચેનલમાંથી દૂર કરવા સક્ષમ રાખો</span>
+          </label>
+        </div>
+
+        <div id="tgPermissionsSummary" style="margin: 0 18px 12px; padding: 10px 14px; border-radius: 8px; background: #ffffff; border: 1px solid #bae6fd; font-size: 12px; color: #334155; line-height: 1.5;">
+          ℹ️ સેટઅપ માટે તમારો <strong>@BotFather Token</strong> અને <strong>Private Channel ID (-100...)</strong> દાખલ કરીને <strong>Save, Verify &amp; Connect Webhook</strong> ક્લિક કરો. (ટોકન Cloudflare Worker KV/Secret માં જ સુરક્ષિત રહેશે — GitHub પર ક્યારેય નહીં દેખાય.)
+        </div>
+
+        <div style="padding: 4px 18px 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button type="button" class="btn-export" onclick="loadTelegramAdminConfig(true)">🔄 Refresh Bot &amp; Permissions</button>
+            <button type="button" class="btn-export" style="border-color: #fca5a5; color: #b91c1c;" onclick="cleanupExpiredTelegramMembers()">🧹 Remove Expired Members Now</button>
+          </div>
+          <button type="button" class="admin-btn-primary" style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); font-weight: 700; padding: 9px 18px;" onclick="saveAndTestTelegramConfig()">
+            🤖 Save Bot, Verify Admin &amp; Connect Webhook
+          </button>
+        </div>
+      </div>
+
+      <!-- Card 2: Direct Bot Message / Broadcast Poster -->
+      <div class="admin-card" style="margin-bottom: 14px;">
+        <div class="admin-card-head">
+          <div>
+            <h2 style="font-size: 15.5px; margin: 0;">📢 Send Message / Custom Alert via Telegram Bot</h2>
+            <p style="font-size: 12px; color: #64748b; margin: 2px 0 0 0;">તમારા Telegram Bot દ્વારા ચેનલમાં કોઈપણ અપડેટ, માર્કેટ કોમેન્ટ્રી, રિસ્ક રિમાઇન્ડર અથવા ટ્રેડ સ્ક્રીનશોટ ડાયરેક્ટ મોકલો.</p>
+          </div>
+        </div>
+        <div style="padding: 14px 18px;">
+          <div class="admin-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 10px;">
+            <div class="admin-form-group">
+              <label>TARGET TELEGRAM CHANNEL</label>
+              <select id="tgBroadcastTarget" style="padding: 7px 9px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px; background: #ffffff;">
+                <option value="premium">👑 Premium Channel Only</option>
+                <option value="public">🌐 Public / Teaser Channel Only</option>
+                <option value="both">📢 Both Channels (Masked on Public)</option>
+              </select>
+            </div>
+            <div class="admin-form-group">
+              <label>ATTACH LIVE/CLOSED TRADE SCREENSHOT (OPTIONAL)</label>
+              <select id="tgBroadcastAttachTradeId" style="padding: 7px 9px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px; background: #ffffff;">
+                <option value="">📝 Text Message Only (No Image)</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;">
+            <button type="button" class="btn-export" style="font-size: 11px; padding: 4px 10px;" onclick="insertTelegramBroadcastTemplate('open')">🌅 Market Open Update</button>
+            <button type="button" class="btn-export" style="font-size: 11px; padding: 4px 10px;" onclick="insertTelegramBroadcastTemplate('risk')">🛡️ Risk / Hedge Reminder</button>
+            <button type="button" class="btn-export" style="font-size: 11px; padding: 4px 10px;" onclick="insertTelegramBroadcastTemplate('expiry')">⏰ Expiry Adjustment</button>
+            <button type="button" class="btn-export" style="font-size: 11px; padding: 4px 10px;" onclick="insertTelegramBroadcastTemplate('promo')">💎 Subscribe / Renewal CTA</button>
+          </div>
+
+          <textarea id="tgBroadcastMessage" rows="4" class="share-caption-textarea" placeholder="અહીં Telegram ચેનલમાં મોકલવા માટેનો મેસેજ લખો..."></textarea>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 10px; flex-wrap: wrap; gap: 10px;">
+            <div id="tgBroadcastStatusBanner" style="font-size: 12px; color: #475569; font-weight: 600;"></div>
+            <button type="button" class="admin-btn-primary" style="background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%); font-weight: 700; padding: 8px 18px;" onclick="sendTelegramAdminBroadcast()">
+              ✈️ Send Now via Bot
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Recent Delivery & Invite Audit Log -->
+      <div class="admin-card">
+        <div class="admin-card-head">
+          <h2>📜 Recent Telegram Notifications, Invites &amp; Member Events</h2>
+          <button type="button" class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="loadTelegramAdminConfig(false)">🔄 Refresh Log</button>
+        </div>
+        <div class="table-responsive">
+          <table class="custom-table">
+            <thead>
+              <tr>
+                <th style="width: 170px;">Time</th>
+                <th style="width: 120px;">Event</th>
+                <th style="width: 90px;">Status</th>
+                <th>Summary &amp; Details</th>
+              </tr>
+            </thead>
+            <tbody id="tgActivityLogsTableBody">
+              <tr><td colspan="4" style="text-align: center; color: #64748b; padding: 14px;">Open this tab after configuring Bot to see activity logs.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1429,6 +1577,7 @@
               <button type="button" class="share-action-btn copy-img" onclick="copyShareTradeImageToClipboard()">📋 Copy Screenshot</button>
               <button type="button" class="share-action-btn download" onclick="downloadShareTradeImage()">⬇️ Download PNG</button>
               <button type="button" class="share-action-btn copy-txt" onclick="copyShareTradeCaption()">📝 Copy Text</button>
+              <button type="button" id="shareDirectBotBtn" class="share-action-btn tg-bot-direct" onclick="sendCurrentSharePreviewToTelegramBot()">🤖 Auto-Post PNG to Telegram Channel via Bot</button>
             </div>
 
             <div style="font-size: 11.5px; font-weight: 700; color: #475569; margin: 12px 0 6px; text-transform: uppercase; letter-spacing: 0.3px;">Direct Social Media Share (Auto-Copies Image for Paste)</div>
@@ -1452,8 +1601,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261215-3"></script>
-  <script src="script.js?v=20261215-3"></script>
-  <script src="admin.js?v=20261215-3"></script>
+  <script src="option-chain-engine.js?v=20261215-4"></script>
+  <script src="script.js?v=20261215-4"></script>
+  <script src="admin.js?v=20261215-4"></script>
 </body>
 </html>
