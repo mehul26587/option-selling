@@ -2036,6 +2036,7 @@ export default {
       error: "Read-Only Proxy: Only Upstox Analytics optionchain/marketdata and auth endpoints are allowed."
     }, 403);
     } catch (err) {
+      console.error(JSON.stringify({ event: "worker_unhandled_error", method: request.method, url: request.url, message: (err && err.message) || "unexpected_error" }));
       return jsonResponse({
         status: "error",
         error: (err && err.message) || "Worker unexpected error."
@@ -2045,6 +2046,10 @@ export default {
   async scheduled(event, env, ctx) {
     const kv = getKvBinding(env);
     if (!kv) return;
-    ctx.waitUntil(cleanupExpiredTelegramSubscribers(env, kv));
+    ctx.waitUntil((async () => {
+      const res = await cleanupExpiredTelegramSubscribers(env, kv);
+      console.log(JSON.stringify({ event: "cron_telegram_cleanup", ok: Boolean(res && res.ok), checked: (res && res.checked) || 0, removed: (res && res.removed) || 0 }));
+      return res;
+    })());
   }
 };
