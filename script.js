@@ -170,7 +170,8 @@ function getUserAccessContext() {
     telegramInviteStatus: userData.telegramInviteStatus || "NOT_ISSUED",
     telegramUsername: userData.telegramUsername || "",
     telegramJoinedAt: userData.telegramJoinedAt || "",
-    telegramBotUsername: userData.telegramBotUsername || ""
+    telegramBotUsername: userData.telegramBotUsername || "",
+    telegramAlertsEnabled: Boolean(userData.telegramAlertsEnabled)
   };
 }
 
@@ -2072,6 +2073,8 @@ async function syncUserSubscriptionFromCloud() {
     if (sub.subscriptionVerified && sub.expiryDate) {
       const nextTgLink = sub.telegramInviteLink || "";
       const nextTgStatus = sub.telegramInviteStatus || "NOT_ISSUED";
+      const nextTgAlerts = Boolean(sub.telegramAlertsEnabled);
+      const nextTgBotUser = sub.telegramBotUsername || "";
       const changed =
         !userData.subscriptionVerified ||
         userData.expiryDate !== sub.expiryDate ||
@@ -2080,7 +2083,9 @@ async function syncUserSubscriptionFromCloud() {
         userData.status !== sub.status ||
         (userData.telegramInviteLink || "") !== nextTgLink ||
         (userData.telegramInviteStatus || "NOT_ISSUED") !== nextTgStatus ||
-        (userData.telegramUsername || "") !== (sub.telegramUsername || "");
+        (userData.telegramUsername || "") !== (sub.telegramUsername || "") ||
+        Boolean(userData.telegramAlertsEnabled) !== nextTgAlerts ||
+        (userData.telegramBotUsername || "") !== nextTgBotUser;
       if (changed) {
         userData.subscriptionVerified = true;
         userData.plan = sub.plan || userData.plan;
@@ -2093,7 +2098,8 @@ async function syncUserSubscriptionFromCloud() {
         userData.telegramInviteStatus = nextTgStatus;
         userData.telegramUsername = sub.telegramUsername || "";
         userData.telegramJoinedAt = sub.telegramJoinedAt || "";
-        userData.telegramBotUsername = sub.telegramBotUsername || "";
+        userData.telegramBotUsername = nextTgBotUser;
+        userData.telegramAlertsEnabled = nextTgAlerts;
         saveUserIsolatedData(email, userData);
         renderAuthUI();
         loadDashboardData();
@@ -3294,6 +3300,38 @@ async function refreshUserTelegramAccessStatus() {
   if (typeof showToast === "function") showToast("🔄 Telegram Subscription status refreshed!");
 }
 
+function encodeTelegramStartEmailToken(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  if (!clean) return "";
+  try {
+    const tok = "em_" + btoa(clean).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return tok.length <= 64 ? tok : "alerts";
+  } catch (_) {
+    return "";
+  }
+}
+
+function buildExpiringSoonBannerHtml(ctx) {
+  if (!ctx || !ctx.isPremium || ctx.isLifetime) return "";
+  const days = Number(ctx.daysLeft);
+  if (!Number.isFinite(days) || days > 7 || days < 0) return "";
+  const isUrgent = days <= 1;
+  const headline = days === 0
+    ? `🚨 આજે છેલ્લો દિવસ! તમારો ${escapePlanHtml(ctx.plan)} પ્લાન આજે (${escapePlanHtml(ctx.expiryDate)}) સમાપ્ત થાય છે.`
+    : (days === 1
+      ? `⏰ અંતિમ રિમાઇન્ડર! તમારો ${escapePlanHtml(ctx.plan)} પ્લાન આવતીકાલે (${escapePlanHtml(ctx.expiryDate)}) સમાપ્ત થશે.`
+      : `⏳ સબ્સ્ક્રિપ્શન રિમાઇન્ડર: તમારો ${escapePlanHtml(ctx.plan)} પ્લાન ${escapePlanHtml(ctx.expiryDate)} ના રોજ (${days} દિવસમાં) પૂરો થવાનો છે.`);
+  return `
+    <div style="background:${isUrgent ? "#fef2f2" : "#fffbeb"}; border:1.5px solid ${isUrgent ? "#fca5a5" : "#fcd34d"}; border-radius:10px; padding:12px 15px; margin-top:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <div style="font-size:12.5px; color:${isUrgent ? "#991b1b" : "#92400e"}; line-height:1.45;">
+        <div style="font-weight:800;">${headline}</div>
+        <div style="font-size:11.5px; margin-top:2px;">લાઇવ ટ્રેડ અલર્ટ્સ અને Premium Telegram ચેનલ ચાલુ રાખવા સમયસર રિન્યુ કરો.</div>
+      </div>
+      <button type="button" class="btn-select-plan" style="max-width:170px; padding:7px 13px; font-size:12px; margin:0;" onclick="switchTab('pricing')">🔄 Renew Plan Now</button>
+    </div>
+  `;
+}
+
 function buildUserTelegramAccessCardHtml(ctx) {
   if (!ctx || !ctx.isLoggedIn) return "";
   if (ctx.mode === "EXPIRED_SUBSCRIBER") {
@@ -3305,25 +3343,37 @@ function buildUserTelegramAccessCardHtml(ctx) {
   }
   if (!ctx.isPremium) return "";
 
+  const expiryBannerHtml = buildExpiringSoonBannerHtml(ctx);
   const tgStatus = String(ctx.telegramInviteStatus || "").toUpperCase();
   const tgLink = String(ctx.telegramInviteLink || "").trim();
+  const botUsernameClean = String(ctx.telegramBotUsername || "").replace(/^@/, "").trim();
+  const startToken = encodeTelegramStartEmailToken(ctx.email);
+  const enableDmUrl = botUsernameClean && startToken ? `https://t.me/${encodeURIComponent(botUsernameClean)}?start=${encodeURIComponent(startToken)}` : "";
+  const dmStatusChip = ctx.telegramAlertsEnabled
+    ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700;">🔔 7d/1d Bot Expiry Alerts ON</span>`
+    : (enableDmUrl
+      ? `<a href="${escapePlanHtml(enableDmUrl)}" target="_blank" rel="noopener" style="background:#fffbeb; color:#b45309; border:1px solid #fcd34d; text-decoration:none; padding:5px 10px; border-radius:7px; font-size:11.5px; font-weight:700; display:inline-flex; align-items:center; gap:5px;">🔔 Enable 7-Day Telegram DM Alerts ↗</a>`
+      : "");
 
   if (tgStatus === "JOINED") {
     const joinedDateStr = ctx.telegramJoinedAt ? new Date(ctx.telegramJoinedAt).toLocaleDateString("en-IN") : "";
-    return `
+    return `${expiryBannerHtml}
       <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:10px; padding:12px 15px; margin-top:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
         <div>
           <div style="font-size:12.5px; font-weight:700; color:#15803d;">✅ Premium Telegram Channel Connected ${ctx.telegramUsername ? `(${escapePlanHtml(ctx.telegramUsername)})` : ""}</div>
           <div style="font-size:11.5px; color:#166534; margin-top:2px;">તમારું 1-Time લિંક વેરિફાય થઈને ચેનલમાં જોઈન થઈ ગયું છે${joinedDateStr ? ` (${joinedDateStr})` : ""}. લાઇવ ટ્રેડ સ્ક્રીનશોટ્સ ચેનલમાં મળશે.</div>
         </div>
-        <button type="button" class="btn-export" style="font-size:11.5px; padding:5px 10px;" onclick="refreshUserTelegramAccessStatus()">🔄 Refresh</button>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          ${dmStatusChip}
+          <button type="button" class="btn-export" style="font-size:11.5px; padding:5px 10px;" onclick="refreshUserTelegramAccessStatus()">🔄 Refresh</button>
+        </div>
       </div>
     `;
   }
 
   if (tgLink && tgStatus === "PENDING_JOIN") {
     const safeLink = escapePlanHtml(tgLink);
-    return `
+    return `${expiryBannerHtml}
       <div style="background:linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 100%); border:1.5px solid #38bdf8; border-radius:10px; padding:14px 16px; margin-top:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
           <span style="font-size:13px; font-weight:800; color:#0369a1;">✈️ Join Private Premium Telegram Channel</span>
@@ -3335,6 +3385,7 @@ function buildUserTelegramAccessCardHtml(ctx) {
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
           <a href="${safeLink}" target="_blank" rel="noopener" style="background:linear-gradient(135deg,#0284c7 0%,#0369a1 100%); color:#ffffff; text-decoration:none; padding:8px 15px; border-radius:7px; font-size:12.5px; font-weight:700; display:inline-flex; align-items:center; gap:6px;">📲 Join Telegram Channel ↗</a>
           <button type="button" class="btn-export" style="padding:7px 12px; font-size:12px;" onclick="copyUserTelegramInviteLink('${safeLink}')">📋 Copy Link</button>
+          ${dmStatusChip}
           <button type="button" class="btn-export" style="padding:7px 10px; font-size:11.5px;" onclick="refreshUserTelegramAccessStatus()">🔄 Refresh Status</button>
         </div>
       </div>
@@ -3342,17 +3393,20 @@ function buildUserTelegramAccessCardHtml(ctx) {
   }
 
   if (tgStatus === "REVOKED" || tgStatus === "REMOVED") {
-    return `
+    return `${expiryBannerHtml}
       <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:10px; padding:12px 14px; margin-top:14px; font-size:12px; color:#92400e;">
         ⚠️ <strong>Telegram Access Revoked:</strong> તમારી જૂની ઇન્વાઇટ લિંક રદ કરવામાં આવી છે. નવી લિંક માટે Admin નો સંપર્ક કરો અથવા <button type="button" onclick="refreshUserTelegramAccessStatus()" style="background:none;border:none;color:#1d4ed8;font-weight:700;cursor:pointer;text-decoration:underline;padding:0;">સ્ટેટસ રિફ્રેશ</button> કરો.
       </div>
     `;
   }
 
-  return `
+  return `${expiryBannerHtml}
     <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:11px 14px; margin-top:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:12px; color:#475569;">
       <span>✈️ <strong>Premium Telegram Channel:</strong> સબ્સ્ક્રિપ્શન એક્ટિવ છે — Admin Bot કનેક્ટ થતાં જ તમારી 1-ટાઇમ લિંક અહીં દેખાશે.</span>
-      <button type="button" class="btn-export" style="padding:5px 10px; font-size:11.5px;" onclick="refreshUserTelegramAccessStatus()">🔄 Check Link</button>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        ${dmStatusChip}
+        <button type="button" class="btn-export" style="padding:5px 10px; font-size:11.5px;" onclick="refreshUserTelegramAccessStatus()">🔄 Check Link</button>
+      </div>
     </div>
   `;
 }
@@ -5988,6 +6042,17 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   ensureGoogleGsiInitialized();
+
+  try {
+    const hashTab = String((typeof window !== "undefined" && window.location && window.location.hash) || "").replace(/^#/, "").trim().toLowerCase();
+    const qTab = typeof window !== "undefined" && window.location && window.location.search
+      ? String(new URLSearchParams(window.location.search).get("tab") || "").trim().toLowerCase()
+      : "";
+    const targetTab = hashTab || qTab;
+    if ((targetTab === "pricing" || targetTab === "subscription" || targetTab === "trades" || targetTab === "analytics") && typeof switchTab === "function") {
+      switchTab(targetTab);
+    }
+  } catch (_) {}
 });
 
 async function refreshAllLiveCloudData(forceToast) {

@@ -191,6 +191,7 @@ async function upsertCloudUserDirectoryEntry(kv, entry) {
     telegramUserId: entry.telegramUserId !== undefined ? String(entry.telegramUserId || "") : (prev.telegramUserId || ""),
     telegramUsername: entry.telegramUsername !== undefined ? String(entry.telegramUsername || "") : (prev.telegramUsername || ""),
     telegramJoinedAt: entry.telegramJoinedAt !== undefined ? String(entry.telegramJoinedAt || "") : (prev.telegramJoinedAt || ""),
+    telegramAlertsEnabled: entry.telegramAlertsEnabled !== undefined ? Boolean(entry.telegramAlertsEnabled) : Boolean(prev.telegramAlertsEnabled),
     updatedAt: new Date().toISOString()
   };
   if (idx >= 0) list[idx] = nextRec;
@@ -235,17 +236,20 @@ async function resolveTelegramConfig(env, kv) {
   const botToken = String(c.botToken || env.TELEGRAM_BOT_TOKEN || "").trim();
   const premiumChannelId = String(c.premiumChannelId || env.TELEGRAM_CHANNEL_ID || "").trim();
   const publicChannelId = String(c.publicChannelId || env.TELEGRAM_PUBLIC_CHANNEL_ID || "").trim();
+  const adminChatId = String(c.adminChatId || env.TELEGRAM_ADMIN_CHAT_ID || "").trim();
   const webhookSecret = String(c.webhookSecret || env.TELEGRAM_WEBHOOK_SECRET || "").trim();
   return {
     botToken,
     botTokenSource: c.botToken ? "kv" : (env.TELEGRAM_BOT_TOKEN ? "env" : "none"),
     premiumChannelId,
     publicChannelId,
+    adminChatId,
     webhookSecret,
     autoNotifyTrades: c.autoNotifyTrades !== undefined ? Boolean(c.autoNotifyTrades) : true,
     autoNotifyPublicTeaser: c.autoNotifyPublicTeaser !== undefined ? Boolean(c.autoNotifyPublicTeaser) : Boolean(publicChannelId),
     autoInviteOnApprove: c.autoInviteOnApprove !== undefined ? Boolean(c.autoInviteOnApprove) : true,
     autoRemoveOnExpiry: c.autoRemoveOnExpiry !== undefined ? Boolean(c.autoRemoveOnExpiry) : true,
+    autoNotifyExpiryReminders: c.autoNotifyExpiryReminders !== undefined ? Boolean(c.autoNotifyExpiryReminders) : true,
     cardMode: c.cardMode === "compact" ? "compact" : "full",
     botUsername: String(c.botUsername || "").trim(),
     premiumTitle: String(c.premiumTitle || "").trim(),
@@ -439,12 +443,30 @@ async function revokeOrRemoveUserTelegram(kv, cfg, emailInput, removeFromChannel
   return { ok: true, status: nextStatus, warnings: errors };
 }
 
-async function cleanupExpiredTelegramSubscribers(env, kv) {
-  if (!kv) return { ok: false, reason: "KV_NOT_BOUND", removed: 0 };
-  const cfg = await resolveTelegramConfig(env, kv);
-  if (!cfg.botToken || !cfg.premiumChannelId) {
-    return { ok: false, reason: "TELEGRAM_NOT_CONFIGURED", removed: 0 };
+const PORTAL_HOME_URL = "https://mehul26587.github.io/option-selling/";
+const PORTAL_PRICING_URL = "https://mehul26587.github.io/option-selling/#pricing";
+
+function calcIstDaysRemaining(expiryDateStr, istTodayStr) {
+  const exp = String(expiryDateStr || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(exp)) return null;
+  const msDiff = Date.parse(`${exp}T00:00:00Z`) - Date.parse(`${istTodayStr}T00:00:00Z`);
+  return Math.round(msDiff / 86400000);
+}
+
+function decodeStartEmailParam(raw) {
+  const m = String(raw || "").trim().match(/^em_([A-Za-z0-9_-]+)$/);
+  if (!m) return "";
+  try {
+    let b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const decoded = atob(b64).trim().toLowerCase();
+    return decoded.includes("@") && decoded.length <= 160 ? decoded : "";
+  } catch (_) {
+    return "";
   }
+}
+
+async function collectSubscribedEmails(kv) {
   const dir = (await kv.get("users_directory", { type: "json" })) || [];
   const kvSubEmails = await listKvEmailsByPrefix(kv, "sub_user:");
   const emailSet = new Set(kvSubEmails);
@@ -454,28 +476,215 @@ async function cleanupExpiredTelegramSubscribers(env, kv) {
       if (em && em.includes("@")) emailSet.add(em);
     });
   }
+  return Array.from(emailSet);
+}
+
+async function findSubRecordByTelegramUser(kv, tgUserIdStr) {
+  const target = String(tgUserIdStr || "").trim();
+  if (!kv || !target) return null;
+  const emails = await collectSubscribedEmails(kv);
+  for (const email of emails.slice(0, 250)) {
+    const sub = await kv.get(`sub_user:${email}`, { type: "json" });
+    if (sub && String(sub.telegramUserId || "").trim() === target) {
+      return { email, sub };
+    }
+  }
+  return null;
+}
+
+async function activateUserBotAlerts(kv, email, sub, chatIdStr, tgFromOpt) {
+  if (!kv || !email || !sub || !chatIdStr) return sub;
+  const username = tgFromOpt && tgFromOpt.username
+    ? `@${tgFromOpt.username}`
+    : (sub.telegramUsername || (tgFromOpt && tgFromOpt.first_name) || "");
+  sub.telegramUserId = sub.telegramUserId || (tgFromOpt && tgFromOpt.id ? String(tgFromOpt.id) : String(chatIdStr));
+  sub.telegramBotChatId = String(chatIdStr);
+  sub.telegramAlertsEnabled = true;
+  if (username) sub.telegramUsername = username;
+  await kv.put(`sub_user:${email}`, JSON.stringify(sub));
+  await upsertCloudUserDirectoryEntry(kv, {
+    email,
+    telegramUserId: sub.telegramUserId,
+    telegramUsername: sub.telegramUsername || "",
+    telegramAlertsEnabled: true
+  });
+  return sub;
+}
+
+async function dispatchStageExpiryReminder(kv, cfg, email, sub, stageCfg, adminDigest) {
+  const dmField = stageCfg.stage === "1d" ? "telegramDmNotice1dFor" : "telegramDmNotice7dFor";
+  const adminField = stageCfg.stage === "1d" ? "telegramAdminNotice1dFor" : "telegramAdminNotice7dFor";
+  let dmSent = false;
+  let adminQueued = false;
+  let modified = false;
+
+  if (sub.telegramBotChatId && sub[dmField] !== sub.expiryDate) {
+    const dmRes = await telegramJsonCall(cfg.botToken, "sendMessage", {
+      chat_id: sub.telegramBotChatId,
+      text: stageCfg.dmText,
+      reply_markup: {
+        inline_keyboard: [[{ text: "🔄 Renew Subscription Now", url: PORTAL_PRICING_URL }]]
+      }
+    });
+    if (dmRes && dmRes.ok) {
+      sub[dmField] = sub.expiryDate;
+      dmSent = true;
+      modified = true;
+      await appendTelegramLog(kv, {
+        type: stageCfg.stage === "1d" ? "expiry_1d_dm" : "expiry_7d_dm",
+        status: "ok",
+        summary: `${stageCfg.label} DM -> ${email}`,
+        detail: `Expires ${sub.expiryDate} (${stageCfg.daysLeft}d left)`
+      });
+    }
+  }
+
+  if (sub[adminField] !== sub.expiryDate) {
+    sub[adminField] = sub.expiryDate;
+    adminQueued = true;
+    modified = true;
+    adminDigest.push({
+      email,
+      plan: sub.plan || "Subscribed Plan",
+      expiryDate: sub.expiryDate,
+      daysLeft: stageCfg.daysLeft,
+      username: sub.telegramUsername || "",
+      dmDelivered: Boolean(sub[dmField] === sub.expiryDate)
+    });
+  }
+
+  if (modified) {
+    await kv.put(`sub_user:${email}`, JSON.stringify(sub));
+  }
+  return { dmSent, adminQueued };
+}
+
+async function cleanupExpiredTelegramSubscribers(env, kv) {
+  if (!kv) return { ok: false, reason: "KV_NOT_BOUND", removed: 0, reminders7d: 0, reminders1d: 0, dmSentCount: 0 };
+  const cfg = await resolveTelegramConfig(env, kv);
+  if (!cfg.botToken || !cfg.premiumChannelId) {
+    return { ok: false, reason: "TELEGRAM_NOT_CONFIGURED", removed: 0, reminders7d: 0, reminders1d: 0, dmSentCount: 0 };
+  }
+  const emailList = await collectSubscribedEmails(kv);
   const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
   const LIFETIME_OWNERS = new Set(["mehul26587@gmail.com"]);
 
   let checked = 0;
   let removedCount = 0;
+  let reminders7d = 0;
+  let reminders1d = 0;
+  let dmSentCount = 0;
   const removedEmails = [];
+  const reminderEmails = [];
+  const due7dDigest = [];
+  const due1dDigest = [];
 
-  for (const email of Array.from(emailSet).slice(0, 250)) {
+  for (const email of emailList.slice(0, 250)) {
     if (!email || LIFETIME_OWNERS.has(email)) continue;
     const sub = await kv.get(`sub_user:${email}`, { type: "json" });
     if (!sub || !sub.expiryDate) continue;
     if (String(sub.expiryDate).toLowerCase() === "lifetime") continue;
-    if (istToday <= sub.expiryDate) continue;
-    if (sub.telegramInviteStatus === "REMOVED" && !sub.telegramInviteLink) continue;
-    if (!sub.telegramInviteLink && !sub.telegramUserId) continue;
+    const daysLeft = calcIstDaysRemaining(sub.expiryDate, istToday);
+    if (daysLeft === null) continue;
 
-    checked += 1;
-    await revokeOrRemoveUserTelegram(kv, cfg, email, Boolean(sub.telegramUserId));
-    removedCount += 1;
-    removedEmails.push(email);
+    // Case 1: Expired -> remove from channel & revoke pending link
+    if (daysLeft < 0) {
+      if (cfg.autoRemoveOnExpiry !== false && !(sub.telegramInviteStatus === "REMOVED" && !sub.telegramInviteLink) && (sub.telegramInviteLink || sub.telegramUserId)) {
+        checked += 1;
+        await revokeOrRemoveUserTelegram(kv, cfg, email, Boolean(sub.telegramUserId));
+        removedCount += 1;
+        removedEmails.push(email);
+      }
+      if (sub.telegramBotChatId && sub.telegramRemovedNotifiedExpiry !== sub.expiryDate) {
+        const freshSub = (await kv.get(`sub_user:${email}`, { type: "json" })) || sub;
+        const rmRes = await telegramJsonCall(cfg.botToken, "sendMessage", {
+          chat_id: sub.telegramBotChatId,
+          text: `⚠️ તમારો ${sub.plan || "Premium"} પ્લાન (${sub.expiryDate}) પૂરો થવાથી LiveIPO Premium Telegram ચેનલની ઍક્સેસ બંધ થઈ ગઈ છે.\n\nફરી જોઈન થવા પોર્ટલ પરથી પ્લાન રિન્યુ કરો:`,
+          reply_markup: { inline_keyboard: [[{ text: "🔄 Renew Plan Now", url: PORTAL_PRICING_URL }]] }
+        });
+        if (rmRes && rmRes.ok) {
+          dmSentCount += 1;
+          freshSub.telegramRemovedNotifiedExpiry = sub.expiryDate;
+          await kv.put(`sub_user:${email}`, JSON.stringify(freshSub));
+        }
+      }
+      continue;
+    }
+
+    // Case 2: Active & Pre-Expiry Reminder Window (D-7 and D-1/D-0)
+    if (!sub.subscriptionVerified || cfg.autoNotifyExpiryReminders === false) continue;
+
+    if (daysLeft <= 1) {
+      checked += 1;
+      const urgencyLine = daysLeft === 0
+        ? `🚨 આજે છેલ્લો દિવસ! તમારો ${sub.plan || "Premium"} પ્લાન આજે (${sub.expiryDate}) સમાપ્ત થાય છે.`
+        : `⏰ અંતિમ રિમાઇન્ડર! તમારો ${sub.plan || "Premium"} પ્લાન આવતીકાલે (${sub.expiryDate}) સમાપ્ત થશે.`;
+      const dmText = `${urgencyLine}\n\nલાઇવ ટ્રેડ અલર્ટ અને Premium Telegram ચેનલ ચાલુ રાખવા સમયસર રિન્યુ કરો:`;
+      const out = await dispatchStageExpiryReminder(kv, cfg, email, sub, { stage: "1d", label: "1d Expiry Alert", daysLeft, dmText }, due1dDigest);
+      if (out.dmSent) dmSentCount += 1;
+      if (out.dmSent || out.adminQueued) {
+        reminders1d += 1;
+        reminderEmails.push(email);
+      }
+    } else if (daysLeft >= 2 && daysLeft <= 7) {
+      checked += 1;
+      const dmText = `⏳ સબ્સ્ક્રિપ્શન રિમાઇન્ડર (${daysLeft} દિવસ બાકી)\n\nતમારો ${sub.plan || "Premium"} પ્લાન ${sub.expiryDate} ના રોજ પૂરો થવાનો છે.\nલાઇવ ઓપ્શન સેલિંગ ટ્રેડ્સ અને Premium Telegram ચેનલ ચાલુ રાખવા માટે અગાઉથી રિન્યુ કરો:`;
+      const out = await dispatchStageExpiryReminder(kv, cfg, email, sub, { stage: "7d", label: "7d Pre-Expiry Alert", daysLeft, dmText }, due7dDigest);
+      if (out.dmSent) dmSentCount += 1;
+      if (out.dmSent || out.adminQueued) {
+        reminders7d += 1;
+        reminderEmails.push(email);
+      }
+    }
   }
-  return { ok: true, checked, removed: removedCount, emails: removedEmails };
+
+  let adminNotified = false;
+  if (cfg.adminChatId && (due7dDigest.length > 0 || due1dDigest.length > 0 || removedEmails.length > 0)) {
+    const lines = ["🔔 LiveIPO Subscription Lifecycle Digest"];
+    if (due1dDigest.length > 0) {
+      lines.push(`\n🚨 Expiring Today / Tomorrow (${due1dDigest.length}):`);
+      due1dDigest.forEach(u => lines.push(`• ${u.email} (${u.plan}) — ${u.expiryDate} [${u.daysLeft}d] • ${u.dmDelivered ? "User DM ✓" : "Portal Banner Only"}`));
+    }
+    if (due7dDigest.length > 0) {
+      lines.push(`\n⏳ Expiring Within 7 Days (${due7dDigest.length}):`);
+      due7dDigest.forEach(u => lines.push(`• ${u.email} (${u.plan}) — ${u.expiryDate} [${u.daysLeft}d] • ${u.dmDelivered ? "User DM ✓" : "Portal Banner Only"}`));
+    }
+    if (removedEmails.length > 0) {
+      lines.push(`\n🚫 Expired & Removed (${removedEmails.length}): ${removedEmails.join(", ")}`);
+    }
+    const adminRes = await telegramJsonCall(cfg.botToken, "sendMessage", {
+      chat_id: cfg.adminChatId,
+      text: sanitizeTelegramCaption(lines.join("\n"), 4000)
+    });
+    adminNotified = Boolean(adminRes && adminRes.ok);
+    if (!adminNotified) {
+      await appendTelegramLog(kv, {
+        type: "admin_alert",
+        status: "warn",
+        summary: `Admin DM blocked (${cfg.adminChatId})`,
+        detail: (adminRes && adminRes.description) || "Open Bot and tap /start once to enable Admin DMs."
+      });
+    } else {
+      await appendTelegramLog(kv, {
+        type: "admin_alert",
+        status: "ok",
+        summary: `Admin Digest Sent (${due7dDigest.length} 7d, ${due1dDigest.length} 1d, ${removedEmails.length} removed)`,
+        detail: `User DMs delivered: ${dmSentCount}`
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    checked,
+    removed: removedCount,
+    emails: removedEmails,
+    reminders7d,
+    reminders1d,
+    reminderEmails,
+    dmSentCount,
+    adminNotified
+  };
 }
 
 async function handleTelegramWebhookUpdate(request, env, kv) {
@@ -501,6 +710,7 @@ async function handleTelegramWebhookUpdate(request, env, kv) {
   if (req && req.chat && req.from) {
     const chatIdStr = String(req.chat.id || "");
     const userId = Number(req.from.id);
+    const introChatId = req.user_chat_id ? Number(req.user_chat_id) : userId;
     const username = req.from.username ? `@${req.from.username}` : (req.from.first_name || String(userId));
     const inviteUrl = String((req.invite_link && req.invite_link.invite_link) || "");
 
@@ -526,6 +736,20 @@ async function handleTelegramWebhookUpdate(request, env, kv) {
     }
 
     if (shouldApprove) {
+      // Send 1 introductory DM using user_chat_id BEFORE approving join request (Telegram Bot API window)
+      if (introChatId) {
+        await telegramJsonCall(cfg.botToken, "sendMessage", {
+          chat_id: introChatId,
+          text: `👋 સ્વાગત છે ${sub.plan || "LiveIPO Premium"} માં!\n\n✅ તમારું સબ્સ્ક્રિપ્શન વેરિફાય થઈ ગયું છે (Valid Till: ${sub.expiryDate}).\n\n🔔 પ્લાન પૂરો થવાના 7 દિવસ અને 1 દિવસ પહેલાં તમને આ જ ચેટમાં ઓટોમેટિક Renewal રિમાઇન્ડર મળે તે માટે નીચેનું બટન દબાવો:`,
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: "🔔 Activate Expiry Alerts (1-Click)", callback_data: "activate_alerts" }],
+              [{ text: "🌐 Open LiveIPO Portal", url: PORTAL_HOME_URL }]
+            ]
+          }
+        });
+      }
+
       const appRes = await telegramJsonCall(cfg.botToken, "approveChatJoinRequest", {
         chat_id: chatIdStr,
         user_id: userId
@@ -581,14 +805,103 @@ async function handleTelegramWebhookUpdate(request, env, kv) {
     return jsonResponse({ ok: true, handled: "chat_join_request", approved: shouldApprove });
   }
 
-  // Helpful /start reply if user opens the Bot directly
-  const msg = update && update.message;
-  if (msg && msg.chat && msg.chat.type === "private" && typeof msg.text === "string" && msg.text.trim().startsWith("/start")) {
-    await telegramJsonCall(cfg.botToken, "sendMessage", {
-      chat_id: msg.chat.id,
-      text: "👋 Welcome to LiveIPO Option Selling Bot!\n\nTo access our Premium Telegram Channel, log in to your subscribed account on https://mehul26587.github.io/option-selling/ -> My Subscription and click 'Join Premium Telegram Channel'."
+  // Handle inline button callback ("activate_alerts") -> unlocks ongoing Bot DM chat permanently
+  const cq = update && update.callback_query;
+  if (cq && cq.from && cq.data === "activate_alerts") {
+    await telegramJsonCall(cfg.botToken, "answerCallbackQuery", {
+      callback_query_id: cq.id,
+      text: "✅ 7-Day & 1-Day Expiry Alerts ચાલુ થઈ ગયા છે!"
     });
-    return jsonResponse({ ok: true, handled: "start_command" });
+    const found = await findSubRecordByTelegramUser(kv, String(cq.from.id));
+    const chatIdStr = String((cq.message && cq.message.chat && cq.message.chat.id) || cq.from.id);
+    if (found && found.sub) {
+      await activateUserBotAlerts(kv, found.email, found.sub, chatIdStr, cq.from);
+      await appendTelegramLog(kv, {
+        type: "alerts_enabled",
+        status: "ok",
+        summary: `Bot Alerts ON: ${found.email}`,
+        detail: `Via 1-Click Welcome Button (${found.sub.telegramUsername || cq.from.id})`
+      });
+    }
+    await telegramJsonCall(cfg.botToken, "sendMessage", {
+      chat_id: chatIdStr,
+      text: "✅ આભાર! તમારા Personal Expiry Alerts ચાલુ થઈ ગયા છે.\n\nતમારો પ્લાન પૂરો થવાના 7 દિવસ પહેલાં અને 1 દિવસ પહેલાં તમને આ જ ચેટમાં ઓટોમેટિક રિમાઇન્ડર મળી જશે."
+    });
+    return jsonResponse({ ok: true, handled: "callback_activate_alerts" });
+  }
+
+  // Handle private Bot /start (<token>) or reply to intro welcome DM
+  const msg = update && update.message;
+  if (msg && msg.chat && msg.chat.type === "private" && msg.from) {
+    const rawText = typeof msg.text === "string" ? msg.text.trim() : "";
+    const chatIdStr = String(msg.chat.id);
+    const tgUserIdStr = String(msg.from.id);
+
+    if (rawText.startsWith("/start")) {
+      const arg = rawText.split(/\s+/)[1] || "";
+      const tokenEmail = decodeStartEmailParam(arg);
+      let linked = null;
+      if (tokenEmail) {
+        const subRec = await kv.get(`sub_user:${tokenEmail}`, { type: "json" });
+        if (subRec) linked = { email: tokenEmail, sub: subRec };
+      }
+      if (!linked) {
+        linked = await findSubRecordByTelegramUser(kv, tgUserIdStr);
+      }
+
+      if (cfg.adminChatId && chatIdStr === String(cfg.adminChatId)) {
+        await telegramJsonCall(cfg.botToken, "sendMessage", {
+          chat_id: chatIdStr,
+          text: "✅ Admin Expiry Digest Alerts એક્ટિવ છે!\n\nજ્યારે કોઈપણ સબસ્ક્રાઇબરનો પ્લાન પૂરો થવામાં 7 દિવસ કે 1 દિવસ બાકી હશે અથવા એક્સપાયર થશે, ત્યારે તમને અહીં ઓટોમેટિક અલર્ટ મળી જશે."
+        });
+        if (!linked) return jsonResponse({ ok: true, handled: "start_admin" });
+      }
+
+      if (linked && linked.sub) {
+        const updated = await activateUserBotAlerts(kv, linked.email, linked.sub, chatIdStr, msg.from);
+        const istToday = new Date(Date.now() + 5.5 * 3600000).toISOString().split("T")[0];
+        const daysLeft = calcIstDaysRemaining(updated.expiryDate, istToday);
+        const buttons = [];
+        if (updated.telegramInviteStatus === "PENDING_JOIN" && updated.telegramInviteLink) {
+          buttons.push([{ text: "📲 Join Premium Telegram Channel", url: updated.telegramInviteLink }]);
+        }
+        buttons.push([{ text: "🌐 Open LiveIPO Portal", url: PORTAL_HOME_URL }]);
+        const statusMsg = daysLeft === null
+          ? `Plan: ${updated.plan || "Active"}`
+          : (daysLeft < 0
+            ? `⚠️ પ્લાન (${updated.expiryDate}) એક્સપાયર થઈ ગયો છે.`
+            : `✅ Active Plan: ${updated.plan}\n📅 Valid Till: ${updated.expiryDate} (${daysLeft} દિવસ બાકી)`);
+        await telegramJsonCall(cfg.botToken, "sendMessage", {
+          chat_id: chatIdStr,
+          text: `👋 સ્વાગત છે LiveIPO Bot પર (${linked.email})!\n\n${statusMsg}\n\n🔔 તમારા 7-દિવસ અને 1-દિવસ પહેલાંના Personal Expiry Alerts અહીં ચાલુ થઈ ગયા છે.`,
+          reply_markup: { inline_keyboard: buttons }
+        });
+        await appendTelegramLog(kv, {
+          type: "alerts_enabled",
+          status: "ok",
+          summary: `Bot Started: ${linked.email}`,
+          detail: `Expiry Alerts ON (chat ${chatIdStr})`
+        });
+        return jsonResponse({ ok: true, handled: "start_subscriber" });
+      }
+
+      await telegramJsonCall(cfg.botToken, "sendMessage", {
+        chat_id: chatIdStr,
+        text: `👋 Welcome to LiveIPO Option Selling Bot!\n\nTo access our Premium Telegram Channel or activate 7-day expiry alerts, log in on ${PORTAL_HOME_URL} -> My Subscription.`
+      });
+      return jsonResponse({ ok: true, handled: "start_command" });
+    }
+
+    // Any plain reply from a joined subscriber also unlocks Personal Bot DM alerts
+    const matchedSub = await findSubRecordByTelegramUser(kv, tgUserIdStr);
+    if (matchedSub && matchedSub.sub && !matchedSub.sub.telegramBotChatId) {
+      await activateUserBotAlerts(kv, matchedSub.email, matchedSub.sub, chatIdStr, msg.from);
+      await telegramJsonCall(cfg.botToken, "sendMessage", {
+        chat_id: chatIdStr,
+        text: "🔔 આભાર! તમારા 7-દિવસ અને 1-દિવસના Personal Expiry Alerts અહીં ચાલુ થઈ ગયા છે."
+      });
+      return jsonResponse({ ok: true, handled: "reply_activate_alerts" });
+    }
   }
 
   return jsonResponse({ ok: true });
@@ -1343,7 +1656,8 @@ export default {
           telegramInviteStatus: sub.telegramInviteStatus || "NOT_ISSUED",
           telegramUsername: sub.telegramUsername || "",
           telegramJoinedAt: sub.telegramJoinedAt || "",
-          telegramBotUsername: tgCfg.botUsername || ""
+          telegramBotUsername: tgCfg.botUsername || "",
+          telegramAlertsEnabled: Boolean(sub.telegramBotChatId || sub.telegramAlertsEnabled)
         }
       }, 200, NO_STORE_HEADERS);
     }
@@ -1618,6 +1932,7 @@ export default {
           telegramUserId: (subInfo && subInfo.telegramUserId) || dirInfo.telegramUserId || "",
           telegramUsername: (subInfo && subInfo.telegramUsername) || dirInfo.telegramUsername || "",
           telegramJoinedAt: (subInfo && subInfo.telegramJoinedAt) || dirInfo.telegramJoinedAt || "",
+          telegramAlertsEnabled: Boolean((subInfo && (subInfo.telegramBotChatId || subInfo.telegramAlertsEnabled)) || dirInfo.telegramAlertsEnabled),
           updatedAt: dirInfo.updatedAt || ""
         });
       }
@@ -1799,10 +2114,12 @@ export default {
           botTokenSource: cfg.botTokenSource,
           premiumChannelId: cfg.premiumChannelId,
           publicChannelId: cfg.publicChannelId,
+          adminChatId: cfg.adminChatId,
           autoNotifyTrades: cfg.autoNotifyTrades,
           autoNotifyPublicTeaser: cfg.autoNotifyPublicTeaser,
           autoInviteOnApprove: cfg.autoInviteOnApprove,
           autoRemoveOnExpiry: cfg.autoRemoveOnExpiry,
+          autoNotifyExpiryReminders: cfg.autoNotifyExpiryReminders,
           cardMode: cfg.cardMode,
           botUsername: cfg.botUsername,
           premiumTitle: cfg.premiumTitle,
@@ -1831,6 +2148,7 @@ export default {
       const botToken = String(body.botToken || "").trim() || prev.botToken;
       const premiumChannelId = String(body.premiumChannelId !== undefined ? body.premiumChannelId : prev.premiumChannelId).trim();
       const publicChannelId = String(body.publicChannelId !== undefined ? body.publicChannelId : prev.publicChannelId).trim();
+      const adminChatId = String(body.adminChatId !== undefined ? body.adminChatId : prev.adminChatId).trim();
       if (!botToken) {
         return jsonResponse({ status: "error", error: "Telegram Bot Token is required." }, 400);
       }
@@ -1872,7 +2190,7 @@ export default {
       const webhookUrl = `${url.origin}/telegram/webhook`;
       const whRes = await telegramJsonCall(botToken, "setWebhook", {
         url: webhookUrl,
-        allowed_updates: ["chat_join_request", "chat_member", "message"],
+        allowed_updates: ["chat_join_request", "chat_member", "message", "callback_query"],
         secret_token: webhookSecret
       });
 
@@ -1880,6 +2198,7 @@ export default {
         botToken,
         premiumChannelId,
         publicChannelId,
+        adminChatId,
         webhookSecret,
         webhookUrl,
         webhookSet: Boolean(whRes && whRes.ok),
@@ -1887,6 +2206,7 @@ export default {
         autoNotifyPublicTeaser: body.autoNotifyPublicTeaser !== undefined ? Boolean(body.autoNotifyPublicTeaser) : prev.autoNotifyPublicTeaser,
         autoInviteOnApprove: body.autoInviteOnApprove !== undefined ? Boolean(body.autoInviteOnApprove) : prev.autoInviteOnApprove,
         autoRemoveOnExpiry: body.autoRemoveOnExpiry !== undefined ? Boolean(body.autoRemoveOnExpiry) : prev.autoRemoveOnExpiry,
+        autoNotifyExpiryReminders: body.autoNotifyExpiryReminders !== undefined ? Boolean(body.autoNotifyExpiryReminders) : prev.autoNotifyExpiryReminders,
         cardMode: body.cardMode === "compact" ? "compact" : "full",
         botUsername: me.result.username ? `@${me.result.username}` : "",
         premiumTitle: chatRes.result.title || premiumChannelId,
@@ -2048,7 +2368,15 @@ export default {
     if (!kv) return;
     ctx.waitUntil((async () => {
       const res = await cleanupExpiredTelegramSubscribers(env, kv);
-      console.log(JSON.stringify({ event: "cron_telegram_cleanup", ok: Boolean(res && res.ok), checked: (res && res.checked) || 0, removed: (res && res.removed) || 0 }));
+      console.log(JSON.stringify({
+        event: "cron_telegram_cleanup",
+        ok: Boolean(res && res.ok),
+        checked: (res && res.checked) || 0,
+        removed: (res && res.removed) || 0,
+        reminders7d: (res && res.reminders7d) || 0,
+        reminders1d: (res && res.reminders1d) || 0,
+        dmSentCount: (res && res.dmSentCount) || 0
+      }));
       return res;
     })());
   }

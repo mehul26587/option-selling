@@ -258,13 +258,16 @@ function renderUsersTable(users) {
 
     const tgStatus = String(u.telegramInviteStatus || "").toUpperCase();
     const tgLink = String(u.telegramInviteLink || "").trim();
-    const tgUserBadge = tgStatus === "JOINED"
+    const tgAlertsBadge = u.telegramAlertsEnabled
+      ? ` <span class="admin-tg-user-chip alerts" title="7d &amp; 1d Bot DM Expiry Alerts Active">🔔 Alerts ON</span>`
+      : "";
+    const tgUserBadge = (tgStatus === "JOINED"
       ? `<span class="admin-tg-user-chip joined" title="${escapeHtmlAttr(u.telegramUsername || u.telegramUserId || "")}">✈️ TG Joined ${u.telegramUsername ? escapeHtmlAttr(u.telegramUsername) : ""}</span>`
       : (tgLink && tgStatus === "PENDING_JOIN"
           ? `<span class="admin-tg-user-chip pending" title="1-Time Revocable Link Ready">🔗 TG Link Ready</span>`
           : ((tgStatus === "REVOKED" || tgStatus === "REMOVED")
               ? `<span class="admin-tg-user-chip revoked">🚫 TG ${tgStatus === "REMOVED" ? "Removed" : "Revoked"}</span>`
-              : ""));
+              : ""))) + tgAlertsBadge;
     const tgActionsHtml = isLifetime ? "" : `
       <div class="admin-tg-mini-actions">
         ${(hasSub && !isExpired) ? `
@@ -4827,20 +4830,24 @@ async function loadTelegramAdminConfig(checkLivePermissions) {
     const tokEl = document.getElementById("tgBotTokenInput");
     const premEl = document.getElementById("tgPremiumChannelInput");
     const pubEl = document.getElementById("tgPublicChannelInput");
+    const admEl = document.getElementById("tgAdminChatIdInput");
     const modeEl = document.getElementById("tgCardModeSelect");
     const cNotify = document.getElementById("tgAutoNotifyTrades");
     const cPub = document.getElementById("tgAutoNotifyPublic");
     const cInv = document.getElementById("tgAutoInviteApprove");
     const cRem = document.getElementById("tgAutoRemoveExpiry");
+    const cExpAlerts = document.getElementById("tgAutoExpiryReminders");
 
     if (tokEl) tokEl.placeholder = data.config.hasBotToken ? `Saved (${data.config.botTokenMasked}) — leave blank to keep` : "Paste Bot Token from @BotFather";
     if (premEl && !premEl.value) premEl.value = data.config.premiumChannelId || "";
     if (pubEl && !pubEl.value) pubEl.value = data.config.publicChannelId || "";
+    if (admEl && !admEl.value) admEl.value = data.config.adminChatId || "";
     if (modeEl) modeEl.value = data.config.cardMode || "full";
     if (cNotify) cNotify.checked = data.config.autoNotifyTrades !== false;
     if (cPub) cPub.checked = Boolean(data.config.autoNotifyPublicTeaser);
     if (cInv) cInv.checked = data.config.autoInviteOnApprove !== false;
     if (cRem) cRem.checked = data.config.autoRemoveOnExpiry !== false;
+    if (cExpAlerts) cExpAlerts.checked = data.config.autoNotifyExpiryReminders !== false;
 
     updateTelegramStatusUi(data.config, data.permissions);
     renderTelegramLogsTable(data.logs || []);
@@ -4860,11 +4867,13 @@ async function saveAndTestTelegramConfig() {
   const botToken = (document.getElementById("tgBotTokenInput")?.value || "").trim();
   const premiumChannelId = (document.getElementById("tgPremiumChannelInput")?.value || "").trim();
   const publicChannelId = (document.getElementById("tgPublicChannelInput")?.value || "").trim();
+  const adminChatId = (document.getElementById("tgAdminChatIdInput")?.value || "").trim();
   const cardMode = document.getElementById("tgCardModeSelect")?.value === "compact" ? "compact" : "full";
   const autoNotifyTrades = Boolean(document.getElementById("tgAutoNotifyTrades")?.checked);
   const autoNotifyPublicTeaser = Boolean(document.getElementById("tgAutoNotifyPublic")?.checked);
   const autoInviteOnApprove = Boolean(document.getElementById("tgAutoInviteApprove")?.checked);
   const autoRemoveOnExpiry = Boolean(document.getElementById("tgAutoRemoveExpiry")?.checked);
+  const autoNotifyExpiryReminders = document.getElementById("tgAutoExpiryReminders") ? Boolean(document.getElementById("tgAutoExpiryReminders").checked) : true;
 
   if (!premiumChannelId) {
     alert("⚠️ Premium Telegram Channel ID (દા.ત. -1001234567890) દાખલ કરો.");
@@ -4879,11 +4888,13 @@ async function saveAndTestTelegramConfig() {
         botToken,
         premiumChannelId,
         publicChannelId,
+        adminChatId,
         cardMode,
         autoNotifyTrades,
         autoNotifyPublicTeaser,
         autoInviteOnApprove,
-        autoRemoveOnExpiry
+        autoRemoveOnExpiry,
+        autoNotifyExpiryReminders
       })
     });
     const json = await res.json().catch(() => ({}));
@@ -5216,7 +5227,14 @@ async function cleanupExpiredTelegramMembers() {
     }
     await pullCloudUsersAndTradesIntoAdmin(true);
     await loadTelegramAdminConfig(false);
-    alert(`✓ Telegram Expired Member Check પૂર્ણ થયું!\nદૂર/રિવોક કરેલા યુઝર્સ: ${json.removed || 0}`);
+    alert(
+      `✓ Telegram Subscription Lifecycle Check પૂર્ણ થયું!\n\n` +
+      `• 7-Day Pre-Expiry Reminders: ${json.reminders7d || 0}\n` +
+      `• 1-Day Final Reminders: ${json.reminders1d || 0}\n` +
+      `• Personal Bot DMs Delivered: ${json.dmSentCount || 0}\n` +
+      `• Admin Telegram Digest: ${json.adminNotified ? "Sent ✓" : "Not Sent / No Alerts"}\n` +
+      `• Expired Members Removed/Revoked: ${json.removed || 0}`
+    );
   } catch (err) {
     alert(`❌ Error: ${err.message}`);
   }

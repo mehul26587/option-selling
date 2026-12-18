@@ -1497,6 +1497,12 @@ body.admin-body .trade-history-table td.pnl-loss,
   border: 1px solid #fca5a5;
 }
 
+.admin-tg-user-chip.alerts {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
 .admin-tg-mini-actions {
   display: flex;
   gap: 4px;

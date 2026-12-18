@@ -13,8 +13,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261215-4">
-  <link rel="stylesheet" href="style.css?v=20261215-4">
+  <link rel="stylesheet" href="admin.css?v=20261218-1">
+  <link rel="stylesheet" href="style.css?v=20261218-1">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -723,6 +723,10 @@
             <input type="text" id="tgPublicChannelInput" placeholder="Optional: -100... or @channel" style="background: #ffffff; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px;">
           </div>
           <div class="admin-form-group">
+            <label style="font-size: 11px; font-weight: 700; color: #0369a1;">ADMIN PERSONAL TELEGRAM ID (Expiry Alerts)</label>
+            <input type="text" id="tgAdminChatIdInput" placeholder="e.g. 8282272936 (@userinfobot ID)" style="background: #ffffff; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px;">
+          </div>
+          <div class="admin-form-group">
             <label style="font-size: 11px; font-weight: 700; color: #0369a1;">AUTO-ALERT SCREENSHOT CARD STYLE</label>
             <select id="tgCardModeSelect" style="background: #ffffff; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px;">
               <option value="full">📊 Full Sensibull Analytics Card (1400×860 PNG)</option>
@@ -748,6 +752,10 @@
             <input type="checkbox" id="tgAutoRemoveExpiry" checked>
             <span>🚫 પ્લાન Expire થતાં યુઝરને ચેનલમાંથી દૂર કરવા સક્ષમ રાખો</span>
           </label>
+          <label class="tg-toggle-chip">
+            <input type="checkbox" id="tgAutoExpiryReminders" checked>
+            <span>🔔 પ્લાન પૂરો થવાના 7 દિવસ અને 1 દિવસ પહેલાં ઓટો Expiry રિમાઇન્ડર (User DM + Admin Alert) મોકલો</span>
+          </label>
         </div>
 
         <div id="tgPermissionsSummary" style="margin: 0 18px 12px; padding: 10px 14px; border-radius: 8px; background: #ffffff; border: 1px solid #bae6fd; font-size: 12px; color: #334155; line-height: 1.5;">
@@ -757,7 +765,7 @@
         <div style="padding: 4px 18px 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
             <button type="button" class="btn-export" onclick="loadTelegramAdminConfig(true)">🔄 Refresh Bot &amp; Permissions</button>
-            <button type="button" class="btn-export" style="border-color: #fca5a5; color: #b91c1c;" onclick="cleanupExpiredTelegramMembers()">🧹 Remove Expired Members Now</button>
+            <button type="button" class="btn-export" style="border-color: #fca5a5; color: #b91c1c;" onclick="cleanupExpiredTelegramMembers()">🧹 Check Expiry, Send Reminders &amp; Remove Expired</button>
           </div>
           <button type="button" class="admin-btn-primary" style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); font-weight: 700; padding: 9px 18px;" onclick="saveAndTestTelegramConfig()">
             🤖 Save Bot, Verify Admin &amp; Connect Webhook
@@ -1601,8 +1609,8 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261215-4"></script>
-  <script src="script.js?v=20261215-4"></script>
-  <script src="admin.js?v=20261215-4"></script>
+  <script src="option-chain-engine.js?v=20261218-1"></script>
+  <script src="script.js?v=20261218-1"></script>
+  <script src="admin.js?v=20261218-1"></script>
 </body>
 </html>
