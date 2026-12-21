@@ -4406,7 +4406,7 @@ function renderFullSensibullAnalyticsPng(trade, opts) {
   ctx.fillText("Payoff Graph & Live Open Interest", rightX + 16, graphCardY + 22);
 
   const legItems = [
-    { label: "On Expiry", color: "#16a34a" },
+    { label: "On Expiry", color: "#16a34a", color2: "#dc2626" },
     { label: "On Target Date", color: "#2563eb" },
     { label: "Call OI", color: "#ef4444" },
     { label: "Put OI", color: "#10b981" }
@@ -4419,8 +4419,15 @@ function renderFullSensibullAnalyticsPng(trade, opts) {
     ctx.textAlign = "right";
     ctx.fillStyle = "#475569";
     ctx.fillText(it.label, lgX, graphCardY + 22);
-    ctx.fillStyle = it.color;
-    ctx.fillRect(lgX - tw - 16, graphCardY + 17, 10, 10);
+    if (it.color2) {
+      ctx.fillStyle = it.color;
+      ctx.fillRect(lgX - tw - 16, graphCardY + 17, 5, 10);
+      ctx.fillStyle = it.color2;
+      ctx.fillRect(lgX - tw - 11, graphCardY + 17, 5, 10);
+    } else {
+      ctx.fillStyle = it.color;
+      ctx.fillRect(lgX - tw - 16, graphCardY + 17, 10, 10);
+    }
     lgX -= (tw + 32);
   }
 

@@ -1969,17 +1969,51 @@
     ctx.fill();
     ctx.restore();
 
-    // On Expiry Line (Green)
-    ctx.beginPath();
-    analysis.curvePoints.forEach((p, idx) => {
-      const px = toPxX(p.x);
-      const py = toPxY(p.expiryPnl);
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
-    ctx.strokeStyle = "#16a34a";
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
+    // On Expiry Line: Green above/at zero (profit), Red below zero (loss / beyond breakeven)
+    const greenSegs = [];
+    const redSegs = [];
+    for (let i = 0; i < analysis.curvePoints.length - 1; i++) {
+      const p0 = analysis.curvePoints[i];
+      const p1 = analysis.curvePoints[i + 1];
+      const xA = toPxX(p0.x);
+      const yA = toPxY(p0.expiryPnl);
+      const xB = toPxX(p1.x);
+      const yB = toPxY(p1.expiryPnl);
+      const aLoss = p0.expiryPnl < 0;
+      const bLoss = p1.expiryPnl < 0;
+      if (!aLoss && !bLoss) {
+        greenSegs.push([xA, yA, xB, yB]);
+      } else if (aLoss && bLoss) {
+        redSegs.push([xA, yA, xB, yB]);
+      } else {
+        const denom = p0.expiryPnl - p1.expiryPnl;
+        const t = denom === 0 ? 0.5 : (p0.expiryPnl / denom);
+        const cx = xA + (xB - xA) * t;
+        const cy = zeroY;
+        if (aLoss) {
+          redSegs.push([xA, yA, cx, cy]);
+          greenSegs.push([cx, cy, xB, yB]);
+        } else {
+          greenSegs.push([xA, yA, cx, cy]);
+          redSegs.push([cx, cy, xB, yB]);
+        }
+      }
+    }
+    const drawExpirySegments = (segs, color) => {
+      if (segs.length === 0) return;
+      ctx.beginPath();
+      segs.forEach(([sx, sy, ex, ey]) => {
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(ex, ey);
+      });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.4;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.stroke();
+    };
+    drawExpirySegments(greenSegs, "#16a34a");
+    drawExpirySegments(redSegs, "#dc2626");
 
     // On Target Date Curve (Blue)
     ctx.beginPath();
