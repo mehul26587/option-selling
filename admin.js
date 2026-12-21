@@ -1881,6 +1881,9 @@ function switchAdminTab(tabKey) {
   } else if (tabKey === "telegram") {
     if (typeof populateTelegramBroadcastTradeSelect === "function") populateTelegramBroadcastTradeSelect();
     if (typeof loadTelegramAdminConfig === "function") loadTelegramAdminConfig(false);
+  } else if (tabKey === "legal") {
+    if (typeof initAdminLegalEditor === "function") initAdminLegalEditor();
+    if (typeof loadLegalPagesAdminConfig === "function") loadLegalPagesAdminConfig();
   }
   if (typeof forcePullAllAdminCloudData === "function") {
     forcePullAllAdminCloudData(false);
@@ -5259,4 +5262,206 @@ if (typeof window !== "undefined") {
   window.issueTelegramInviteFromAdmin = issueTelegramInviteFromAdmin;
   window.revokeTelegramAccessFromAdmin = revokeTelegramAccessFromAdmin;
   window.cleanupExpiredTelegramMembers = cleanupExpiredTelegramMembers;
+}
+
+// ==========================================
+// 13. LEGAL PAGES CMS EDITOR (Terms, Privacy Policy, Disclaimer)
+// ==========================================
+let _activeLegalPageKey = "terms";
+let _adminLegalDraft = null;
+let _adminLegalLoadedOnce = false;
+
+function getSafeLegalApi() {
+  return (typeof window !== "undefined" && window.LiveIPOLegal) ? window.LiveIPOLegal : null;
+}
+
+function ensureAdminLegalDraft() {
+  const api = getSafeLegalApi();
+  if (_adminLegalDraft) return _adminLegalDraft;
+  let cached = null;
+  try {
+    const raw = localStorage.getItem((api && api.STORAGE_KEY) || "liveipo_legal_pages_config");
+    if (raw) cached = JSON.parse(raw);
+  } catch (_) {}
+  if (api && typeof api.normalizeLegalPages === "function") {
+    _adminLegalDraft = api.normalizeLegalPages(cached || api.DEFAULT_LEGAL_PAGES);
+  } else {
+    _adminLegalDraft = cached || { terms: {}, privacy: {}, disclaimer: {} };
+  }
+  return _adminLegalDraft;
+}
+
+function setAdminLegalBanner(msg, isError) {
+  const el = document.getElementById("adminLegalStatusBanner");
+  if (!el) return;
+  if (!msg) {
+    el.style.display = "none";
+    return;
+  }
+  el.style.display = "block";
+  el.style.background = isError ? "#fef2f2" : "#ecfdf5";
+  el.style.border = `1px solid ${isError ? "#fca5a5" : "#6ee7b7"}`;
+  el.style.color = isError ? "#b91c1c" : "#065f46";
+  el.textContent = msg;
+}
+
+function captureActiveLegalFormIntoDraft() {
+  const draft = ensureAdminLegalDraft();
+  const titleEl = document.getElementById("legalPageTitleInput");
+  const subEl = document.getElementById("legalPageSubtitleInput");
+  const dateEl = document.getElementById("legalPageDateInput");
+  const emailEl = document.getElementById("legalPageContactInput");
+  const bodyEl = document.getElementById("legalPageContentInput");
+  if (!titleEl || !bodyEl) return;
+  draft[_activeLegalPageKey] = {
+    title: titleEl.value,
+    subtitle: subEl ? subEl.value : "",
+    effectiveDate: dateEl ? dateEl.value : "",
+    contactEmail: emailEl ? emailEl.value : "",
+    content: bodyEl.value
+  };
+}
+
+function refreshAdminLegalPreview() {
+  const api = getSafeLegalApi();
+  const preview = document.getElementById("legalPageLivePreview");
+  const bodyEl = document.getElementById("legalPageContentInput");
+  if (!preview || !bodyEl) return;
+  const raw = bodyEl.value || "";
+  if (api && typeof api.renderLegalContentHtml === "function") {
+    preview.innerHTML = api.renderLegalContentHtml(raw);
+  } else {
+    preview.textContent = raw;
+  }
+}
+
+function populateAdminLegalForm(key) {
+  const draft = ensureAdminLegalDraft();
+  const page = draft[key] || { title: "", subtitle: "", effectiveDate: "", contactEmail: "", content: "" };
+  const titleEl = document.getElementById("legalPageTitleInput");
+  const subEl = document.getElementById("legalPageSubtitleInput");
+  const dateEl = document.getElementById("legalPageDateInput");
+  const emailEl = document.getElementById("legalPageContactInput");
+  const bodyEl = document.getElementById("legalPageContentInput");
+  if (titleEl) titleEl.value = page.title || "";
+  if (subEl) subEl.value = page.subtitle || "";
+  if (dateEl) dateEl.value = page.effectiveDate || "";
+  if (emailEl) emailEl.value = page.contactEmail || "";
+  if (bodyEl) bodyEl.value = page.content || "";
+  ["terms", "privacy", "disclaimer"].forEach(k => {
+    const btn = document.getElementById(`legalTabBtn-${k}`);
+    if (btn) btn.classList.toggle("active", k === key);
+  });
+  refreshAdminLegalPreview();
+}
+
+function selectAdminLegalPage(key) {
+  const allowed = ["terms", "privacy", "disclaimer"];
+  if (!allowed.includes(key)) return;
+  if (_adminLegalLoadedOnce) captureActiveLegalFormIntoDraft();
+  _activeLegalPageKey = key;
+  populateAdminLegalForm(key);
+}
+
+function onAdminLegalFieldInput() {
+  captureActiveLegalFormIntoDraft();
+  refreshAdminLegalPreview();
+}
+
+function initAdminLegalEditor() {
+  ensureAdminLegalDraft();
+  _adminLegalLoadedOnce = true;
+  populateAdminLegalForm(_activeLegalPageKey);
+}
+
+async function loadLegalPagesAdminConfig() {
+  const api = getSafeLegalApi();
+  const { workerUrl } = getWorkerCredsForPayments();
+  if (!workerUrl) return null;
+  try {
+    const res = await fetch(`${workerUrl}/legal/get?_t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (json && json.status === "ok" && json.pages) {
+      _adminLegalDraft = api ? api.normalizeLegalPages(json.pages) : json.pages;
+      try {
+        localStorage.setItem((api && api.STORAGE_KEY) || "liveipo_legal_pages_config", JSON.stringify(_adminLegalDraft));
+        if (json.updatedAt) localStorage.setItem((api && api.STORAGE_TS_KEY) || "liveipo_legal_pages_updated_at", String(json.updatedAt));
+      } catch (_) {}
+      const badge = document.getElementById("adminLegalStatusBadge");
+      if (badge && json.updatedAt) {
+        badge.textContent = `☁️ Cloud Published (${new Date(json.updatedAt).toLocaleDateString("en-IN")})`;
+        badge.style.background = "#dcfce7";
+        badge.style.color = "#15803d";
+        badge.style.borderColor = "#86efac";
+      }
+      _adminLegalLoadedOnce = true;
+      populateAdminLegalForm(_activeLegalPageKey);
+      return _adminLegalDraft;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function resetCurrentLegalPageToDefault() {
+  const api = getSafeLegalApi();
+  if (!api || !api.DEFAULT_LEGAL_PAGES) return;
+  const def = api.DEFAULT_LEGAL_PAGES[_activeLegalPageKey];
+  if (!def) return;
+  if (!confirm(`શું તમે '${def.title}' માટે ડિફોલ્ટ ટેમ્પલેટ લોડ કરવા માંગો છો? (પબ્લિશ કરવા 'Save & Publish' દબાવજો.)`)) return;
+  const draft = ensureAdminLegalDraft();
+  draft[_activeLegalPageKey] = { ...def };
+  populateAdminLegalForm(_activeLegalPageKey);
+  setAdminLegalBanner(`ℹ️ '${def.title}' માટે ડિફોલ્ટ ટેમ્પલેટ લોડ થયું છે — લાઇવ કરવા 'Save & Publish All 3 Pages' દબાવો.`, false);
+}
+
+async function saveLegalPagesToCloud() {
+  captureActiveLegalFormIntoDraft();
+  const api = getSafeLegalApi();
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) {
+    notifyMissingAdminCloudKey();
+    setAdminLegalBanner("⚠️ પહેલા ઉપર Header માં Worker Admin Key (Connect Cloud Sync) કનેક્ટ કરો.", true);
+    return false;
+  }
+  const pagesToSave = api ? api.normalizeLegalPages(_adminLegalDraft) : _adminLegalDraft;
+  setAdminLegalBanner("⏳ Cloudflare Worker પર ત્રણેય Legal Pages સેવ થઈ રહ્યાં છે...", false);
+  try {
+    const res = await fetch(`${workerUrl}/legal/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": workerAdminKey },
+      body: JSON.stringify({ pages: pagesToSave })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.status !== "ok") {
+      setAdminLegalBanner(`❌ Save Error: ${json.error || `HTTP ${res.status}`}`, true);
+      return false;
+    }
+    _adminLegalDraft = api ? api.normalizeLegalPages(json.pages || pagesToSave) : (json.pages || pagesToSave);
+    try {
+      localStorage.setItem((api && api.STORAGE_KEY) || "liveipo_legal_pages_config", JSON.stringify(_adminLegalDraft));
+      localStorage.setItem((api && api.STORAGE_TS_KEY) || "liveipo_legal_pages_updated_at", String(json.updatedAt || Date.now()));
+    } catch (_) {}
+    const badge = document.getElementById("adminLegalStatusBadge");
+    if (badge) {
+      badge.textContent = `☁️ Cloud Published (${new Date(json.updatedAt || Date.now()).toLocaleTimeString("en-IN")})`;
+      badge.style.background = "#dcfce7";
+      badge.style.color = "#15803d";
+      badge.style.borderColor = "#86efac";
+    }
+    setAdminLegalBanner("✓ Terms & Conditions, Privacy Policy અને Disclaimer ત્રણેય પેજ લાઇવ વેબસાઇટ પર અપડેટ થઈ ગયાં છે!", false);
+    return true;
+  } catch (err) {
+    setAdminLegalBanner(`❌ Network Error: ${err.message}`, true);
+    return false;
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.initAdminLegalEditor = initAdminLegalEditor;
+  window.selectAdminLegalPage = selectAdminLegalPage;
+  window.onAdminLegalFieldInput = onAdminLegalFieldInput;
+  window.loadLegalPagesAdminConfig = loadLegalPagesAdminConfig;
+  window.resetCurrentLegalPageToDefault = resetCurrentLegalPageToDefault;
+  window.saveLegalPagesToCloud = saveLegalPagesToCloud;
 }

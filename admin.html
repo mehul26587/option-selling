@@ -13,8 +13,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261221-1">
-  <link rel="stylesheet" href="style.css?v=20261221-1">
+  <link rel="stylesheet" href="admin.css?v=20261221-2">
+  <link rel="stylesheet" href="style.css?v=20261221-2">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -66,6 +66,11 @@
       <li class="admin-nav-item">
         <a class="admin-nav-link" data-tab="telegram" onclick="switchAdminTab('telegram')">
           <span>🤖</span> Telegram Bot &amp; Channel
+        </a>
+      </li>
+      <li class="admin-nav-item">
+        <a class="admin-nav-link" data-tab="legal" onclick="switchAdminTab('legal')">
+          <span>📄</span> Legal Pages
         </a>
       </li>
       <li class="admin-nav-item admin-nav-divider">
@@ -841,6 +846,73 @@
       </div>
     </section>
 
+    <!-- ==================== SECTION 6: LEGAL PAGES CMS (TERMS, PRIVACY, DISCLAIMER) ==================== -->
+    <section class="admin-tab-section" id="adminTab-legal" style="display: none;">
+      <div class="admin-card" style="border: 1px solid #93c5fd; background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);">
+        <div class="admin-card-head" style="background: rgba(239, 246, 255, 0.8); border-bottom: 1px solid #bfdbfe; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <h2 style="font-size: 16px; font-weight: 700; color: #1e3a8a; margin: 0;">📄 Legal Pages Editor (Terms, Privacy Policy &amp; Disclaimer)</h2>
+            <p style="font-size: 12px; color: #475569; margin: 3px 0 0 0;">અહીંથી ફેરફાર કરીને Save કરો એટલે Cloudflare Worker KV દ્વારા ફ્રન્ટ-એન્ડના ત્રણેય પેજ પર તરત અપડેટ થઈ જશે — કોડ બદલવાની જરૂર નહીં.</p>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span id="adminLegalStatusBadge" style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; border-radius: 999px; padding: 4px 11px; font-size: 11px; font-weight: 700;">Default Policy</span>
+            <a href="./terms.html" target="_blank" rel="noopener" class="btn-export" style="text-decoration:none; font-size:11.5px; padding:6px 10px;">👁 Terms ↗</a>
+            <a href="./privacy.html" target="_blank" rel="noopener" class="btn-export" style="text-decoration:none; font-size:11.5px; padding:6px 10px;">👁 Privacy ↗</a>
+            <a href="./disclaimer.html" target="_blank" rel="noopener" class="btn-export" style="text-decoration:none; font-size:11.5px; padding:6px 10px;">👁 Disclaimer ↗</a>
+          </div>
+        </div>
+
+        <div style="padding: 14px 18px 0;">
+          <div class="admin-legal-subtabs">
+            <button type="button" class="admin-legal-subtab active" id="legalTabBtn-terms" onclick="selectAdminLegalPage('terms')">📜 Terms &amp; Conditions</button>
+            <button type="button" class="admin-legal-subtab" id="legalTabBtn-privacy" onclick="selectAdminLegalPage('privacy')">🔒 Privacy Policy</button>
+            <button type="button" class="admin-legal-subtab" id="legalTabBtn-disclaimer" onclick="selectAdminLegalPage('disclaimer')">⚠️ Disclaimer</button>
+          </div>
+        </div>
+
+        <div class="admin-legal-grid">
+          <div class="admin-legal-editor-pane">
+            <div class="admin-form-grid" style="grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; padding: 0 0 10px 0;">
+              <div class="admin-form-group">
+                <label style="font-size: 11px; font-weight: 700; color: #334155;">PAGE TITLE</label>
+                <input type="text" id="legalPageTitleInput" oninput="onAdminLegalFieldInput()" style="background:#ffffff; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;">
+              </div>
+              <div class="admin-form-group">
+                <label style="font-size: 11px; font-weight: 700; color: #334155;">EFFECTIVE / UPDATED DATE</label>
+                <input type="text" id="legalPageDateInput" oninput="onAdminLegalFieldInput()" placeholder="e.g. December 21, 2026" style="background:#ffffff; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;">
+              </div>
+              <div class="admin-form-group">
+                <label style="font-size: 11px; font-weight: 700; color: #334155;">CONTACT EMAIL</label>
+                <input type="email" id="legalPageContactInput" oninput="onAdminLegalFieldInput()" placeholder="mehul2687@gmail.com" style="background:#ffffff; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;">
+              </div>
+            </div>
+            <div class="admin-form-group" style="margin-bottom: 10px;">
+              <label style="font-size: 11px; font-weight: 700; color: #334155;">SUBTITLE / SUMMARY</label>
+              <input type="text" id="legalPageSubtitleInput" oninput="onAdminLegalFieldInput()" style="background:#ffffff; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;">
+            </div>
+            <div class="admin-form-group">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+                <label style="font-size: 11px; font-weight: 700; color: #334155; margin:0;">PAGE CONTENT</label>
+                <span style="font-size:11px; color:#64748b;">Formatting: <code>## Heading</code> &bull; <code>- Bullet</code> &bull; <code>**Bold**</code></span>
+              </div>
+              <textarea id="legalPageContentInput" rows="18" class="admin-legal-textarea" oninput="onAdminLegalFieldInput()"></textarea>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px;">
+              <button type="button" class="btn-export" onclick="resetCurrentLegalPageToDefault()">↺ Load Default Template</button>
+              <button type="button" class="admin-btn-primary" style="background:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%); font-weight:700; padding:9px 18px;" onclick="saveLegalPagesToCloud()">💾 Save &amp; Publish All 3 Pages</button>
+            </div>
+            <div id="adminLegalStatusBanner" style="display:none; margin-top:10px; padding:9px 12px; border-radius:8px; font-size:12px; font-weight:600;"></div>
+          </div>
+
+          <div class="admin-legal-preview-pane">
+            <div class="admin-legal-preview-head">👁️ Live Frontend Preview</div>
+            <div class="admin-legal-preview-body" id="legalPageLivePreview"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <!-- ==================== MODAL: UPI QR PREVIEW ==================== -->
@@ -1609,8 +1681,9 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="option-chain-engine.js?v=20261221-1"></script>
-  <script src="script.js?v=20261221-1"></script>
-  <script src="admin.js?v=20261221-1"></script>
+  <script src="legal-pages.js?v=20261221-2"></script>
+  <script src="option-chain-engine.js?v=20261221-2"></script>
+  <script src="script.js?v=20261221-2"></script>
+  <script src="admin.js?v=20261221-2"></script>
 </body>
 </html>

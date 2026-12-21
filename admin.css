@@ -1527,3 +1527,94 @@ body.admin-body .trade-history-table td.pnl-loss,
   color: #b91c1c;
   border-color: #fecaca;
 }
+
+.admin-legal-subtabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-legal-subtab {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-legal-subtab.active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+}
+
+.admin-legal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 16px;
+  padding: 14px 18px 18px;
+}
+
+.admin-legal-textarea {
+  width: 100%;
+  min-height: 360px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-family: "Inter", sans-serif;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #0f172a;
+  background: #ffffff;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.admin-legal-preview-pane {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: 620px;
+}
+
+.admin-legal-preview-head {
+  background: #f1f5f9;
+  border-bottom: 1px solid #cbd5e1;
+  padding: 9px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.admin-legal-preview-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #334155;
+}
+
+.admin-legal-preview-body h2 {
+  font-size: 14.5px;
+  color: #0f172a;
+  margin: 16px 0 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.admin-legal-preview-body h2:first-child { margin-top: 0; }
+.admin-legal-preview-body h3 { font-size: 13px; color: #1e293b; margin: 12px 0 4px; }
+.admin-legal-preview-body p { margin: 0 0 8px; }
+.admin-legal-preview-body ul { margin: 4px 0 10px; padding-left: 18px; }
+.admin-legal-preview-body li { margin-bottom: 4px; }
+.admin-legal-preview-body a { color: #2563eb; text-decoration: none; font-weight: 600; }
+
+@media (max-width: 1024px) {
+  .admin-legal-grid { grid-template-columns: 1fr; }
+}

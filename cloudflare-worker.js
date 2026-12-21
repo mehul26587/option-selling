@@ -2048,12 +2048,13 @@ export default {
       if (!kv) {
         return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
       }
-      const [tradesRaw, tradesTsRaw, plansStored, upiStored, wsStored] = await Promise.all([
+      const [tradesRaw, tradesTsRaw, plansStored, upiStored, wsStored, legalStored] = await Promise.all([
         kv.get("published_trades", { type: "json" }),
         kv.get("published_trades_updated_at", { type: "json" }),
         kv.get("plans_config", { type: "json" }),
         kv.get("upi_config", { type: "json" }),
-        kv.get("strategy_workspace", { type: "json" })
+        kv.get("strategy_workspace", { type: "json" }),
+        kv.get("legal_pages_config", { type: "json" })
       ]);
       const plans = plansStored && plansStored.plans && typeof plansStored.plans === "object"
         ? plansStored.plans
@@ -2073,8 +2074,55 @@ export default {
         upiUpdatedAt: Number((upiStored && upiStored.updatedAt) || 0),
         strategies: (wsStored && Array.isArray(wsStored.strategies)) ? wsStored.strategies : null,
         sharedTrades: (wsStored && Array.isArray(wsStored.sharedTrades)) ? wsStored.sharedTrades : null,
-        strategiesUpdatedAt: Number((wsStored && wsStored.updatedAt) || 0)
+        strategiesUpdatedAt: Number((wsStored && wsStored.updatedAt) || 0),
+        legalPages: (legalStored && legalStored.pages && typeof legalStored.pages === "object") ? legalStored.pages : null,
+        legalUpdatedAt: Number((legalStored && legalStored.updatedAt) || 0)
       }, 200, NO_STORE_HEADERS);
+    }
+
+    // 10B. Legal Pages Content Sync (Terms, Privacy Policy, Disclaimer)
+    if (request.method === "GET" && path === "/legal/get") {
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      const legalStored = await kv.get("legal_pages_config", { type: "json" });
+      return jsonResponse({
+        status: "ok",
+        pages: (legalStored && legalStored.pages && typeof legalStored.pages === "object") ? legalStored.pages : null,
+        updatedAt: Number((legalStored && legalStored.updatedAt) || 0)
+      }, 200, NO_STORE_HEADERS);
+    }
+
+    if (request.method === "POST" && path === "/legal/sync") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const rawPages = body && body.pages && typeof body.pages === "object" ? body.pages : null;
+      if (!rawPages) {
+        return jsonResponse({ status: "error", error: "pages object is required." }, 400);
+      }
+      const prev = (await kv.get("legal_pages_config", { type: "json" })) || {};
+      const prevPages = (prev && prev.pages && typeof prev.pages === "object") ? prev.pages : {};
+      const allowedKeys = ["terms", "privacy", "disclaimer"];
+      const sanitized = { ...prevPages };
+      allowedKeys.forEach(k => {
+        const p = rawPages[k];
+        if (!p || typeof p !== "object") return;
+        sanitized[k] = {
+          title: String(p.title || "").trim().slice(0, 120),
+          subtitle: String(p.subtitle || "").trim().slice(0, 220),
+          effectiveDate: String(p.effectiveDate || "").trim().slice(0, 80),
+          contactEmail: String(p.contactEmail || "").trim().slice(0, 160),
+          content: String(p.content || "").replace(/\r\n/g, "\n").slice(0, 40000)
+        };
+      });
+      const updatedAt = Date.now();
+      await kv.put("legal_pages_config", JSON.stringify({ pages: sanitized, updatedAt }));
+      return jsonResponse({ status: "ok", updatedAt, pages: sanitized });
     }
 
     // 11. Telegram Bot Automation: Config, Photo/Text Alerts, Broadcast, Invite Links & Webhook
