@@ -291,7 +291,7 @@ function renderUsersTable(users) {
             <div class="admin-user-provider-sub">via ${escapeHtmlAttr(u.provider || "Email")}</div>
           </td>
           <td><span class="admin-user-plan-pill ${planClass}">${escapeHtmlAttr(isLifetime ? "Lifetime Owner Access" : (u.plan || "Free Plan"))}</span></td>
-          <td class="admin-user-expiry-cell">${escapeHtmlAttr(isLifetime ? "∞ Lifetime" : (u.expiryDate || "--"))}</td>
+          <td class="admin-user-expiry-cell">${escapeHtmlAttr(isLifetime ? "∞ Lifetime" : formatAdminExpiryDmy(u.expiryDate))}</td>
           <td>
             <span class="${isExpired ? "badge-expired" : "badge-active"}">
               ${badgeText}
@@ -333,6 +333,15 @@ function renderUsersTable(users) {
   }
 }
 
+function formatAdminExpiryDmy(rawDate) {
+  if (typeof formatIsoDateToDmy === "function") return formatIsoDateToDmy(rawDate);
+  const s = String(rawDate || "").trim();
+  if (!s || s === "--") return s || "--";
+  if (s.toLowerCase() === "lifetime") return s;
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  return iso ? `${iso[3].padStart(2, "0")}-${iso[2].padStart(2, "0")}-${iso[1]}` : s;
+}
+
 function openExtendModal(email) {
   const users = getAdminUsers();
   const user = users.find(u => u.email === email);
@@ -340,7 +349,7 @@ function openExtendModal(email) {
 
   selectedUserForExpiry = user;
   document.getElementById("modalExtendUserEmail").textContent = user.email;
-  document.getElementById("modalExtendCurrentExpiry").textContent = user.expiryDate;
+  document.getElementById("modalExtendCurrentExpiry").textContent = formatAdminExpiryDmy(user.expiryDate);
   document.getElementById("customExpiryInput").value = user.expiryDate;
 
   const overlay = document.getElementById("extendExpiryModalOverlay");
@@ -442,7 +451,7 @@ function saveNewUserExpiry(email, newExpiryDate) {
 
   closeExtendModal();
   refreshAdminDashboard();
-  alert(`✓ Expiry successfully extended to ${newExpiryDate} for ${cleanEmail}`);
+  alert(`✓ Expiry successfully extended to ${formatAdminExpiryDmy(newExpiryDate)} for ${cleanEmail}`);
 }
 
 // ==========================================
@@ -979,7 +988,8 @@ function buildGmailComposeUrl(paymentRecord, planObj, expiryStr, telegramLinkOpt
   const tgBlock = telegramLinkOpt
     ? `\n\nPrivate Premium Telegram Channel Invite (1-Time Personal Link):\n${telegramLinkOpt}`
     : "";
-  const body = `Namaste ${paymentRecord.userName || "Trader"},\n\nતમારું ₹${(paymentRecord.amount || 0).toLocaleString("en-IN")} (${planObj ? planObj.name : paymentRecord.planName}) નું UPI પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે!\n\nInvoice ID: ${paymentRecord.invoiceId}\nUTR / Ref: ${paymentRecord.utr || "Screenshot Verified"}\nMembership Valid Till: ${expiryStr || "Active"}${tgBlock}\n\nThank you for joining LiveIPO Options Selling Desk!\nLogin Portal: https://mehul26587.github.io/option-selling/`;
+  const expDisplay = expiryStr ? formatAdminExpiryDmy(expiryStr) : "Active";
+  const body = `Namaste ${paymentRecord.userName || "Trader"},\n\nતમારું ₹${(paymentRecord.amount || 0).toLocaleString("en-IN")} (${planObj ? planObj.name : paymentRecord.planName}) નું UPI પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે!\n\nInvoice ID: ${paymentRecord.invoiceId}\nUTR / Ref: ${paymentRecord.utr || "Screenshot Verified"}\nMembership Valid Till: ${expDisplay}${tgBlock}\n\nThank you for joining LiveIPO Options Selling Desk!\nLogin Portal: https://mehul26587.github.io/option-selling/`;
   return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
@@ -1137,7 +1147,7 @@ async function dispatchCustomerConfirmationEmail(target, planObj, expiryStr, tel
   const cfg = getAdminEmailConfig();
   const tgLink = String(telegramLinkOpt || "").trim();
   const gmailUrl = buildGmailComposeUrl(target, planObj, expiryStr, tgLink);
-  const msgText = `તમારું ₹${(target.amount || 0).toLocaleString("en-IN")} (${planObj.name}) નું પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે! Invoice: ${target.invoiceId} | Valid Till: ${expiryStr}${tgLink ? ` | Premium Telegram Invite: ${tgLink}` : ""}`;
+  const msgText = `તમારું ₹${(target.amount || 0).toLocaleString("en-IN")} (${planObj.name}) નું પેમેન્ટ કન્ફર્મ અને અપ્રૂવ થઈ ગયું છે! Invoice: ${target.invoiceId} | Valid Till: ${formatAdminExpiryDmy(expiryStr)}${tgLink ? ` | Premium Telegram Invite: ${tgLink}` : ""}`;
 
   if (cfg.serviceId && cfg.templateId && cfg.publicKey) {
     try {
@@ -3397,7 +3407,7 @@ function renderAdminTradeExecUserRows(usersList, tradeKey, isExecutedGroup) {
   return usersList.map(u => {
     const cleanEmail = String(u.email || "").trim().toLowerCase();
     const isLifetime = isAdminLifetimeOwner(cleanEmail) || u.planId === "lifetime" || String(u.expiryDate || "").toLowerCase() === "lifetime";
-    const planBadge = isLifetime ? "👑 Lifetime Owner" : `${escapeHtmlAttr(u.plan || "Free Plan")} (${escapeHtmlAttr(u.expiryDate || "Free")})`;
+    const planBadge = isLifetime ? "👑 Lifetime Owner" : `${escapeHtmlAttr(u.plan || "Free Plan")} (${escapeHtmlAttr(u.expiryDate ? formatAdminExpiryDmy(u.expiryDate) : "Free")})`;
     const statusBadge = isExecutedGroup
       ? `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">✅ Executed</span>`
       : `<span style="background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">❌ Not Executed</span>`;

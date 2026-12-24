@@ -205,7 +205,7 @@ function openPremiumPromptModal() {
     `;
   } else if (ctx.mode === "EXPIRED_SUBSCRIBER") {
     if (titleEl) titleEl.textContent = "Subscription Expired";
-    msgEl.textContent = `Your ${ctx.plan} membership (${ctx.email}) expired on ${ctx.expiryDate}. Free content remains active — renew to unlock premium features.`;
+    msgEl.textContent = `Your ${ctx.plan} membership (${ctx.email}) expired on ${formatIsoDateToDmy(ctx.expiryDate)}. Free content remains active — renew to unlock premium features.`;
     actionsEl.innerHTML = `
       <button type="button" class="btn-select-plan" style="max-width: 220px; padding: 10px 18px;" onclick="closePremiumPromptModal(); switchTab('pricing');">🔄 Renew Subscription</button>
     `;
@@ -2750,7 +2750,7 @@ function renderSensibullInterface(containerId) {
     const lockMsg = ctx.mode === "GUEST"
       ? "To access premium features and exclusive content, please login and purchase a subscription."
       : (ctx.mode === "EXPIRED_SUBSCRIBER"
-          ? `Your ${ctx.plan} membership (${ctx.email}) expired on ${ctx.expiryDate}. Renew your subscription to restore premium live access.`
+          ? `Your ${ctx.plan} membership (${ctx.email}) expired on ${formatIsoDateToDmy(ctx.expiryDate)}. Renew your subscription to restore premium live access.`
           : `You are signed in as ${ctx.email} (Free Account). Buy a subscription to unlock live active strategies and premium downloads.`);
     const lockButtons = ctx.mode === "GUEST"
       ? `<button class="btn-unlock-gold" onclick="openAuthModal()">🔐 Login / Sign Up</button>
@@ -3184,7 +3184,7 @@ function loadDashboardData() {
   const expirySpan = document.getElementById("bannerExpiryDate");
   const daysLeftSpan = document.getElementById("bannerDaysLeft");
   if (planNameSpan) planNameSpan.textContent = ctx.plan;
-  if (expirySpan) expirySpan.textContent = ctx.expiryDate;
+  if (expirySpan) expirySpan.textContent = formatIsoDateToDmy(ctx.expiryDate);
   if (daysLeftSpan) daysLeftSpan.textContent = ctx.statusLabel;
 
   // Compute Closed + Live metrics (Per-User Taken vs Overall Platform P&L)
@@ -3257,9 +3257,9 @@ function loadDashboardData() {
     dashPlanSub.textContent = ctx.isLifetime
       ? "∞ Lifetime Unlimited Access • Full Rights"
       : (ctx.mode === "ACTIVE_SUBSCRIBER"
-          ? `Valid till ${ctx.expiryDate} (${ctx.daysLeft}d left)`
+          ? `Valid till ${formatIsoDateToDmy(ctx.expiryDate)} (${ctx.daysLeft}d left)`
           : (ctx.mode === "EXPIRED_SUBSCRIBER"
-              ? `Expired on ${ctx.expiryDate}`
+              ? `Expired on ${formatIsoDateToDmy(ctx.expiryDate)}`
               : (ctx.mode === "FREE_USER" ? `${ctx.email} • Free Access` : "Login & subscribe to unlock")));
   }
   if (dashBadge) {
@@ -3316,11 +3316,12 @@ function buildExpiringSoonBannerHtml(ctx) {
   const days = Number(ctx.daysLeft);
   if (!Number.isFinite(days) || days > 7 || days < 0) return "";
   const isUrgent = days <= 1;
+  const expDmy = escapePlanHtml(formatIsoDateToDmy(ctx.expiryDate));
   const headline = days === 0
-    ? `🚨 આજે છેલ્લો દિવસ! તમારો ${escapePlanHtml(ctx.plan)} પ્લાન આજે (${escapePlanHtml(ctx.expiryDate)}) સમાપ્ત થાય છે.`
+    ? `🚨 આજે છેલ્લો દિવસ! તમારો ${escapePlanHtml(ctx.plan)} પ્લાન આજે (${expDmy}) સમાપ્ત થાય છે.`
     : (days === 1
-      ? `⏰ અંતિમ રિમાઇન્ડર! તમારો ${escapePlanHtml(ctx.plan)} પ્લાન આવતીકાલે (${escapePlanHtml(ctx.expiryDate)}) સમાપ્ત થશે.`
-      : `⏳ સબ્સ્ક્રિપ્શન રિમાઇન્ડર: તમારો ${escapePlanHtml(ctx.plan)} પ્લાન ${escapePlanHtml(ctx.expiryDate)} ના રોજ (${days} દિવસમાં) પૂરો થવાનો છે.`);
+      ? `⏰ અંતિમ રિમાઇન્ડર! તમારો ${escapePlanHtml(ctx.plan)} પ્લાન આવતીકાલે (${expDmy}) સમાપ્ત થશે.`
+      : `⏳ સબ્સ્ક્રિપ્શન રિમાઇન્ડર: તમારો ${escapePlanHtml(ctx.plan)} પ્લાન ${expDmy} ના રોજ (${days} દિવસમાં) પૂરો થવાનો છે.`);
   return `
     <div style="background:${isUrgent ? "#fef2f2" : "#fffbeb"}; border:1.5px solid ${isUrgent ? "#fca5a5" : "#fcd34d"}; border-radius:10px; padding:12px 15px; margin-top:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
       <div style="font-size:12.5px; color:${isUrgent ? "#991b1b" : "#92400e"}; line-height:1.45;">
@@ -3463,7 +3464,7 @@ function buildUserTelegramAccessCardHtml(ctx) {
           <div style="font-size: 28px; margin-bottom: 8px;">⚠️</div>
           <h4 style="font-size: 16px; font-weight: 700; color: #991b1b; margin: 0 0 8px 0;">Subscription Expired (${ctx.plan})</h4>
           <p style="font-size: 13.5px; color: #7f1d1d; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
-            Your subscription for <strong>${ctx.email}</strong> expired on <strong>${ctx.expiryDate}</strong>. Closed P&amp;L Analysis &amp; Trade History remain available; renew to restore premium features.
+            Your subscription for <strong>${ctx.email}</strong> expired on <strong>${formatIsoDateToDmy(ctx.expiryDate)}</strong>. Closed P&amp;L Analysis &amp; Trade History remain available; renew to restore premium features.
           </p>
           <button type="button" class="btn-select-plan" style="max-width:220px; padding:9px 16px; margin:0 auto;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
           ${buildUserTelegramAccessCardHtml(ctx)}
@@ -3492,7 +3493,7 @@ function buildUserTelegramAccessCardHtml(ctx) {
         <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px;">
           <div style="font-size:11px; text-transform:uppercase; font-weight:700; color:#64748b;">Current Account</div>
           <div style="font-weight:700; color:#0f172a; margin-top:4px;">${ctx.isLoggedIn ? `${ctx.name} (${ctx.email})` : "Guest (Without Login)"}</div>
-          <div style="font-size:12px; color:#475569; margin-top:3px;">Plan: <strong>${ctx.plan}</strong>${ctx.isLoggedIn && ctx.expiryDate !== "--" ? ` &bull; Expiry: <strong>${ctx.expiryDate}</strong>` : ""}</div>
+          <div style="font-size:12px; color:#475569; margin-top:3px;">Plan: <strong>${ctx.plan}</strong>${ctx.isLoggedIn && ctx.expiryDate !== "--" ? ` &bull; Expiry: <strong>${formatIsoDateToDmy(ctx.expiryDate)}</strong>` : ""}</div>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('analytics')">📈 Free PNL Analysis</button>
@@ -3577,6 +3578,20 @@ function getOrderedBasketLegs(legs, preserveIds) {
     ...leg,
     tradeId: sortedIds[i] || leg.tradeId
   }));
+}
+
+function formatIsoDateToDmy(rawDate) {
+  const s = String(rawDate || "").trim();
+  if (!s || s === "--") return s || "--";
+  if (s.toLowerCase() === "lifetime") return s;
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    return `${iso[3].padStart(2, "0")}-${iso[2].padStart(2, "0")}-${iso[1]}`;
+  }
+  return s;
+}
+if (typeof window !== "undefined") {
+  window.formatIsoDateToDmy = formatIsoDateToDmy;
 }
 
 function formatTradeExpiryDate(rawExpiry) {
@@ -4268,7 +4283,7 @@ function renderSubscriptionTab(userData) {
     : (latestPay ? `Verified • ₹${Number(latestPay.amount || 0).toLocaleString("en-IN")} (${latestPay.invoiceId})` : "Verified Account");
   setSubCard("subCardPlan", ctx.plan, "#0f172a");
   setSubCard("subCardStart", ctx.startDate || "--", "#0f172a");
-  setSubCard("subCardExpiry", isLifetime ? "Lifetime (Never Expires)" : ctx.expiryDate, isExpired ? "#dc2626" : "#059669");
+  setSubCard("subCardExpiry", isLifetime ? "Lifetime (Never Expires)" : formatIsoDateToDmy(ctx.expiryDate), isExpired ? "#dc2626" : "#059669");
   setSubCard("subCardPayment", payDesc, isLifetime ? "#059669" : "#0f172a");
   setSubCard("subCardStatus", isLifetime ? "LIFETIME ACTIVE" : (isExpired ? "EXPIRED" : `ACTIVE (${ctx.daysLeft}d Left)`), isExpired ? "#dc2626" : "#059669");
 
@@ -4308,7 +4323,7 @@ function renderSubscriptionTab(userData) {
         </div>
         <div style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0;">
           <div style="font-size: 12px; color: #64748b; font-weight: 600;">Expiry Date</div>
-          <div style="font-size: 18px; font-weight: 800; color: ${isExpired ? "#dc2626" : "#059669"}; margin-top: 4px;">${isLifetime ? "∞ Lifetime" : ctx.expiryDate}</div>
+          <div style="font-size: 18px; font-weight: 800; color: ${isExpired ? "#dc2626" : "#059669"}; margin-top: 4px;">${isLifetime ? "∞ Lifetime" : formatIsoDateToDmy(ctx.expiryDate)}</div>
         </div>
         <div style="background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0;">
           <div style="font-size: 12px; color: #64748b; font-weight: 600;">Access Status</div>
@@ -4770,7 +4785,7 @@ function renderFrontendTradeHistoryPage() {
       lockBanner.style.display = "flex";
       lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#fef2f2; border-bottom:1px solid #fecaca; color:#991b1b; font-size:13px;";
       lockBanner.innerHTML = `
-        <span>⚠️ <strong>Subscription Expired (${ctx.expiryDate}):</strong> Your premium access is paused. Free closed history stays visible — renew to unlock Live Trades.</span>
+        <span>⚠️ <strong>Subscription Expired (${formatIsoDateToDmy(ctx.expiryDate)}):</strong> Your premium access is paused. Free closed history stays visible — renew to unlock Live Trades.</span>
         <button type="button" class="btn-select-plan" style="width:auto; padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
       `;
     } else {
