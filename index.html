@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261226-6">
+  <link rel="stylesheet" href="style.css?v=20261226-7">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -841,6 +841,8 @@
         <div class="tg-hl-item"><strong>🛡️ WAIVER &amp; RELEASE</strong><span>Hold Harmless (Max. Law)</span></div>
       </div>
 
+      <div class="terms-gate-identity" id="termsGateIdentityBar" style="display: none;"></div>
+
       <div class="terms-gate-tabs" role="tablist" aria-label="Legal Documents">
         <button type="button" class="terms-gate-tab active" data-gate-tab="terms" onclick="switchTermsGateTab('terms')">Terms &amp; Conditions</button>
         <button type="button" class="terms-gate-tab" data-gate-tab="disclaimer" onclick="switchTermsGateTab('disclaimer')">Disclaimer &amp; Risk</button>
@@ -855,8 +857,10 @@
       <div class="terms-gate-footer">
         <label class="terms-gate-check" for="termsGateAgreeCheckbox">
           <input type="checkbox" id="termsGateAgreeCheckbox" onchange="onTermsGateCheckboxChange()">
-          <span>I hereby acknowledge and agree to the <strong>Terms &amp; Conditions</strong>, <strong>Privacy Policy</strong>, and <strong>Disclaimer &amp; Risk Disclosure</strong>: (1) This Platform is <strong>NOT SEBI-registered</strong> and is strictly for <strong>educational &amp; learning purposes only</strong> with <strong>no real trading connection</strong>; (2) Any <strong>profit or loss</strong> from my independent market decisions is <strong>solely my own responsibility</strong>; and (3) To the <strong>fullest extent permitted by applicable law</strong>, I <strong>waive and release</strong> all civil claims against the Platform/Operators and agree to <strong>indemnify and hold them harmless</strong>.</span>
+          <span id="termsGateStatementText">I hereby acknowledge and agree to the <strong>Terms &amp; Conditions</strong>, <strong>Privacy Policy</strong>, and <strong>Disclaimer &amp; Risk Disclosure</strong>: (1) This Platform is <strong>NOT SEBI-registered</strong> and is strictly for <strong>educational &amp; learning purposes only</strong> with <strong>no real trading connection</strong>; (2) Any <strong>profit or loss</strong> from my independent market decisions is <strong>solely my own responsibility</strong>; and (3) To the <strong>fullest extent permitted by applicable law</strong>, I <strong>waive and release</strong> all civil claims against the Platform/Operators and agree to <strong>indemnify and hold them harmless</strong>.</span>
         </label>
+
+        <div class="terms-gate-audit-note" id="termsGateAuditNote" style="display: none;"></div>
 
         <div class="terms-gate-error" id="termsGateErrorMsg" style="display: none;"></div>
 
@@ -872,8 +876,8 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="legal-pages.js?v=20261226-6"></script>
-  <script src="option-chain-engine.js?v=20261226-6"></script>
-  <script src="script.js?v=20261226-6"></script>
+  <script src="legal-pages.js?v=20261226-7"></script>
+  <script src="option-chain-engine.js?v=20261226-7"></script>
+  <script src="script.js?v=20261226-7"></script>
 </body>
 </html>

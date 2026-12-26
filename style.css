@@ -4198,6 +4198,144 @@ body.terms-gate-locked .main-wrapper {
   border-bottom: 1px solid #dbe3ee;
 }
 
+.terms-gate-identity {
+  background: #eff6ff;
+  border-bottom: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  padding: 8px 18px;
+  font-size: 11.8px;
+  line-height: 1.45;
+}
+
+.terms-gate-identity code {
+  background: #ffffff;
+  border: 1px solid #bfdbfe;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #1d4ed8;
+}
+
+.terms-gate-audit-note {
+  font-size: 11px;
+  color: #475569;
+  line-height: 1.4;
+  padding: 0 2px;
+}
+
+.admin-consent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.admin-consent-pill.agreed {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+}
+
+.admin-consent-pill.pending {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+  cursor: default;
+}
+
+.admin-consent-pill.exempt {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+  cursor: default;
+}
+
+.consent-cert-box {
+  border: 1.5px solid #cbd5e1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.consent-cert-banner {
+  background: linear-gradient(135deg, #0b1220 0%, #111c33 58%, #1e3a8a 100%);
+  color: #ffffff;
+  padding: 14px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.consent-cert-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.consent-cert-field {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 11px;
+}
+
+.consent-cert-field label {
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  margin-bottom: 3px;
+}
+
+.consent-cert-field .val {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.consent-hash-box {
+  margin: 0 16px 14px;
+  padding: 9px 11px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #1e293b;
+  word-break: break-all;
+}
+
+.consent-statement-box {
+  margin: 0 16px 14px;
+  padding: 10px 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-left: 3px solid #dc2626;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #1e293b;
+}
+
+@media (max-width: 600px) {
+  .consent-cert-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .terms-gate-tab {
   border: 1px solid #cbd5e1;
   background: #ffffff;

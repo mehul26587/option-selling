@@ -2118,6 +2118,133 @@ export default {
       return jsonResponse({ status: "ok", updatedAt, pages: sanitized });
     }
 
+    // 10C. Terms & Conditions Electronic Consent Audit Trail (Tamper-Evident Supporting Proof)
+    if (request.method === "POST" && path === "/terms/consent") {
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      let body;
+      try {
+        body = await request.json();
+      } catch (_) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body." }, 400);
+      }
+      const email = String((body && body.email) || "").trim().toLowerCase();
+      const version = String((body && body.version) || "").trim().slice(0, 80);
+      if (!email || !email.includes("@") || email === "guest") {
+        return jsonResponse({ status: "error", error: "Verified user email is required." }, 400);
+      }
+      if (!version) {
+        return jsonResponse({ status: "error", error: "Policy version is required." }, 400);
+      }
+      const name = String((body && body.name) || "").trim().slice(0, 120) || email.split("@")[0];
+      const provider = String((body && body.provider) || "Email").trim().slice(0, 40);
+      const consentStatement = String((body && body.consentStatement) || "").trim().slice(0, 2000);
+      const pageUrl = String((body && body.pageUrl) || "").trim().slice(0, 300);
+
+      const nowMs = Date.now();
+      const acceptedAt = new Date(nowMs).toISOString();
+      const istDate = new Date(nowMs + 5.5 * 3600000);
+      const pad2 = n => String(n).padStart(2, "0");
+      const acceptedAtIst = `${pad2(istDate.getUTCDate())}-${pad2(istDate.getUTCMonth() + 1)}-${istDate.getUTCFullYear()} ${pad2(istDate.getUTCHours())}:${pad2(istDate.getUTCMinutes())}:${pad2(istDate.getUTCSeconds())} IST`;
+      const ymd = `${istDate.getUTCFullYear()}${pad2(istDate.getUTCMonth() + 1)}${pad2(istDate.getUTCDate())}`;
+
+      const ipRaw = request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown";
+      const ip = String(ipRaw).split(",")[0].trim().slice(0, 80);
+      const country = String((request.cf && request.cf.country) || "").trim().slice(0, 10);
+      const userAgent = String(request.headers.get("User-Agent") || "").trim().slice(0, 300);
+
+      const hashInput = JSON.stringify({ email, version, acceptedAt, ip, consentStatement });
+      const digestBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(hashInput));
+      const documentHash = Array.from(new Uint8Array(digestBuf))
+        .map(b => b.toString(16).padStart(2, "0"))
+        .join("");
+      const consentId = `CONSENT-${ymd}-${documentHash.slice(0, 10).toUpperCase()}`;
+
+      const record = {
+        consentId,
+        email,
+        name,
+        provider,
+        version,
+        acceptedAt,
+        acceptedAtMs: nowMs,
+        acceptedAtIst,
+        ip,
+        country,
+        userAgent,
+        pageUrl,
+        consentStatement,
+        documentHash
+      };
+
+      const prevUserRec = (await kv.get(`terms_consent:${email}`, { type: "json" })) || {};
+      const prevHistory = Array.isArray(prevUserRec.history) ? prevUserRec.history : [];
+      const nextHistory = [record, ...prevHistory].slice(0, 10);
+      await kv.put(`terms_consent:${email}`, JSON.stringify({ latest: record, history: nextHistory }));
+
+      const idxRaw = (await kv.get("terms_consent_index", { type: "json" })) || {};
+      const safeIdx = (idxRaw && typeof idxRaw === "object" && !Array.isArray(idxRaw)) ? idxRaw : {};
+      safeIdx[email] = { ...record, count: nextHistory.length };
+      await kv.put("terms_consent_index", JSON.stringify(safeIdx));
+
+      return jsonResponse({
+        status: "ok",
+        consent: {
+          consentId,
+          email,
+          version,
+          acceptedAt,
+          acceptedAtIst,
+          documentHash
+        }
+      }, 200, NO_STORE_HEADERS);
+    }
+
+    if (request.method === "GET" && path === "/terms/consent") {
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      const email = String(url.searchParams.get("email") || "").trim().toLowerCase();
+      const version = String(url.searchParams.get("version") || "").trim();
+      if (!email || !email.includes("@")) {
+        return jsonResponse({ status: "error", error: "Valid email query param required." }, 400);
+      }
+      const stored = await kv.get(`terms_consent:${email}`, { type: "json" });
+      const latest = stored && stored.latest && typeof stored.latest === "object" ? stored.latest : null;
+      const accepted = Boolean(latest && (!version || latest.version === version));
+      return jsonResponse({
+        status: "ok",
+        email,
+        accepted,
+        record: latest ? {
+          consentId: latest.consentId,
+          version: latest.version,
+          acceptedAt: latest.acceptedAt,
+          acceptedAtIst: latest.acceptedAtIst,
+          documentHash: latest.documentHash
+        } : null
+      }, 200, NO_STORE_HEADERS);
+    }
+
+    if (request.method === "GET" && path === "/terms/consents") {
+      const auth = verifyAdminAuth(request, env);
+      if (!auth.ok) return jsonResponse({ status: "error", error: auth.error }, auth.status, NO_STORE_HEADERS);
+      if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
+      const filterEmail = String(url.searchParams.get("email") || "").trim().toLowerCase();
+      if (filterEmail && filterEmail.includes("@")) {
+        const stored = await kv.get(`terms_consent:${filterEmail}`, { type: "json" });
+        return jsonResponse({
+          status: "ok",
+          email: filterEmail,
+          latest: (stored && stored.latest) || null,
+          history: (stored && Array.isArray(stored.history)) ? stored.history : []
+        }, 200, NO_STORE_HEADERS);
+      }
+      const idxRaw = (await kv.get("terms_consent_index", { type: "json" })) || {};
+      const safeIdx = (idxRaw && typeof idxRaw === "object" && !Array.isArray(idxRaw)) ? idxRaw : {};
+      const list = Object.values(safeIdx)
+        .filter(item => item && item.email)
+        .sort((a, b) => Number(b.acceptedAtMs || 0) - Number(a.acceptedAtMs || 0));
+      return jsonResponse({ status: "ok", count: list.length, consents: list }, 200, NO_STORE_HEADERS);
+    }
+
     // 11. Telegram Bot Automation: Config, Photo/Text Alerts, Broadcast, Invite Links & Webhook
     if (request.method === "GET" && path === "/telegram/config") {
       const auth = verifyAdminAuth(request, env);

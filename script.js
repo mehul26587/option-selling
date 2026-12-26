@@ -6077,12 +6077,49 @@ function ensureGoogleGsiInitialized() {
 }
 
 // ==========================================
-// MANDATORY TERMS & CONDITIONS ACCEPTANCE GATE (NON-ADMIN VISITORS)
+// MANDATORY TERMS & CONDITIONS ACCEPTANCE GATE (GUEST + PER-EMAIL USER AUDIT)
 // ==========================================
-const TERMS_GATE_STORAGE_KEY = "liveipo_terms_gate_acceptance";
+const TERMS_GATE_STORAGE_KEY = "liveipo_terms_gate_acceptance_map";
 const TERMS_GATE_BASE_VERSION = "2026-12-26-v2";
+const TERMS_GATE_DEFAULT_STATEMENT = "I hereby acknowledge and agree to the Terms & Conditions, Privacy Policy, and Disclaimer & Risk Disclosure: (1) This Platform is NOT SEBI-registered and is strictly for educational & learning purposes only with no real trading connection; (2) Any profit or loss from my independent market decisions is solely my own responsibility; and (3) To the fullest extent permitted by applicable law, I waive and release all civil claims against the Platform/Operators and agree to indemnify and hold them harmless.";
 let _currentTermsGateTab = "terms";
 let _termsGateKeyGuardBound = false;
+let _lastTermsCloudCheckKey = "";
+
+function getTermsGateLoggedUser() {
+  try {
+    if (typeof getCurrentUser === "function") {
+      const u = getCurrentUser();
+      if (u && u.email && String(u.email).includes("@")) return u;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function getTermsGateIdentityKey() {
+  const u = getTermsGateLoggedUser();
+  if (u && u.email) {
+    return `user:${String(u.email).trim().toLowerCase()}`;
+  }
+  return "guest";
+}
+
+function readTermsGateAcceptanceMap() {
+  try {
+    const raw = localStorage.getItem(TERMS_GATE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    }
+  } catch (_) {}
+  return {};
+}
+
+function writeTermsGateAcceptanceMap(mapObj) {
+  try {
+    localStorage.setItem(TERMS_GATE_STORAGE_KEY, JSON.stringify(mapObj || {}));
+  } catch (_) {}
+}
 
 function getCurrentTermsGateVersion() {
   try {
@@ -6095,24 +6132,56 @@ function getCurrentTermsGateVersion() {
 function isTermsGateExempt() {
   try {
     if (localStorage.getItem("live_ipo_admin_logged") === "true") return true;
-    if (typeof getCurrentUser === "function") {
-      const user = getCurrentUser();
-      if (user && user.email && typeof isLifetimeOwnerEmail === "function" && isLifetimeOwnerEmail(user.email)) {
-        return true;
-      }
+    const user = getTermsGateLoggedUser();
+    if (user && user.email && typeof isLifetimeOwnerEmail === "function" && isLifetimeOwnerEmail(user.email)) {
+      return true;
     }
   } catch (_) {}
   return false;
 }
 
 function hasAcceptedCurrentTermsGate() {
-  try {
-    const raw = localStorage.getItem(TERMS_GATE_STORAGE_KEY);
-    if (!raw) return false;
-    const rec = JSON.parse(raw);
-    return Boolean(rec && rec.accepted === true && rec.version === getCurrentTermsGateVersion());
-  } catch (_) {
-    return false;
+  const idKey = getTermsGateIdentityKey();
+  const map = readTermsGateAcceptanceMap();
+  const rec = map && map[idKey];
+  if (!rec || typeof rec !== "object") return false;
+  return Boolean(rec.accepted === true && rec.version === getCurrentTermsGateVersion());
+}
+
+function getTermsGateStatementPlainText() {
+  const el = document.getElementById("termsGateStatementText");
+  if (el && el.textContent && el.textContent.trim()) {
+    return el.textContent.replace(/\s+/g, " ").trim();
+  }
+  return TERMS_GATE_DEFAULT_STATEMENT;
+}
+
+function updateTermsGateIdentityUi() {
+  const barEl = document.getElementById("termsGateIdentityBar");
+  const noteEl = document.getElementById("termsGateAuditNote");
+  const u = getTermsGateLoggedUser();
+  const safeEsc = (str) => String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  if (barEl) {
+    if (u && u.email) {
+      barEl.innerHTML = `🔐 <strong>Email Verification Consent Required:</strong> Signed in as <strong>${safeEsc(u.name || u.email)}</strong> (<code>${safeEsc(String(u.email).toLowerCase())}</code>). Even if accepted as a guest earlier, you must agree again under your registered email ID to proceed.`;
+      if (barEl.style) barEl.style.display = "block";
+    } else {
+      barEl.innerHTML = "";
+      if (barEl.style) barEl.style.display = "none";
+    }
+  }
+  if (noteEl) {
+    if (u && u.email) {
+      noteEl.textContent = "🛡️ Compliance Audit Notice: Clicking Agree & Continue records your Email ID, Timestamp (IST/UTC), IP Address, Browser Device, Policy Version, and SHA-256 integrity hash as supporting consent proof in the Admin Panel.";
+      if (noteEl.style) noteEl.style.display = "block";
+    } else {
+      noteEl.textContent = "ℹ️ Guest Access: After logging in with your email ID, you will be asked to confirm consent under your account.";
+      if (noteEl.style) noteEl.style.display = "block";
+    }
   }
 }
 
@@ -6184,6 +6253,7 @@ function setBackgroundInertForTermsGate(locked) {
 function lockTermsGateOverlay() {
   const overlay = document.getElementById("termsGateOverlay");
   if (!overlay) return;
+  updateTermsGateIdentityUi();
   renderTermsGateTab(_currentTermsGateTab);
   const cb = document.getElementById("termsGateAgreeCheckbox");
   const acceptBtn = document.getElementById("termsGateAcceptBtn");
@@ -6219,12 +6289,106 @@ function checkAndEnforceTermsGate() {
   if (typeof document === "undefined") return false;
   const overlay = document.getElementById("termsGateOverlay");
   if (!overlay) return false;
-  if (isTermsGateExempt() || hasAcceptedCurrentTermsGate()) {
+  if (isTermsGateExempt()) {
+    unlockTermsGateOverlay();
+    return false;
+  }
+  const u = getTermsGateLoggedUser();
+  const ver = getCurrentTermsGateVersion();
+  const accepted = hasAcceptedCurrentTermsGate();
+  if (u && u.email) {
+    const checkKey = `${String(u.email).trim().toLowerCase()}|${ver}`;
+    const map = readTermsGateAcceptanceMap();
+    const rec = map[`user:${String(u.email).trim().toLowerCase()}`];
+    if (!accepted && _lastTermsCloudCheckKey !== checkKey) {
+      _lastTermsCloudCheckKey = checkKey;
+      syncUserTermsConsentFromCloud(u.email, ver);
+    } else if (accepted && rec && rec.synced === false) {
+      recordTermsConsentOnWorker(u, ver, rec.consentStatement || getTermsGateStatementPlainText());
+    }
+  }
+  if (accepted) {
     unlockTermsGateOverlay();
     return false;
   }
   lockTermsGateOverlay();
   return true;
+}
+
+async function recordTermsConsentOnWorker(userObj, version, consentStatement) {
+  const legal = (typeof window !== "undefined" && window.LiveIPOLegal) ? window.LiveIPOLegal : null;
+  const workerUrl = (legal && legal.WORKER_URL) || "https://optionselling.mehul26587.workers.dev";
+  if (!userObj || !userObj.email || typeof fetch !== "function") return null;
+  const email = String(userObj.email).trim().toLowerCase();
+  try {
+    const res = await fetch(`${workerUrl}/terms/consent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        name: userObj.name || email.split("@")[0],
+        provider: userObj.provider || "Email",
+        version,
+        consentStatement: consentStatement || TERMS_GATE_DEFAULT_STATEMENT,
+        pageUrl: (typeof window !== "undefined" && window.location && window.location.href) ? String(window.location.href) : ""
+      })
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (json && json.status === "ok" && json.consent) {
+      const map = readTermsGateAcceptanceMap();
+      const idKey = `user:${email}`;
+      map[idKey] = {
+        ...(map[idKey] || {}),
+        accepted: true,
+        version: json.consent.version || version,
+        acceptedAt: json.consent.acceptedAt || new Date().toISOString(),
+        acceptedAtIst: json.consent.acceptedAtIst || "",
+        email,
+        consentId: json.consent.consentId || "",
+        documentHash: json.consent.documentHash || "",
+        synced: true
+      };
+      writeTermsGateAcceptanceMap(map);
+      if (typeof showToast === "function" && json.consent.consentId) {
+        showToast(`✓ Terms Consent recorded (${json.consent.consentId})`);
+      }
+      return json.consent;
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function syncUserTermsConsentFromCloud(rawEmail, version) {
+  const legal = (typeof window !== "undefined" && window.LiveIPOLegal) ? window.LiveIPOLegal : null;
+  const workerUrl = (legal && legal.WORKER_URL) || "https://optionselling.mehul26587.workers.dev";
+  const email = String(rawEmail || "").trim().toLowerCase();
+  if (!email || !email.includes("@") || typeof fetch !== "function") return false;
+  try {
+    const res = await fetch(`${workerUrl}/terms/consent?email=${encodeURIComponent(email)}&version=${encodeURIComponent(version)}&_t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return false;
+    const json = await res.json();
+    if (json && json.status === "ok" && json.accepted === true && json.record) {
+      const map = readTermsGateAcceptanceMap();
+      map[`user:${email}`] = {
+        accepted: true,
+        version: json.record.version || version,
+        acceptedAt: json.record.acceptedAt || "",
+        acceptedAtIst: json.record.acceptedAtIst || "",
+        email,
+        consentId: json.record.consentId || "",
+        documentHash: json.record.documentHash || "",
+        synced: true
+      };
+      writeTermsGateAcceptanceMap(map);
+      const curUser = getTermsGateLoggedUser();
+      if (curUser && String(curUser.email || "").trim().toLowerCase() === email) {
+        unlockTermsGateOverlay();
+      }
+      return true;
+    }
+  } catch (_) {}
+  return false;
 }
 
 function onTermsGateCheckboxChange() {
@@ -6262,20 +6426,25 @@ function acceptTermsGate() {
     }
     return false;
   }
-  let userEmail = "guest";
-  try {
-    const user = typeof getCurrentUser === "function" ? getCurrentUser() : null;
-    if (user && user.email) userEmail = String(user.email).trim().toLowerCase();
-  } catch (_) {}
-  try {
-    localStorage.setItem(TERMS_GATE_STORAGE_KEY, JSON.stringify({
-      accepted: true,
-      version: getCurrentTermsGateVersion(),
-      acceptedAt: new Date().toISOString(),
-      email: userEmail
-    }));
-  } catch (_) {}
+  const userObj = getTermsGateLoggedUser();
+  const idKey = getTermsGateIdentityKey();
+  const version = getCurrentTermsGateVersion();
+  const consentStatement = getTermsGateStatementPlainText();
+  const email = (userObj && userObj.email) ? String(userObj.email).trim().toLowerCase() : "guest";
+  const map = readTermsGateAcceptanceMap();
+  map[idKey] = {
+    accepted: true,
+    version,
+    acceptedAt: new Date().toISOString(),
+    email,
+    consentStatement,
+    synced: email === "guest"
+  };
+  writeTermsGateAcceptanceMap(map);
   unlockTermsGateOverlay();
+  if (userObj && email !== "guest") {
+    recordTermsConsentOnWorker(userObj, version, consentStatement);
+  }
   return true;
 }
 
@@ -6314,6 +6483,9 @@ if (typeof window !== "undefined") {
   window.acceptTermsGate = acceptTermsGate;
   window.isTermsGateExempt = isTermsGateExempt;
   window.hasAcceptedCurrentTermsGate = hasAcceptedCurrentTermsGate;
+  window.getTermsGateIdentityKey = getTermsGateIdentityKey;
+  window.syncUserTermsConsentFromCloud = syncUserTermsConsentFromCloud;
+  window.recordTermsConsentOnWorker = recordTermsConsentOnWorker;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -6497,7 +6669,7 @@ if (typeof window !== "undefined") {
     } else if (ev && (ev.key === "liveipo_users_db" || ev.key === "liveipo_payments_db" || String(ev.key || "").startsWith("liveipo_user_"))) {
       renderAuthUI();
       loadDashboardData();
-    } else if (ev && (ev.key === "live_ipo_admin_logged" || ev.key === "liveipo_legal_pages_updated_at" || ev.key === "liveipo_terms_gate_acceptance")) {
+    } else if (ev && (ev.key === "live_ipo_admin_logged" || ev.key === "liveipo_legal_pages_updated_at" || ev.key === "liveipo_terms_gate_acceptance_map")) {
       if (typeof checkAndEnforceTermsGate === "function") checkAndEnforceTermsGate();
     }
   });

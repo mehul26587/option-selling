@@ -250,6 +250,14 @@ function renderUsersTable(users) {
       </div>
     `;
 
+    const consentRec = (typeof getAdminTermsConsentForEmail === "function") ? getAdminTermsConsentForEmail(cleanEmail) : null;
+    const consentShortDate = consentRec && consentRec.acceptedAtIst ? String(consentRec.acceptedAtIst).split(" ")[0] : "";
+    const consentBadgeHtml = isLifetime
+      ? `<span class="admin-consent-pill exempt">👑 Owner Exempt</span>`
+      : (consentRec
+          ? `<button type="button" class="admin-consent-pill agreed" onclick="openConsentProofModal('${safeEmail}')" title="Click to view &amp; print electronic consent proof certificate">📜 Agreed${consentShortDate ? ` (${escapeHtmlAttr(consentShortDate)})` : ""}</button>`
+          : `<span class="admin-consent-pill pending">⏳ Terms Pending</span>`);
+
     const planClass = isLifetime ? "lifetime" : (hasSub && !isExpired ? "paid" : "free");
     return {
       isExpired,
@@ -267,6 +275,7 @@ function renderUsersTable(users) {
               ${badgeText}
             </span>
             ${tgUserBadge}
+            ${consentBadgeHtml}
           </td>
           <td>${execStatusHtml}</td>
           <td>
@@ -1681,7 +1690,8 @@ async function forcePullAllAdminCloudData(forceToast) {
   const tasks = [
     typeof pullCloudStateBundle === "function" ? pullCloudStateBundle(false) : pullCloudPlansIntoAdmin(),
     pullCloudPaymentsIntoAdmin(),
-    typeof pullCloudUsersAndTradesIntoAdmin === "function" ? pullCloudUsersAndTradesIntoAdmin(Boolean(forceToast)) : Promise.resolve()
+    typeof pullCloudUsersAndTradesIntoAdmin === "function" ? pullCloudUsersAndTradesIntoAdmin(Boolean(forceToast)) : Promise.resolve(),
+    typeof pullTermsConsentsFromCloud === "function" ? pullTermsConsentsFromCloud(false) : Promise.resolve()
   ];
   await Promise.all(tasks);
   if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
@@ -1933,6 +1943,8 @@ function switchAdminTab(tabKey) {
 
   if (tabKey === "users") {
     renderUsersTable(getAdminUsers());
+    if (typeof renderAdminTermsConsentsTable === "function") renderAdminTermsConsentsTable();
+    if (typeof pullTermsConsentsFromCloud === "function") pullTermsConsentsFromCloud(false);
   } else if (tabKey === "overview") {
     refreshAdminDashboard();
   } else if (tabKey === "strategy") {
@@ -5562,4 +5574,224 @@ if (typeof window !== "undefined") {
   window.loadLegalPagesAdminConfig = loadLegalPagesAdminConfig;
   window.resetCurrentLegalPageToDefault = resetCurrentLegalPageToDefault;
   window.saveLegalPagesToCloud = saveLegalPagesToCloud;
+}
+
+// ==========================================
+// TERMS & CONDITIONS CONSENT AUDIT TRAIL & SUPPORTING PROOF CERTIFICATE
+// ==========================================
+const ADMIN_CONSENTS_CACHE_KEY = "liveipo_admin_terms_consents_cache";
+let _activeConsentProofRecord = null;
+
+function readAdminTermsConsentsCache() {
+  try {
+    const raw = localStorage.getItem(ADMIN_CONSENTS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (_) {}
+  return [];
+}
+
+function getAdminTermsConsentForEmail(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  if (!clean) return null;
+  const list = readAdminTermsConsentsCache();
+  return list.find(item => item && String(item.email || "").trim().toLowerCase() === clean) || null;
+}
+
+function renderAdminTermsConsentsTable(consentsOpt) {
+  const list = Array.isArray(consentsOpt) ? consentsOpt : readAdminTermsConsentsCache();
+  const countEl = document.getElementById("adminConsentCountBadge");
+  if (countEl) countEl.textContent = `${list.length} ${list.length === 1 ? "Proof" : "Proofs"}`;
+  const tbody = document.getElementById("adminTermsConsentsTableBody");
+  if (!tbody) return;
+  if (list.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 18px; color: #64748b; font-size: 12.5px;">No user consent records recorded yet. Once a logged-in user clicks <strong>Agree &amp; Continue</strong>, their supporting proof appears here automatically.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = list.map(rec => {
+    const safeEmail = escapeHtmlAttr(rec.email || "");
+    const hashShort = rec.documentHash ? `${String(rec.documentHash).slice(0, 14)}…` : "--";
+    const ipCountry = `${escapeHtmlAttr(rec.ip || "unknown")}${rec.country ? ` (${escapeHtmlAttr(rec.country)})` : ""}`;
+    return `
+      <tr>
+        <td style="font-family: ui-monospace, monospace; font-size: 11.5px; font-weight: 700; color: #1e3a8a;">${escapeHtmlAttr(rec.consentId || "--")}</td>
+        <td>
+          <div style="font-weight: 700; color: #0f172a; font-size: 12.5px;">${escapeHtmlAttr(rec.name || "User")}</div>
+          <div style="font-size: 11px; color: #64748b;">${safeEmail} &bull; via ${escapeHtmlAttr(rec.provider || "Email")}</div>
+        </td>
+        <td><span style="font-size: 11px; font-weight: 700; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 2px 7px; border-radius: 999px;">${escapeHtmlAttr(rec.version || "--")}</span></td>
+        <td style="font-size: 12px; font-weight: 600; color: #0f172a; white-space: nowrap;">${escapeHtmlAttr(rec.acceptedAtIst || rec.acceptedAt || "--")}</td>
+        <td style="font-size: 11.5px; color: #334155;">${ipCountry}</td>
+        <td style="font-family: ui-monospace, monospace; font-size: 11px; color: #475569;" title="${escapeHtmlAttr(rec.documentHash || "")}">${escapeHtmlAttr(hashShort)}</td>
+        <td>
+          <button type="button" class="admin-btn-primary" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700;" onclick="openConsentProofModal('${safeEmail}')">📄 View Proof</button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+async function pullTermsConsentsFromCloud(showNotify) {
+  const { workerUrl, workerAdminKey } = getWorkerCredsForPayments();
+  if (!workerUrl || !workerAdminKey) {
+    renderAdminTermsConsentsTable();
+    return [];
+  }
+  try {
+    const res = await fetch(`${workerUrl}/terms/consents?_t=${Date.now()}`, {
+      cache: "no-store",
+      headers: { "x-admin-key": workerAdminKey }
+    });
+    if (!res.ok) return readAdminTermsConsentsCache();
+    const json = await res.json();
+    if (json && json.status === "ok" && Array.isArray(json.consents)) {
+      localStorage.setItem(ADMIN_CONSENTS_CACHE_KEY, JSON.stringify(json.consents));
+      renderAdminTermsConsentsTable(json.consents);
+      renderUsersTable(getAdminUsers());
+      if (showNotify && typeof showToast === "function") {
+        showToast(`✓ Loaded ${json.consents.length} Terms consent proof record(s).`);
+      }
+      return json.consents;
+    }
+  } catch (_) {}
+  return readAdminTermsConsentsCache();
+}
+
+function buildConsentCertificateHtml(rec) {
+  const esc = s => escapeHtmlAttr(s === undefined || s === null ? "" : String(s));
+  return `
+    <div class="consent-cert-box">
+      <div class="consent-cert-banner">
+        <div>
+          <div style="font-size: 14.5px; font-weight: 800;">ELECTRONIC TERMS ACCEPTANCE &amp; AUDIT CERTIFICATE</div>
+          <div style="font-size: 11.5px; color: #cbd5e1;">LiveIPO Options Selling Desk &bull; Server-Recorded Consent Evidence</div>
+        </div>
+        <div style="font-family: ui-monospace, monospace; font-size: 12px; font-weight: 800; background: rgba(255,255,255,0.16); padding: 5px 10px; border-radius: 6px;">${esc(rec.consentId || "--")}</div>
+      </div>
+      <div class="consent-cert-grid">
+        <div class="consent-cert-field"><label>Full Name</label><div class="val">${esc(rec.name || "User")}</div></div>
+        <div class="consent-cert-field"><label>Verified Account Email</label><div class="val">${esc(rec.email || "--")}</div></div>
+        <div class="consent-cert-field"><label>Authentication Provider</label><div class="val">${esc(rec.provider || "Email")}</div></div>
+        <div class="consent-cert-field"><label>Policy Version Accepted</label><div class="val">${esc(rec.version || "--")}</div></div>
+        <div class="consent-cert-field"><label>Accepted Timestamp (IST)</label><div class="val">${esc(rec.acceptedAtIst || "--")}</div></div>
+        <div class="consent-cert-field"><label>Accepted Timestamp (UTC ISO)</label><div class="val">${esc(rec.acceptedAt || "--")}</div></div>
+        <div class="consent-cert-field"><label>Client IP &amp; Country</label><div class="val">${esc(rec.ip || "unknown")}${rec.country ? ` (${esc(rec.country)})` : ""}</div></div>
+        <div class="consent-cert-field"><label>Acceptance URL</label><div class="val">${esc(rec.pageUrl || "--")}</div></div>
+      </div>
+      <div style="padding: 0 16px 6px; font-size: 10.5px; font-weight: 800; color: #64748b; text-transform: uppercase;">Browser / Device User-Agent</div>
+      <div class="consent-hash-box">${esc(rec.userAgent || "--")}</div>
+      <div style="padding: 0 16px 6px; font-size: 10.5px; font-weight: 800; color: #64748b; text-transform: uppercase;">Tamper-Evident SHA-256 Integrity Hash</div>
+      <div class="consent-hash-box">${esc(rec.documentHash || "--")}</div>
+      <div style="padding: 0 16px 6px; font-size: 10.5px; font-weight: 800; color: #991b1b; text-transform: uppercase;">Exact Declaration Agreed &amp; Submitted By User</div>
+      <div class="consent-statement-box">${esc(rec.consentStatement || "--")}</div>
+    </div>
+  `;
+}
+
+function openConsentProofModal(email) {
+  const rec = getAdminTermsConsentForEmail(email);
+  if (!rec) {
+    alert("No Terms consent proof record found for this user yet.");
+    return;
+  }
+  _activeConsentProofRecord = rec;
+  const bodyEl = document.getElementById("adminConsentProofModalBody");
+  if (bodyEl) bodyEl.innerHTML = buildConsentCertificateHtml(rec);
+  const overlay = document.getElementById("adminConsentProofModalOverlay");
+  if (overlay && overlay.classList) overlay.classList.add("active");
+}
+
+function closeConsentProofModal() {
+  const overlay = document.getElementById("adminConsentProofModalOverlay");
+  if (overlay && overlay.classList) overlay.classList.remove("active");
+}
+
+function formatConsentProofPlainText(rec) {
+  return [
+    "================================================================",
+    "ELECTRONIC TERMS ACCEPTANCE & AUDIT CERTIFICATE",
+    "LiveIPO Options Selling Desk",
+    "================================================================",
+    `Consent Reference ID : ${rec.consentId || "--"}`,
+    `Full Name            : ${rec.name || "User"}`,
+    `Verified Email       : ${rec.email || "--"}`,
+    `Login Provider       : ${rec.provider || "Email"}`,
+    `Policy Version       : ${rec.version || "--"}`,
+    `Accepted (IST)       : ${rec.acceptedAtIst || "--"}`,
+    `Accepted (UTC ISO)   : ${rec.acceptedAt || "--"}`,
+    `IP Address / Country : ${rec.ip || "unknown"}${rec.country ? ` (${rec.country})` : ""}`,
+    `Portal URL           : ${rec.pageUrl || "--"}`,
+    `Browser / Device     : ${rec.userAgent || "--"}`,
+    `SHA-256 Hash         : ${rec.documentHash || "--"}`,
+    "----------------------------------------------------------------",
+    "EXACT DECLARATION AGREED & SUBMITTED BY USER:",
+    rec.consentStatement || "--",
+    "----------------------------------------------------------------",
+    "Generated from server-verified Cloudflare KV audit log."
+  ].join("\n");
+}
+
+function downloadCurrentConsentProofTxt() {
+  if (!_activeConsentProofRecord) return;
+  const txt = formatConsentProofPlainText(_activeConsentProofRecord);
+  const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${_activeConsentProofRecord.consentId || "consent-proof"}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function printCurrentConsentProof() {
+  if (!_activeConsentProofRecord) return;
+  const w = window.open("", "_blank", "width=820,height=720");
+  if (!w) {
+    alert("Popup blocked — please allow popups to print or save PDF.");
+    return;
+  }
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtmlAttr(_activeConsentProofRecord.consentId || "Consent Proof")}</title><style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;} .consent-cert-box{border:1.5px solid #94a3b8;border-radius:10px;overflow:hidden;} .consent-cert-banner{background:#0f172a;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;} .consent-cert-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px;} .consent-cert-field{border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;} .consent-cert-field label{display:block;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;} .consent-cert-field .val{font-size:12.5px;font-weight:700;margin-top:2px;word-break:break-word;} .consent-hash-box{margin:0 16px 12px;padding:8px 10px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;font-family:monospace;font-size:11px;word-break:break-all;} .consent-statement-box{margin:0 16px 16px;padding:10px 12px;border:1px solid #fca5a5;border-left:3px solid #dc2626;border-radius:6px;font-size:12px;line-height:1.5;}</style></head><body>${buildConsentCertificateHtml(_activeConsentProofRecord)}<script>window.onload=function(){window.print();};</script></body></html>`);
+  w.document.close();
+}
+
+function exportTermsConsentsCsv() {
+  const list = readAdminTermsConsentsCache();
+  if (list.length === 0) {
+    alert("No Terms consent records available to export yet.");
+    return;
+  }
+  const csvEsc = v => `"${String(v === undefined || v === null ? "" : v).replace(/"/g, '""')}"`;
+  const rows = [
+    ["Consent ID", "Name", "Email", "Provider", "Policy Version", "Accepted IST", "Accepted UTC", "IP", "Country", "SHA-256 Hash", "User-Agent", "URL"].map(csvEsc).join(",")
+  ];
+  list.forEach(r => {
+    rows.push([
+      r.consentId, r.name, r.email, r.provider, r.version,
+      r.acceptedAtIst, r.acceptedAt, r.ip, r.country, r.documentHash, r.userAgent, r.pageUrl
+    ].map(csvEsc).join(","));
+  });
+  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "LiveIPO-Terms-Consent-Audit-Log.csv";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+if (typeof window !== "undefined") {
+  window.getAdminTermsConsentForEmail = getAdminTermsConsentForEmail;
+  window.renderAdminTermsConsentsTable = renderAdminTermsConsentsTable;
+  window.pullTermsConsentsFromCloud = pullTermsConsentsFromCloud;
+  window.openConsentProofModal = openConsentProofModal;
+  window.closeConsentProofModal = closeConsentProofModal;
+  window.downloadCurrentConsentProofTxt = downloadCurrentConsentProofTxt;
+  window.printCurrentConsentProof = printCurrentConsentProof;
+  window.exportTermsConsentsCsv = exportTermsConsentsCsv;
 }

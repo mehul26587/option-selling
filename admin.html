@@ -13,8 +13,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261226-6">
-  <link rel="stylesheet" href="style.css?v=20261226-6">
+  <link rel="stylesheet" href="admin.css?v=20261226-7">
+  <link rel="stylesheet" href="style.css?v=20261226-7">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -324,6 +324,38 @@
             </thead>
             <tbody id="adminUsersDetailedTableBody">
               <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="admin-card" style="margin-top: 16px; border: 1px solid #93c5fd;">
+        <div class="admin-card-head" style="background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%); border-bottom: 1px solid #bfdbfe; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <h2 style="font-size: 15.5px; color: #1e3a8a; margin: 0;">📜 User Terms &amp; Conditions Consent Audit Log (Supporting Proof)</h2>
+            <p style="font-size: 12px; color: #475569; margin: 2px 0 0;">દરેક લોગિન યુઝરે Agree કરેલા Terms &amp; Conditions નો સર્વર-વેરિફાઇડ પુરાવો (Timestamp IST, IP Address, Device, Policy Version અને SHA-256 Hash).</p>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+            <span id="adminConsentCountBadge" style="background: #dcfce7; color: #166534; border: 1px solid #86efac; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700;">0 Proofs</span>
+            <button type="button" class="btn-export" onclick="pullTermsConsentsFromCloud(true)">🔄 Refresh Proof Log</button>
+            <button type="button" class="btn-export" onclick="exportTermsConsentsCsv()">📥 Export Consents CSV</button>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table class="custom-table">
+            <thead>
+              <tr>
+                <th>Consent ID</th>
+                <th>User &amp; Email</th>
+                <th>Policy Version</th>
+                <th>Accepted (IST)</th>
+                <th>IP &amp; Country</th>
+                <th>SHA-256 Hash</th>
+                <th>Supporting Proof</th>
+              </tr>
+            </thead>
+            <tbody id="adminTermsConsentsTableBody">
+              <tr><td colspan="7" style="text-align: center; padding: 18px; color: #64748b; font-size: 12.5px;">No user consent records loaded yet. Click <strong>Refresh Proof Log</strong>.</td></tr>
             </tbody>
           </table>
         </div>
@@ -1695,10 +1727,28 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: TERMS CONSENT PROOF CERTIFICATE ==================== -->
+  <div class="admin-modal-overlay" id="adminConsentProofModalOverlay">
+    <div class="admin-modal" style="max-width: 720px;">
+      <div class="admin-modal-header">
+        <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">📜 Terms Consent Audit Certificate (Supporting Proof)</h3>
+        <button type="button" class="modal-close-btn" onclick="closeConsentProofModal()">✕</button>
+      </div>
+      <div class="admin-modal-body" id="adminConsentProofModalBody" style="padding: 16px;"></div>
+      <div class="admin-modal-footer" style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="admin-btn-primary" onclick="printCurrentConsentProof()">🖨️ Print / Save PDF</button>
+          <button type="button" class="btn-export" onclick="downloadCurrentConsentProofTxt()">📥 Download Proof (.txt)</button>
+        </div>
+        <button type="button" class="btn-export" onclick="closeConsentProofModal()">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Admin JavaScript Logic -->
-  <script src="legal-pages.js?v=20261226-6"></script>
-  <script src="option-chain-engine.js?v=20261226-6"></script>
-  <script src="script.js?v=20261226-6"></script>
-  <script src="admin.js?v=20261226-6"></script>
+  <script src="legal-pages.js?v=20261226-7"></script>
+  <script src="option-chain-engine.js?v=20261226-7"></script>
+  <script src="script.js?v=20261226-7"></script>
+  <script src="admin.js?v=20261226-7"></script>
 </body>
 </html>
