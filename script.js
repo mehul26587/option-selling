@@ -6080,7 +6080,7 @@ function ensureGoogleGsiInitialized() {
 // MANDATORY TERMS & CONDITIONS ACCEPTANCE GATE (NON-ADMIN VISITORS)
 // ==========================================
 const TERMS_GATE_STORAGE_KEY = "liveipo_terms_gate_acceptance";
-const TERMS_GATE_BASE_VERSION = "2026-12-26-v1";
+const TERMS_GATE_BASE_VERSION = "2026-12-26-v2";
 let _currentTermsGateTab = "terms";
 let _termsGateKeyGuardBound = false;
 
