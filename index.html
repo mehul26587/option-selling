@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261226-4">
+  <link rel="stylesheet" href="style.css?v=20261226-5">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -823,11 +823,50 @@
     </div>
   </div>
 
+  <!-- ==================== MANDATORY TERMS & DISCLAIMER GATE (NON-ADMIN VISITORS) ==================== -->
+  <div class="terms-gate-overlay" id="termsGateOverlay" role="dialog" aria-modal="true" aria-labelledby="termsGateTitle" style="display: none;">
+    <div class="terms-gate-card">
+      <div class="terms-gate-header">
+        <div class="terms-gate-icon">⚖️</div>
+        <div>
+          <h2 id="termsGateTitle">Terms &amp; Conditions &amp; Risk Disclosure</h2>
+          <p>Mandatory acceptance required before accessing LiveIPO Options Selling Desk</p>
+        </div>
+      </div>
+
+      <div class="terms-gate-tabs" role="tablist" aria-label="Legal Documents">
+        <button type="button" class="terms-gate-tab active" data-gate-tab="terms" onclick="switchTermsGateTab('terms')">Terms &amp; Conditions</button>
+        <button type="button" class="terms-gate-tab" data-gate-tab="disclaimer" onclick="switchTermsGateTab('disclaimer')">Disclaimer &amp; Risk</button>
+        <button type="button" class="terms-gate-tab" data-gate-tab="privacy" onclick="switchTermsGateTab('privacy')">Privacy Policy</button>
+        <a id="termsGateFullLink" class="terms-gate-full-link" href="terms.html" target="_blank" rel="noopener noreferrer">Open Full Page ↗</a>
+      </div>
+
+      <div class="terms-gate-scroll" id="termsGateBody">
+        <p style="color: #64748b; font-size: 13px;">Loading policy document...</p>
+      </div>
+
+      <div class="terms-gate-footer">
+        <label class="terms-gate-check" for="termsGateAgreeCheckbox">
+          <input type="checkbox" id="termsGateAgreeCheckbox" onchange="onTermsGateCheckboxChange()">
+          <span>I have read, understood, and agree to the <strong>Terms &amp; Conditions</strong>, <strong>Privacy Policy</strong>, and <strong>Disclaimer &amp; Risk Disclosure</strong>. I acknowledge that F&amp;O / option selling involves substantial risk and that all trading decisions are solely my responsibility.</span>
+        </label>
+
+        <div class="terms-gate-error" id="termsGateErrorMsg" style="display: none;"></div>
+
+        <div class="terms-gate-actions">
+          <button type="button" class="terms-gate-btn-decline" onclick="declineTermsGate()">Decline</button>
+          <button type="button" class="terms-gate-btn-accept" id="termsGateAcceptBtn" onclick="acceptTermsGate()" disabled>✓ Agree &amp; Continue</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="option-chain-engine.js?v=20261226-4"></script>
-  <script src="script.js?v=20261226-4"></script>
+  <script src="legal-pages.js?v=20261226-5"></script>
+  <script src="option-chain-engine.js?v=20261226-5"></script>
+  <script src="script.js?v=20261226-5"></script>
 </body>
 </html>

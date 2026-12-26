@@ -2687,6 +2687,7 @@ function logoutUser() {
 function renderAuthUI() {
   currentUser = getCurrentUser();
   const ctx = getUserAccessContext();
+  if (typeof checkAndEnforceTermsGate === "function") checkAndEnforceTermsGate();
   const loginBtn = document.getElementById("headerLoginBtn");
   const userProfile = document.getElementById("headerUserProfile");
   const sidebarUser = document.getElementById("sidebarUserWidget");
@@ -6075,7 +6076,249 @@ function ensureGoogleGsiInitialized() {
   }
 }
 
+// ==========================================
+// MANDATORY TERMS & CONDITIONS ACCEPTANCE GATE (NON-ADMIN VISITORS)
+// ==========================================
+const TERMS_GATE_STORAGE_KEY = "liveipo_terms_gate_acceptance";
+const TERMS_GATE_BASE_VERSION = "2026-12-26-v1";
+let _currentTermsGateTab = "terms";
+let _termsGateKeyGuardBound = false;
+
+function getCurrentTermsGateVersion() {
+  try {
+    const legalTs = Number(localStorage.getItem("liveipo_legal_pages_updated_at") || 0);
+    if (legalTs > 0) return `legal-${legalTs}`;
+  } catch (_) {}
+  return TERMS_GATE_BASE_VERSION;
+}
+
+function isTermsGateExempt() {
+  try {
+    if (localStorage.getItem("live_ipo_admin_logged") === "true") return true;
+    if (typeof getCurrentUser === "function") {
+      const user = getCurrentUser();
+      if (user && user.email && typeof isLifetimeOwnerEmail === "function" && isLifetimeOwnerEmail(user.email)) {
+        return true;
+      }
+    }
+  } catch (_) {}
+  return false;
+}
+
+function hasAcceptedCurrentTermsGate() {
+  try {
+    const raw = localStorage.getItem(TERMS_GATE_STORAGE_KEY);
+    if (!raw) return false;
+    const rec = JSON.parse(raw);
+    return Boolean(rec && rec.accepted === true && rec.version === getCurrentTermsGateVersion());
+  } catch (_) {
+    return false;
+  }
+}
+
+function getTermsGatePagesObject() {
+  const legal = (typeof window !== "undefined" && window.LiveIPOLegal) ? window.LiveIPOLegal : null;
+  if (!legal) return null;
+  try {
+    const raw = localStorage.getItem(legal.STORAGE_KEY || "liveipo_legal_pages_config");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        return typeof legal.normalizeLegalPages === "function" ? legal.normalizeLegalPages(parsed) : parsed;
+      }
+    }
+  } catch (_) {}
+  return legal.DEFAULT_LEGAL_PAGES || null;
+}
+
+function renderTermsGateTab(tabKey) {
+  const key = (tabKey === "privacy" || tabKey === "disclaimer") ? tabKey : "terms";
+  _currentTermsGateTab = key;
+  const bodyEl = document.getElementById("termsGateBody");
+  const fullLinkEl = document.getElementById("termsGateFullLink");
+  if (typeof document.querySelectorAll === "function") {
+    document.querySelectorAll(".terms-gate-tab").forEach(btn => {
+      const isMatch = btn && typeof btn.getAttribute === "function" && btn.getAttribute("data-gate-tab") === key;
+      if (btn && btn.classList && typeof btn.classList.toggle === "function") {
+        btn.classList.toggle("active", isMatch);
+      }
+    });
+  }
+  if (fullLinkEl) {
+    fullLinkEl.href = `${key}.html`;
+  }
+  if (!bodyEl) return;
+  const legal = (typeof window !== "undefined" && window.LiveIPOLegal) ? window.LiveIPOLegal : null;
+  const pages = getTermsGatePagesObject();
+  const page = pages && pages[key];
+  if (legal && page && typeof legal.renderLegalContentHtml === "function") {
+    bodyEl.innerHTML = `<p style="font-size:11.5px;color:#64748b;margin-bottom:10px;"><strong>${legal.escapeLegalHtml(page.title)}</strong> &bull; Effective: ${legal.escapeLegalHtml(page.effectiveDate || "")}</p>` + legal.renderLegalContentHtml(page.content);
+  } else {
+    bodyEl.innerHTML = `<p>Please review our <a href="terms.html" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>, <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>, and <a href="disclaimer.html" target="_blank" rel="noopener noreferrer">Disclaimer &amp; Risk Disclosure</a> before continuing.</p>`;
+  }
+  bodyEl.scrollTop = 0;
+}
+
+function switchTermsGateTab(tabKey) {
+  renderTermsGateTab(tabKey);
+}
+
+function setBackgroundInertForTermsGate(locked) {
+  if (typeof document === "undefined") return;
+  if (document.body && document.body.classList) {
+    if (locked && typeof document.body.classList.add === "function") document.body.classList.add("terms-gate-locked");
+    if (!locked && typeof document.body.classList.remove === "function") document.body.classList.remove("terms-gate-locked");
+  }
+  if (typeof document.querySelectorAll === "function") {
+    document.querySelectorAll(".sidebar, .main-wrapper").forEach(el => {
+      if (!el) return;
+      if (locked) {
+        if (typeof el.setAttribute === "function") el.setAttribute("inert", "");
+      } else {
+        if (typeof el.removeAttribute === "function") el.removeAttribute("inert");
+      }
+    });
+  }
+}
+
+function lockTermsGateOverlay() {
+  const overlay = document.getElementById("termsGateOverlay");
+  if (!overlay) return;
+  renderTermsGateTab(_currentTermsGateTab);
+  const cb = document.getElementById("termsGateAgreeCheckbox");
+  const acceptBtn = document.getElementById("termsGateAcceptBtn");
+  const errEl = document.getElementById("termsGateErrorMsg");
+  if (cb) cb.checked = false;
+  if (acceptBtn) acceptBtn.disabled = true;
+  if (errEl) {
+    errEl.textContent = "";
+    if (errEl.style) errEl.style.display = "none";
+  }
+  if (overlay.style) overlay.style.display = "flex";
+  setBackgroundInertForTermsGate(true);
+
+  if (!_termsGateKeyGuardBound && typeof document.addEventListener === "function") {
+    _termsGateKeyGuardBound = true;
+    document.addEventListener("keydown", (ev) => {
+      const ov = document.getElementById("termsGateOverlay");
+      if (ov && ov.style && ov.style.display !== "none" && ev && ev.key === "Escape") {
+        if (typeof ev.preventDefault === "function") ev.preventDefault();
+        if (typeof ev.stopPropagation === "function") ev.stopPropagation();
+      }
+    }, true);
+  }
+}
+
+function unlockTermsGateOverlay() {
+  const overlay = document.getElementById("termsGateOverlay");
+  if (overlay && overlay.style) overlay.style.display = "none";
+  setBackgroundInertForTermsGate(false);
+}
+
+function checkAndEnforceTermsGate() {
+  if (typeof document === "undefined") return false;
+  const overlay = document.getElementById("termsGateOverlay");
+  if (!overlay) return false;
+  if (isTermsGateExempt() || hasAcceptedCurrentTermsGate()) {
+    unlockTermsGateOverlay();
+    return false;
+  }
+  lockTermsGateOverlay();
+  return true;
+}
+
+function onTermsGateCheckboxChange() {
+  const cb = document.getElementById("termsGateAgreeCheckbox");
+  const acceptBtn = document.getElementById("termsGateAcceptBtn");
+  const errEl = document.getElementById("termsGateErrorMsg");
+  const checked = Boolean(cb && cb.checked);
+  if (acceptBtn) acceptBtn.disabled = !checked;
+  if (checked && errEl && errEl.style) {
+    errEl.textContent = "";
+    errEl.style.display = "none";
+  }
+}
+
+function declineTermsGate() {
+  const cb = document.getElementById("termsGateAgreeCheckbox");
+  const acceptBtn = document.getElementById("termsGateAcceptBtn");
+  const errEl = document.getElementById("termsGateErrorMsg");
+  if (cb) cb.checked = false;
+  if (acceptBtn) acceptBtn.disabled = true;
+  if (errEl) {
+    errEl.textContent = "⛔ Access Blocked: You must tick the checkbox and agree to the Terms & Conditions, Privacy Policy, and Disclaimer to enter this website.";
+    if (errEl.style) errEl.style.display = "block";
+  }
+  setBackgroundInertForTermsGate(true);
+}
+
+function acceptTermsGate() {
+  const cb = document.getElementById("termsGateAgreeCheckbox");
+  const errEl = document.getElementById("termsGateErrorMsg");
+  if (!cb || !cb.checked) {
+    if (errEl) {
+      errEl.textContent = "⚠️ Please tick the checkbox to agree to the Terms & Conditions and Disclaimer before submitting.";
+      if (errEl.style) errEl.style.display = "block";
+    }
+    return false;
+  }
+  let userEmail = "guest";
+  try {
+    const user = typeof getCurrentUser === "function" ? getCurrentUser() : null;
+    if (user && user.email) userEmail = String(user.email).trim().toLowerCase();
+  } catch (_) {}
+  try {
+    localStorage.setItem(TERMS_GATE_STORAGE_KEY, JSON.stringify({
+      accepted: true,
+      version: getCurrentTermsGateVersion(),
+      acceptedAt: new Date().toISOString(),
+      email: userEmail
+    }));
+  } catch (_) {}
+  unlockTermsGateOverlay();
+  return true;
+}
+
+async function syncLegalPolicyForTermsGate() {
+  const legal = (typeof window !== "undefined" && window.LiveIPOLegal) ? window.LiveIPOLegal : null;
+  if (!legal || typeof fetch !== "function") return;
+  try {
+    const prevVersion = getCurrentTermsGateVersion();
+    const res = await fetch(`${legal.WORKER_URL}/legal/get?_t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const json = await res.json();
+    if (json && json.status === "ok" && json.pages && typeof json.pages === "object") {
+      const merged = typeof legal.normalizeLegalPages === "function" ? legal.normalizeLegalPages(json.pages) : json.pages;
+      localStorage.setItem(legal.STORAGE_KEY || "liveipo_legal_pages_config", JSON.stringify(merged));
+      if (Number(json.updatedAt) > 0) {
+        localStorage.setItem(legal.STORAGE_TS_KEY || "liveipo_legal_pages_updated_at", String(json.updatedAt));
+      }
+      const nextVersion = getCurrentTermsGateVersion();
+      if (nextVersion !== prevVersion) {
+        checkAndEnforceTermsGate();
+      } else {
+        const overlay = document.getElementById("termsGateOverlay");
+        if (overlay && overlay.style && overlay.style.display !== "none") {
+          renderTermsGateTab(_currentTermsGateTab);
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+if (typeof window !== "undefined") {
+  window.checkAndEnforceTermsGate = checkAndEnforceTermsGate;
+  window.switchTermsGateTab = switchTermsGateTab;
+  window.onTermsGateCheckboxChange = onTermsGateCheckboxChange;
+  window.declineTermsGate = declineTermsGate;
+  window.acceptTermsGate = acceptTermsGate;
+  window.isTermsGateExempt = isTermsGateExempt;
+  window.hasAcceptedCurrentTermsGate = hasAcceptedCurrentTermsGate;
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  checkAndEnforceTermsGate();
+  syncLegalPolicyForTermsGate();
   renderAuthUI();
   syncFrontendPlanCards();
   loadDashboardData();
@@ -6254,6 +6497,8 @@ if (typeof window !== "undefined") {
     } else if (ev && (ev.key === "liveipo_users_db" || ev.key === "liveipo_payments_db" || String(ev.key || "").startsWith("liveipo_user_"))) {
       renderAuthUI();
       loadDashboardData();
+    } else if (ev && (ev.key === "live_ipo_admin_logged" || ev.key === "liveipo_legal_pages_updated_at" || ev.key === "liveipo_terms_gate_acceptance")) {
+      if (typeof checkAndEnforceTermsGate === "function") checkAndEnforceTermsGate();
     }
   });
 }
