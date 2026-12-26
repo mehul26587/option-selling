@@ -3833,7 +3833,7 @@ function buildTradeShareCaption(trade, opts) {
   const pnlText = `${totalProfit >= 0 ? "+" : "-"}₹${Math.abs(totalProfit).toLocaleString("en-IN")}`;
 
   const lines = [
-    `${isLive ? "🟢 LIVE TRADE ALERT" : "✅ CLOSED TRADE UPDATE"} | ${commonId}`,
+    `${isLive ? "🟢 ACTIVE DRAFT POSITION" : "✅ CLOSED DRAFT POSITION"} | ${commonId}`,
     `📊 ${trade.index || "NIFTY"} — ${trade.strategy || "LiveIPO Pro"}${trade.tradeName ? ` (${trade.tradeName})` : ""}`,
     `📅 Date: ${trade.date || "--"} | Expiry: ${expText}`
   ];
@@ -3952,7 +3952,7 @@ function renderTradeScreenshotPng(trade, opts) {
   ctx.fillText("Institutional Options Selling Desk  •  SEBI Educational & Analytical Portal", cardX + 104, cardY + 84);
 
   // Status Pill & Trade ID Pill on right
-  const statusText = isLive ? "●  LIVE POSITION" : "✓  CLOSED TRADE";
+  const statusText = isLive ? "●  ACTIVE DRAFT POSITION" : "✓  CLOSED DRAFT POSITION";
   ctx.font = `700 15px ${fontStack}`;
   const statusW = Math.max(166, ctx.measureText(statusText).width + 36);
   const statusX = cardX + cardW - 28 - statusW;
@@ -4310,7 +4310,7 @@ function renderFullSensibullAnalyticsPng(trade, opts) {
   ctx.fillText(fitCanvasText(ctx, subTitleTxt, 680), cardX + 96, cardY + 76);
 
   // Header Right Pills
-  const statusText = isLive ? "●  LIVE POSITION" : "✓  CLOSED TRADE";
+  const statusText = isLive ? "●  ACTIVE DRAFT POSITION" : "✓  CLOSED DRAFT POSITION";
   ctx.font = `700 14px ${fontStack}`;
   const statusW = Math.max(158, ctx.measureText(statusText).width + 32);
   const statusX = cardX + cardW - 24 - statusW;

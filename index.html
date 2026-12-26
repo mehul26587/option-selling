@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261226-7">
+  <link rel="stylesheet" href="style.css?v=20261226-8">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -364,7 +364,7 @@
         <div class="phase-shell-header">
           <div>
             <h2>Trade History</h2>
-            <p>Live / New Trades pushed from Admin Terminal automatically move to Trade History &amp; PNL Analysis upon closing.</p>
+            <p>Active Draft Positions published from Admin Terminal automatically move to Closed Draft Positions &amp; PNL Analysis upon closing.</p>
           </div>
           <span class="phase-stage-badge" id="liveTradeStatusPill">Live Sync Active</span>
         </div>
@@ -373,11 +373,11 @@
         <div class="trade-history-basket-card" id="liveNewTradeSection" style="margin-top: 0; margin-bottom: 22px; border: 1.5px solid #86efac;">
           <div class="trade-filter-bar" style="background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 100%); border-bottom: 1px solid #bbf7d0;">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <h3 style="font-size: 15.5px; font-weight: 700; color: #065f46; margin: 0;">🟢 Live Trade / New Trade</h3>
-              <span class="badge-status-live"><span class="live-pulse-dot"></span> PREMIUM SIGNALS</span>
+              <h3 style="font-size: 15.5px; font-weight: 700; color: #065f46; margin: 0;">🟢 Active Draft Positions</h3>
+              <span class="badge-status-live"><span class="live-pulse-dot"></span> ACTIVE DRAFT</span>
             </div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <span id="liveNewTradeCountBadge" style="font-size: 12px; font-weight: 700; color: #047857;">0 Active Trades</span>
+              <span id="liveNewTradeCountBadge" style="font-size: 12px; font-weight: 700; color: #047857;">0 Active Draft Positions</span>
               <button type="button" class="btn-export" onclick="handleProtectedCsvDownload()" style="padding: 4px 10px; font-size: 11.5px;">📥 Download CSV</button>
             </div>
           </div>
@@ -411,7 +411,7 @@
 
         <!-- Section A: Trade Summary Cards (6 Required Metrics from Closed Trades) -->
         <div class="section-head" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-          <h3 id="thSummaryHeading" style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0;">A. Trade Summary (Closed / Exited Trades)</h3>
+          <h3 id="thSummaryHeading" style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0;">A. Closed Draft Positions Summary</h3>
           <div id="tradeHistoryScopeSwitcher" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
             <button type="button" id="thScopeOverallBtn" onclick="setTradeHistoryScope('overall')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">🌐 Overall Trades (Mark Executed)</button>
             <button type="button" id="thScopeMyBtn" onclick="setTradeHistoryScope('my')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">👤 My Executed Trades Only</button>
@@ -448,7 +448,7 @@
         <div class="trade-history-basket-card" style="margin-top: 20px;">
           <div class="trade-filter-bar">
             <div style="display: flex; align-items: center; gap: 10px;">
-              <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">B. Trade History Table</h3>
+              <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">B. Closed Draft Positions</h3>
             </div>
             <div class="trade-filter-controls">
               <input type="text" id="thSearchTradeId" class="filter-control-input" placeholder="Trade ID (TRD-101)" aria-label="Search or View Trade ID" oninput="renderFrontendTradeHistoryPage()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); if(typeof lookupAndOpenTradeById==='function') lookupAndOpenTradeById('thSearchTradeId'); }" style="width: 148px;">
@@ -876,8 +876,8 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="legal-pages.js?v=20261226-7"></script>
-  <script src="option-chain-engine.js?v=20261226-7"></script>
-  <script src="script.js?v=20261226-7"></script>
+  <script src="legal-pages.js?v=20261226-8"></script>
+  <script src="option-chain-engine.js?v=20261226-8"></script>
+  <script src="script.js?v=20261226-8"></script>
 </body>
 </html>

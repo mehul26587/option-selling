@@ -3265,7 +3265,7 @@ function loadDashboardData() {
       dashClosedEl.textContent = formatSignedInr(overallClosedPnl);
       dashClosedEl.style.color = overallClosedPnl >= 0 ? "#059669" : "#dc2626";
     }
-    if (dashClosedSubEl) dashClosedSubEl.textContent = `All ${closedBaskets.length} Admin closed trades`;
+    if (dashClosedSubEl) dashClosedSubEl.textContent = `All ${closedBaskets.length} Closed Draft Positions`;
     if (dashAccEl) dashAccEl.textContent = `${overallAccPct}%`;
     if (dashAccSubEl) dashAccSubEl.textContent = "Overall closed basket success rate";
   }
@@ -3936,8 +3936,8 @@ function buildGroupedBasketRowsHtml(trades, opts) {
 
         const adminBtns = showAdminButtons
           ? (isLive
-              ? `<br><button class="oc-act-btn btn-s" style="margin-top:4px; font-size:10px; padding:3px 8px;" onclick="exitMultiStrikeTrade('${safeCommonId}')" title="Exit Position">Exit Trade</button>`
-              : `<br><button class="oc-act-btn btn-b" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="reopenMultiStrikeTrade('${safeCommonId}')" title="Re-open Live">Reopen</button>`)
+              ? `<br><button class="oc-act-btn btn-s" style="margin-top:4px; font-size:10px; padding:3px 8px;" onclick="exitMultiStrikeTrade('${safeCommonId}')" title="Close Draft Position">Close Draft</button>`
+              : `<br><button class="oc-act-btn btn-b" style="margin-top:4px; font-size:10px; padding:2px 6px;" onclick="reopenMultiStrikeTrade('${safeCommonId}')" title="Re-open Active Draft">Reopen</button>`)
           : "";
 
         let execToggleBtn = "";
@@ -3947,7 +3947,7 @@ function buildGroupedBasketRowsHtml(trades, opts) {
         }
 
         html += `<td rowspan="${legCount}" style="white-space:nowrap;">
-          ${isLive ? '<span class="badge-status-live"><span class="live-pulse-dot"></span> LIVE</span>' : '<span class="badge-status-closed">CLOSED</span>'}
+          ${isLive ? '<span class="badge-status-live"><span class="live-pulse-dot"></span> ACTIVE DRAFT</span>' : '<span class="badge-status-closed">CLOSED DRAFT</span>'}
           ${adminBtns}${execToggleBtn}
         </td>`;
 
@@ -4030,7 +4030,7 @@ function renderMultiStrikeTradeHistoryTable() {
       showNewOnFirst: true,
       priceField: "ltp",
       emptyColspan: 16,
-      emptyMessage: query ? `No live trade matching "${escapePlanHtml(query)}".` : "No active LIVE trades right now. Click '+ Add New Trade' to publish one."
+      emptyMessage: query ? `No active draft position matching "${escapePlanHtml(query)}".` : "No Active Draft Positions right now. Click '+ Publish New Trade' to add one."
     });
 
     const closedHtml = buildGroupedBasketRowsHtml(closedTrades, {
@@ -4038,7 +4038,7 @@ function renderMultiStrikeTradeHistoryTable() {
       showAdminButtons: true,
       priceField: "exitPrice",
       emptyColspan: 16,
-      emptyMessage: query ? `No closed trade matching "${escapePlanHtml(query)}".` : "No closed trades yet — exited trades appear here automatically."
+      emptyMessage: query ? `No closed draft position matching "${escapePlanHtml(query)}".` : "No Closed Draft Positions yet — closed draft positions appear here automatically."
     });
 
     if (adminLiveTbody) adminLiveTbody.innerHTML = liveHtml;
@@ -4050,9 +4050,9 @@ function renderMultiStrikeTradeHistoryTable() {
       const el = document.getElementById(id);
       if (el) el.textContent = text;
     };
-    setBadge("adminStrategyLiveCountBadge", `${liveTrades.length} Live`);
+    setBadge("adminStrategyLiveCountBadge", `${liveTrades.length} Active`);
     setBadge("adminStrategyClosedCountBadge", `${closedTrades.length} Closed`);
-    setBadge("adminOverviewLiveCountBadge", `${liveTrades.length} Live`);
+    setBadge("adminOverviewLiveCountBadge", `${liveTrades.length} Active`);
     setBadge("adminOverviewClosedCountBadge", `${closedTrades.length} Closed`);
     setBadge("adminStatTrades", String(trades.length));
 
@@ -4092,7 +4092,7 @@ function exitMultiStrikeTrade(tradeKeyOrNo) {
   if (!trade) return;
   const commonId = getCommonTradeId(trade);
 
-  if (confirm(`Are you sure you want to EXIT ${commonId}? Status will be automatically marked as CLOSED and moved to Trade History & PNL Analysis.`)) {
+  if (confirm(`Are you sure you want to CLOSE ${commonId}? Status will be automatically marked as CLOSED DRAFT and moved to Closed Draft Positions & PNL Analysis.`)) {
     const nowParts = getISTNowParts();
     trade.status = "CLOSED";
     trade.exitDateIso = nowParts.isoDate;
@@ -4116,7 +4116,7 @@ function exitMultiStrikeTrade(tradeKeyOrNo) {
     if (typeof window.notifyTradeToTelegram === "function") {
       window.notifyTradeToTelegram(trade, "CLOSED", "Position Exited (Closed)");
     }
-    showToast(`✓ ${commonId} CLOSED! Moved to Trade History & updated in PNL Analysis (₹${(trade.totalProfit || 0).toLocaleString("en-IN")}).`);
+    showToast(`✓ ${commonId} CLOSED! Moved to Closed Draft Positions & updated in PNL Analysis (₹${(trade.totalProfit || 0).toLocaleString("en-IN")}).`);
   }
 }
 
@@ -4856,7 +4856,7 @@ function renderFrontendTradeHistoryPage() {
     : liveTrades;
 
   if (liveBadge) {
-    liveBadge.textContent = `${liveTrades.length} Active Trade${liveTrades.length === 1 ? "" : "s"}`;
+    liveBadge.textContent = `${liveTrades.length} Active Draft Position${liveTrades.length === 1 ? "" : "s"}`;
   }
   if (liveBody) {
     liveBody.innerHTML = buildGroupedBasketRowsHtml(visibleLiveTrades, {
@@ -4868,8 +4868,8 @@ function renderFrontendTradeHistoryPage() {
       priceField: "ltp",
       emptyColspan: 14,
       emptyMessage: filterTradeId
-        ? `No active LIVE trade matching "${escapePlanHtml(filterTradeId)}".`
-        : "No active LIVE trade right now &mdash; any new trade published from Admin Panel will appear here automatically."
+        ? `No active draft position matching "${escapePlanHtml(filterTradeId)}".`
+        : "No Active Draft Positions right now &mdash; any new draft position published from Admin Panel will appear here automatically."
     });
   }
 
@@ -4879,8 +4879,8 @@ function renderFrontendTradeHistoryPage() {
     : closedTrades;
   if (thHeading) {
     thHeading.textContent = (ctx.isLoggedIn && thScope === "my")
-      ? `A. My Executed Trade Summary (${scopedClosedTrades.length} Taken)`
-      : `A. Overall Platform Trade Summary (${closedTrades.length} Common Trades)`;
+      ? `A. My Executed Draft Positions Summary (${scopedClosedTrades.length} Taken)`
+      : `A. Closed Draft Positions Summary (${closedTrades.length} Common Positions)`;
   }
 
   let sumProfit = 0;
@@ -4956,8 +4956,8 @@ function renderFrontendTradeHistoryPage() {
   const emptyHistoryMsg = (ctx.isLoggedIn && thScope === "my" && closedTrades.length > 0 && myTakenClosedCount === 0)
     ? `You haven't marked any Closed trade as Executed yet (My Closed P&amp;L is ₹0). <button type="button" class="btn-select-plan" style="width:auto; display:inline-block; padding:4px 12px; font-size:12px; margin-left:6px;" onclick="setTradeHistoryScope('overall')">Mark Trades Executed / Not</button>`
     : (closedTrades.length === 0
-        ? "No closed trades yet &mdash; once Admin closes a LIVE trade, it moves here automatically."
-        : "No closed trades match your selected Trade ID / Date / Profit-Loss filter.");
+        ? "No Closed Draft Positions yet &mdash; once Admin closes an Active Draft Position, it moves here automatically."
+        : "No Closed Draft Positions match your selected Trade ID / Date / Profit-Loss filter.");
 
   histBody.innerHTML = buildGroupedBasketRowsHtml(orderedClosed, {
     isSubscriber: true,

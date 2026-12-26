@@ -13,8 +13,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261226-7">
-  <link rel="stylesheet" href="style.css?v=20261226-7">
+  <link rel="stylesheet" href="admin.css?v=20261226-8">
+  <link rel="stylesheet" href="style.css?v=20261226-8">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -211,9 +211,9 @@
       <div class="trade-history-basket-card admin-live-trades-card">
         <div class="table-toolbar admin-live-trades-toolbar">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <h2 style="font-size: 15px; font-weight: 600; color: #065f46; margin: 0;">🟢 Live Trades / Active Positions</h2>
-            <span class="badge-status-live"><span class="live-pulse-dot"></span> LIVE POSITIONS</span>
-            <span id="adminOverviewLiveCountBadge" class="admin-section-count-pill live">0 Live</span>
+            <h2 style="font-size: 15px; font-weight: 600; color: #065f46; margin: 0;">🟢 Active Draft Positions</h2>
+            <span class="badge-status-live"><span class="live-pulse-dot"></span> ACTIVE DRAFT</span>
+            <span id="adminOverviewLiveCountBadge" class="admin-section-count-pill live">0 Active</span>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
             <div class="trade-lookup-bar">
@@ -221,7 +221,7 @@
               <button type="button" class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="if(typeof lookupAndOpenTradeById==='function') lookupAndOpenTradeById('adminTradeIdSearchInput')">👁 View ID</button>
             </div>
             <button class="admin-btn-primary" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); font-weight: 600; font-size: 12px; padding: 6px 12px;" onclick="openPublishBasketTradeModal()">+ Publish New Trade</button>
-            <button class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="exportMultiStrikeTradesCSV('LIVE')">📥 Export Live CSV</button>
+            <button class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="exportMultiStrikeTradesCSV('LIVE')">📥 Export Active Draft CSV</button>
           </div>
         </div>
         <div class="table-responsive">
@@ -256,12 +256,12 @@
       <div class="trade-history-basket-card admin-closed-trades-card">
         <div class="table-toolbar admin-closed-trades-toolbar">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <h2 style="font-size: 15px; font-weight: 600; color: #1e293b; margin: 0;">📑 Closed Trades / Trade History</h2>
-            <span class="badge-status-closed">CLOSED HISTORY</span>
+            <h2 style="font-size: 15px; font-weight: 600; color: #1e293b; margin: 0;">📑 Closed Draft Positions</h2>
+            <span class="badge-status-closed">CLOSED DRAFT</span>
             <span id="adminOverviewClosedCountBadge" class="admin-section-count-pill closed">0 Closed</span>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-            <button class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="exportMultiStrikeTradesCSV('CLOSED')">📥 Export Closed CSV</button>
+            <button class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="exportMultiStrikeTradesCSV('CLOSED')">📥 Export Closed Draft CSV</button>
           </div>
         </div>
         <div class="table-responsive">
@@ -455,16 +455,16 @@
       <div class="trade-history-basket-card admin-live-trades-card">
         <div class="table-toolbar admin-live-trades-toolbar">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <h2 style="font-size: 15px; font-weight: 600; color: #065f46; margin: 0;">🟢 Live Trades / Active Positions (3 Strikes per Single Trade)</h2>
-            <span class="badge-status-live"><span class="live-pulse-dot"></span> LIVE POSITIONS</span>
-            <span id="adminStrategyLiveCountBadge" class="admin-section-count-pill live">0 Live</span>
+            <h2 style="font-size: 15px; font-weight: 600; color: #065f46; margin: 0;">🟢 Active Draft Positions (3 Strikes per Single Trade)</h2>
+            <span class="badge-status-live"><span class="live-pulse-dot"></span> ACTIVE DRAFT</span>
+            <span id="adminStrategyLiveCountBadge" class="admin-section-count-pill live">0 Active</span>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
             <div class="trade-lookup-bar">
               <input type="text" id="adminStrategyTradeIdSearchInput" class="trade-lookup-input" placeholder="Search / View ID (TRD-101)" oninput="if(typeof syncAdminTradeSearchQuery==='function'){ syncAdminTradeSearchQuery(this.value, 'adminStrategyTradeIdSearchInput'); } else if(typeof renderMultiStrikeTradeHistoryTable==='function'){ renderMultiStrikeTradeHistoryTable(); }" onkeydown="if(event.key==='Enter'){ event.preventDefault(); if(typeof lookupAndOpenTradeById==='function') lookupAndOpenTradeById('adminStrategyTradeIdSearchInput'); }">
               <button type="button" class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="if(typeof lookupAndOpenTradeById==='function') lookupAndOpenTradeById('adminStrategyTradeIdSearchInput')">👁 View ID</button>
             </div>
-            <button class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="exportMultiStrikeTradesCSV('LIVE')">📥 Export Live CSV</button>
+            <button class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="exportMultiStrikeTradesCSV('LIVE')">📥 Export Active Draft CSV</button>
           </div>
         </div>
         <div class="table-responsive">
@@ -500,12 +500,12 @@
       <div class="trade-history-basket-card admin-closed-trades-card">
         <div class="table-toolbar admin-closed-trades-toolbar">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <h2 style="font-size: 15px; font-weight: 600; color: #1e293b; margin: 0;">📑 Closed Trades / Trade History (3 Strikes per Single Trade)</h2>
-            <span class="badge-status-closed">CLOSED HISTORY</span>
+            <h2 style="font-size: 15px; font-weight: 600; color: #1e293b; margin: 0;">📑 Closed Draft Positions (3 Strikes per Single Trade)</h2>
+            <span class="badge-status-closed">CLOSED DRAFT</span>
             <span id="adminStrategyClosedCountBadge" class="admin-section-count-pill closed">0 Closed</span>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-            <button class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="exportMultiStrikeTradesCSV('CLOSED')">📥 Export Closed CSV</button>
+            <button class="btn-export" style="font-size: 11.5px; padding: 5px 10px;" onclick="exportMultiStrikeTradesCSV('CLOSED')">📥 Export Closed Draft CSV</button>
           </div>
         </div>
         <div class="table-responsive">
@@ -1746,9 +1746,9 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="legal-pages.js?v=20261226-7"></script>
-  <script src="option-chain-engine.js?v=20261226-7"></script>
-  <script src="script.js?v=20261226-7"></script>
-  <script src="admin.js?v=20261226-7"></script>
+  <script src="legal-pages.js?v=20261226-8"></script>
+  <script src="option-chain-engine.js?v=20261226-8"></script>
+  <script src="script.js?v=20261226-8"></script>
+  <script src="admin.js?v=20261226-8"></script>
 </body>
 </html>
