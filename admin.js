@@ -5659,6 +5659,44 @@ async function pullTermsConsentsFromCloud(showNotify) {
   return readAdminTermsConsentsCache();
 }
 
+function parseConsentStatementParts(rawText) {
+  const clean = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!clean) return { intro: "--", points: [] };
+  const idx = clean.indexOf("(1)");
+  if (idx === -1) return { intro: clean, points: [] };
+  const intro = clean.slice(0, idx).trim();
+  const rest = clean.slice(idx).trim();
+  const parts = rest.split(/(?=\(\d+\)\s)/).map(p => p.trim()).filter(Boolean);
+  const points = parts.map(p => p
+    .replace(/^\(\d+\)\s*/, "")
+    .replace(/;\s*and\s*$/i, ".")
+    .replace(/;\s*$/, ".")
+    .trim()
+  ).filter(Boolean);
+  return { intro, points };
+}
+
+function formatConsentStatementHtml(rawText) {
+  const esc = s => escapeHtmlAttr(s === undefined || s === null ? "" : String(s));
+  const { intro, points } = parseConsentStatementParts(rawText);
+  if (points.length === 0) return `<div>${esc(intro)}</div>`;
+  return `
+    ${intro ? `<div class="consent-statement-intro">${esc(intro)}</div>` : ""}
+    <ol class="consent-statement-list">
+      ${points.map(pt => `<li>${esc(pt)}</li>`).join("")}
+    </ol>
+  `;
+}
+
+function formatConsentStatementPlainText(rawText) {
+  const { intro, points } = parseConsentStatementParts(rawText);
+  if (points.length === 0) return intro;
+  const lines = [];
+  if (intro) lines.push(intro);
+  points.forEach((pt, i) => lines.push(`  ${i + 1}. ${pt}`));
+  return lines.join("\n");
+}
+
 function buildConsentCertificateHtml(rec) {
   const esc = s => escapeHtmlAttr(s === undefined || s === null ? "" : String(s));
   return `
@@ -5685,7 +5723,7 @@ function buildConsentCertificateHtml(rec) {
       <div style="padding: 0 16px 6px; font-size: 10.5px; font-weight: 800; color: #64748b; text-transform: uppercase;">Tamper-Evident SHA-256 Integrity Hash</div>
       <div class="consent-hash-box">${esc(rec.documentHash || "--")}</div>
       <div style="padding: 0 16px 6px; font-size: 10.5px; font-weight: 800; color: #991b1b; text-transform: uppercase;">Exact Declaration Agreed &amp; Submitted By User</div>
-      <div class="consent-statement-box">${esc(rec.consentStatement || "--")}</div>
+      <div class="consent-statement-box">${formatConsentStatementHtml(rec.consentStatement || "--")}</div>
     </div>
   `;
 }
@@ -5727,7 +5765,7 @@ function formatConsentProofPlainText(rec) {
     `SHA-256 Hash         : ${rec.documentHash || "--"}`,
     "----------------------------------------------------------------",
     "EXACT DECLARATION AGREED & SUBMITTED BY USER:",
-    rec.consentStatement || "--",
+    formatConsentStatementPlainText(rec.consentStatement || "--"),
     "----------------------------------------------------------------",
     "Generated from server-verified Cloudflare KV audit log."
   ].join("\n");
@@ -5754,7 +5792,7 @@ function printCurrentConsentProof() {
     alert("Popup blocked — please allow popups to print or save PDF.");
     return;
   }
-  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtmlAttr(_activeConsentProofRecord.consentId || "Consent Proof")}</title><style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;} .consent-cert-box{border:1.5px solid #94a3b8;border-radius:10px;overflow:hidden;} .consent-cert-banner{background:#0f172a;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;} .consent-cert-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px;} .consent-cert-field{border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;} .consent-cert-field label{display:block;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;} .consent-cert-field .val{font-size:12.5px;font-weight:700;margin-top:2px;word-break:break-word;} .consent-hash-box{margin:0 16px 12px;padding:8px 10px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;font-family:monospace;font-size:11px;word-break:break-all;} .consent-statement-box{margin:0 16px 16px;padding:10px 12px;border:1px solid #fca5a5;border-left:3px solid #dc2626;border-radius:6px;font-size:12px;line-height:1.5;}</style></head><body>${buildConsentCertificateHtml(_activeConsentProofRecord)}<script>window.onload=function(){window.print();};</script></body></html>`);
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtmlAttr(_activeConsentProofRecord.consentId || "Consent Proof")}</title><style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0f172a;} .consent-cert-box{border:1.5px solid #94a3b8;border-radius:10px;overflow:hidden;} .consent-cert-banner{background:#0f172a;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;} .consent-cert-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px;} .consent-cert-field{border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;} .consent-cert-field label{display:block;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;} .consent-cert-field .val{font-size:12.5px;font-weight:700;margin-top:2px;word-break:break-word;} .consent-hash-box{margin:0 16px 12px;padding:8px 10px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;font-family:monospace;font-size:11px;word-break:break-all;} .consent-statement-box{margin:0 16px 16px;padding:10px 12px;border:1px solid #fca5a5;border-left:3px solid #dc2626;border-radius:6px;font-size:12px;line-height:1.55;} .consent-statement-intro{font-weight:700;margin-bottom:6px;} .consent-statement-list{margin:0;padding-left:18px;} .consent-statement-list li{margin-bottom:5px;}</style></head><body>${buildConsentCertificateHtml(_activeConsentProofRecord)}<script>window.onload=function(){window.print();};</script></body></html>`);
   w.document.close();
 }
 
@@ -5789,6 +5827,8 @@ if (typeof window !== "undefined") {
   window.getAdminTermsConsentForEmail = getAdminTermsConsentForEmail;
   window.renderAdminTermsConsentsTable = renderAdminTermsConsentsTable;
   window.pullTermsConsentsFromCloud = pullTermsConsentsFromCloud;
+  window.formatConsentStatementHtml = formatConsentStatementHtml;
+  window.formatConsentStatementPlainText = formatConsentStatementPlainText;
   window.openConsentProofModal = openConsentProofModal;
   window.closeConsentProofModal = closeConsentProofModal;
   window.downloadCurrentConsentProofTxt = downloadCurrentConsentProofTxt;
