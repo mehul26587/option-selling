@@ -4018,6 +4018,7 @@ function renderMultiStrikeTradeHistoryTable() {
     setBadge("adminStrategyClosedCountBadge", `${closedTrades.length} Closed`);
     setBadge("adminOverviewLiveCountBadge", `${liveTrades.length} Live`);
     setBadge("adminOverviewClosedCountBadge", `${closedTrades.length} Closed`);
+    setBadge("adminStatTrades", String(trades.length));
 
     if (adminLegacyTbody || adminOverviewLegacyTbody) {
       const combinedHtml = buildGroupedBasketRowsHtml(adminFiltered, {

@@ -143,6 +143,7 @@ function getAdminPayments() {
 function refreshAdminDashboard() {
   const users = getAdminUsers();
   const trades = getAdminTrades();
+  const publishedCalls = typeof getMultiStrikeTrades === "function" ? getMultiStrikeTrades() : trades;
   const payments = getAdminPayments();
 
   // Metrics
@@ -168,7 +169,7 @@ function refreshAdminDashboard() {
   if (totalUsersEl) totalUsersEl.textContent = users.length;
   if (activeSubsEl) activeSubsEl.textContent = activeSubs;
   if (totalRevEl) totalRevEl.textContent = `₹${totalRev.toLocaleString("en-IN")}`;
-  if (totalTradesEl) totalTradesEl.textContent = trades.length;
+  if (totalTradesEl) totalTradesEl.textContent = String(Array.isArray(publishedCalls) ? publishedCalls.length : 0);
 
   // Render Sub-Views
   renderUsersTable(users);
