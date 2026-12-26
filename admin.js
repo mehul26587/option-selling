@@ -3203,8 +3203,7 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
     let hasAuthoritativeCloudUsers = false;
     if (workerAdminKey) {
       try {
-        const emailsParam = localUsers.map(u => String((u && u.email) || "").trim().toLowerCase()).filter(Boolean).join(",");
-        const res = await fetch(`${workerUrl}/user/trades/all?emails=${encodeURIComponent(emailsParam)}`, {
+        const res = await fetch(`${workerUrl}/user/trades/all?_t=${Date.now()}`, {
           headers: { "x-admin-key": workerAdminKey },
           cache: "no-store"
         });
@@ -3272,7 +3271,8 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
             JSON.stringify(mergedUsers[idx].status || "") !== JSON.stringify(profileUpdate.status || "") ||
             JSON.stringify(mergedUsers[idx].telegramInviteStatus || "") !== JSON.stringify(profileUpdate.telegramInviteStatus || "") ||
             JSON.stringify(mergedUsers[idx].telegramInviteLink || "") !== JSON.stringify(profileUpdate.telegramInviteLink || "") ||
-            !mergedUsers[idx].provider) {
+            (mergedUsers[idx].name || "") !== (profileUpdate.name || "") ||
+            (mergedUsers[idx].provider || "") !== (profileUpdate.provider || "")) {
           mergedUsers[idx] = { ...mergedUsers[idx], ...profileUpdate };
           usersChanged = true;
         }
@@ -3308,13 +3308,29 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
     let finalUsers = mergedUsers;
     if (hasAuthoritativeCloudUsers) {
       const cloudEmailSet = new Set(cloudUsersPayload.map(cu => String((cu && cu.email) || "").trim().toLowerCase()).filter(Boolean));
+      const removedEmails = [];
       const pruned = mergedUsers.filter(u => {
         const em = String((u && u.email) || "").trim().toLowerCase();
-        return em && (cloudEmailSet.has(em) || isAdminLifetimeOwner(em));
+        const keep = em && (cloudEmailSet.has(em) || isAdminLifetimeOwner(em));
+        if (!keep && em) removedEmails.push(em);
+        return keep;
       });
       if (pruned.length !== mergedUsers.length) {
         finalUsers = pruned;
         usersChanged = true;
+        let currentPortalEmail = "";
+        try {
+          const cu = JSON.parse(localStorage.getItem("live_ipo_current_user") || "null");
+          currentPortalEmail = cu && cu.email ? String(cu.email).trim().toLowerCase() : "";
+        } catch (_) {}
+        removedEmails.forEach(rem => {
+          if (rem !== currentPortalEmail) {
+            try {
+              localStorage.removeItem(`liveipo_user_${rem}`);
+              localStorage.removeItem(`liveipo_user_${rem}_trades_updated_at`);
+            } catch (_) {}
+          }
+        });
       }
     }
 

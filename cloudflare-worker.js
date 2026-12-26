@@ -1848,13 +1848,6 @@ export default {
       if (!kv) return jsonResponse({ status: "error", error: "KV is not bound." }, 501);
 
       const emailSet = new Set(["mehul26587@gmail.com"]);
-      const extraEmailsRaw = String(url.searchParams.get("emails") || "").trim();
-      if (extraEmailsRaw) {
-        extraEmailsRaw.split(",").forEach(e => {
-          const clean = String(e || "").trim().toLowerCase();
-          if (clean && clean.includes("@")) emailSet.add(clean);
-        });
-      }
 
       const dirList = (await kv.get("users_directory", { type: "json" })) || [];
       const dirMap = {};
