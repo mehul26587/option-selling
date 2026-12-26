@@ -22,6 +22,12 @@ function handleAdminLogout() {
 let selectedUserForExpiry = null;
 let currentAdminTab = "overview";
 const ADMIN_LIFETIME_OWNER_EMAILS = new Set(["mehul26587@gmail.com"]);
+const LEGACY_DUMMY_SEED_EMAILS = new Set([
+  "trader.rahul@gmail.com",
+  "mehul.investor@gmail.com",
+  "sanjay.options@yahoo.com"
+]);
+const LEGACY_DUMMY_SEED_INVOICES = new Set(["INV-928104", "INV-817263"]);
 
 function isAdminLifetimeOwner(email) {
   return ADMIN_LIFETIME_OWNER_EMAILS.has(String(email || "").trim().toLowerCase());
@@ -44,42 +50,18 @@ function getAdminUsers() {
     }
   } catch (e) {}
 
-  if (!hadStored) {
-    list = [
-      {
-        email: "trader.rahul@gmail.com",
-        name: "Rahul Sharma",
-        plan: "Gold Pro",
-        planId: "gold",
-        startDate: new Date().toISOString().split("T")[0],
-        expiryDate: new Date(Date.now() + 45 * 86400000).toISOString().split("T")[0],
-        subscriptionVerified: true,
-        status: "ACTIVE",
-        lastActive: new Date().toISOString()
-      },
-      {
-        email: "mehul.investor@gmail.com",
-        name: "Mehul Patel",
-        plan: "Premium Elite",
-        planId: "premium",
-        startDate: new Date().toISOString().split("T")[0],
-        expiryDate: new Date(Date.now() + 180 * 86400000).toISOString().split("T")[0],
-        subscriptionVerified: true,
-        status: "ACTIVE",
-        lastActive: new Date().toISOString()
-      },
-      {
-        email: "sanjay.options@yahoo.com",
-        name: "Sanjay Dave",
-        plan: "Basic Starter",
-        planId: "basic",
-        startDate: new Date(Date.now() - 32 * 86400000).toISOString().split("T")[0],
-        expiryDate: new Date(Date.now() - 2 * 86400000).toISOString().split("T")[0],
-        subscriptionVerified: true,
-        status: "EXPIRED",
-        lastActive: new Date().toISOString()
-      }
-    ];
+  let cleanedDummy = false;
+  if (hadStored) {
+    const filtered = list.filter(u => {
+      const em = String((u && u.email) || "").trim().toLowerCase();
+      return em && !LEGACY_DUMMY_SEED_EMAILS.has(em);
+    });
+    if (filtered.length !== list.length) {
+      list = filtered;
+      cleanedDummy = true;
+    }
+  } else {
+    list = [];
   }
 
   let updatedLifetime = false;
@@ -118,7 +100,7 @@ function getAdminUsers() {
     }
   });
 
-  if (!hadStored || updatedLifetime) {
+  if (!hadStored || updatedLifetime || cleanedDummy) {
     localStorage.setItem("liveipo_users_db", JSON.stringify(list));
   }
   return list;
@@ -142,33 +124,20 @@ function getAdminTrades() {
 function getAdminPayments() {
   try {
     const raw = localStorage.getItem("liveipo_payments_db");
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed.filter(p => !p || !LEGACY_DUMMY_SEED_INVOICES.has(String(p.invoiceId || "").trim()));
+        if (cleaned.length !== parsed.length) {
+          localStorage.setItem("liveipo_payments_db", JSON.stringify(cleaned));
+        }
+        return cleaned;
+      }
+    }
   } catch (e) {}
 
-  const seedPayments = [
-    {
-      invoiceId: "INV-928104",
-      userEmail: "mehul.investor@gmail.com",
-      userName: "Mehul Patel",
-      planName: "Premium Elite",
-      amount: 7999,
-      date: "2026-11-15",
-      method: "Razorpay UPI",
-      status: "PAID"
-    },
-    {
-      invoiceId: "INV-817263",
-      userEmail: "trader.rahul@gmail.com",
-      userName: "Rahul Sharma",
-      planName: "Gold Pro",
-      amount: 4499,
-      date: "2026-11-10",
-      method: "Razorpay NetBanking",
-      status: "PAID"
-    }
-  ];
-  localStorage.setItem("liveipo_payments_db", JSON.stringify(seedPayments));
-  return seedPayments;
+  localStorage.setItem("liveipo_payments_db", JSON.stringify([]));
+  return [];
 }
 
 function refreshAdminDashboard() {
@@ -3231,6 +3200,7 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
   try {
     const localUsers = getAdminUsers();
     let cloudUsersPayload = [];
+    let hasAuthoritativeCloudUsers = false;
     if (workerAdminKey) {
       try {
         const emailsParam = localUsers.map(u => String((u && u.email) || "").trim().toLowerCase()).filter(Boolean).join(",");
@@ -3242,12 +3212,13 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
           const json = await res.json();
           if (json && json.status === "ok" && Array.isArray(json.users)) {
             cloudUsersPayload = json.users;
+            hasAuthoritativeCloudUsers = true;
           }
         }
       } catch (e) {}
     }
 
-    if (cloudUsersPayload.length === 0) {
+    if (!hasAuthoritativeCloudUsers && cloudUsersPayload.length === 0) {
       const uniqueEmails = Array.from(new Set(localUsers.map(u => String((u && u.email) || "").trim().toLowerCase()).filter(e => e.includes("@")))).slice(0, 24);
       const fetched = [];
       for (let i = 0; i < uniqueEmails.length; i += 3) {
@@ -3334,11 +3305,24 @@ async function pullCloudUsersAndTradesIntoAdmin(forceRefresh) {
       }
     });
 
+    let finalUsers = mergedUsers;
+    if (hasAuthoritativeCloudUsers) {
+      const cloudEmailSet = new Set(cloudUsersPayload.map(cu => String((cu && cu.email) || "").trim().toLowerCase()).filter(Boolean));
+      const pruned = mergedUsers.filter(u => {
+        const em = String((u && u.email) || "").trim().toLowerCase();
+        return em && (cloudEmailSet.has(em) || isAdminLifetimeOwner(em));
+      });
+      if (pruned.length !== mergedUsers.length) {
+        finalUsers = pruned;
+        usersChanged = true;
+      }
+    }
+
     if (usersChanged) {
-      localStorage.setItem("liveipo_users_db", JSON.stringify(mergedUsers));
+      localStorage.setItem("liveipo_users_db", JSON.stringify(finalUsers));
     }
     if (usersChanged || tradesChanged || forceRefresh) {
-      renderUsersTable(getAdminUsers());
+      refreshAdminDashboard();
       if (typeof renderMultiStrikeTradeHistoryTable === "function") renderMultiStrikeTradeHistoryTable();
       if (_activeAdminTradeExecModalNo !== null && document.getElementById("adminTradeExecModalOverlay")?.classList.contains("active")) {
         openAdminTradeExecutionBreakdownModal(_activeAdminTradeExecModalNo);
