@@ -13,8 +13,8 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="admin.css?v=20261226-3">
-  <link rel="stylesheet" href="style.css?v=20261226-3">
+  <link rel="stylesheet" href="admin.css?v=20261226-4">
+  <link rel="stylesheet" href="style.css?v=20261226-4">
 
   <!-- Immediate Admin Authentication Guard -->
   <script>
@@ -615,17 +615,32 @@
           </div>
         </div>
 
-        <div style="padding: 4px 18px 14px 18px;">
+        <div style="padding: 4px 18px 14px 18px; display: flex; flex-direction: column; gap: 12px;">
+          <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+              <div>
+                <div style="font-size: 12.5px; font-weight: 700; color: #0f172a;">✅ Shared Plan Content (All 4 Plans Include Same Features)</div>
+                <div style="font-size: 11.5px; color: #64748b;">એક જ જગ્યાએ 1 line = 1 bullet લખો — <strong>Basic, Silver, Gold અને Premium</strong> ચારેયમાં એકસરખા ફીચર્સ સેવ થશે.</div>
+              </div>
+              <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; padding: 4px 10px; cursor: pointer;">
+                <input type="checkbox" id="adminSyncSharedPlanFeatures" checked>
+                <span>Sync to all 4 plans on Save</span>
+              </label>
+            </div>
+            <textarea id="adminSharedPlanFeatures" rows="5" placeholder="1 feature per line..." style="width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px; line-height: 1.5; color: #1e293b; resize: vertical; font-family: inherit; box-sizing: border-box; background: #ffffff;"></textarea>
+          </div>
+
           <div class="table-responsive" style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; overflow-x: auto;">
             <table class="custom-table" style="margin: 0; min-width: 860px;">
               <thead>
                 <tr>
-                  <th style="width: 82px;">Plan</th>
-                  <th style="min-width: 220px;">Name, Subtitle &amp; Badge</th>
-                  <th style="width: 112px;">Price (₹)</th>
-                  <th style="width: 90px;">Days</th>
-                  <th style="min-width: 260px;">Plan Content / Features (1 line = 1 bullet) &amp; CTA</th>
-                  <th style="width: 132px;">Actions</th>
+                  <th style="width: 88px;">Plan</th>
+                  <th style="min-width: 230px;">Name, Subtitle, Badge &amp; Button</th>
+                  <th style="width: 96px;">Validity (Days)</th>
+                  <th style="width: 122px;">Basic Rate (₹)</th>
+                  <th style="width: 116px;">Plan Price (₹)</th>
+                  <th style="min-width: 165px;">Savings &amp; Discount</th>
+                  <th style="width: 126px;">Actions</th>
                 </tr>
               </thead>
               <tbody id="adminPlansConfigBody">
@@ -1681,9 +1696,9 @@
   </div>
 
   <!-- Admin JavaScript Logic -->
-  <script src="legal-pages.js?v=20261226-3"></script>
-  <script src="option-chain-engine.js?v=20261226-3"></script>
-  <script src="script.js?v=20261226-3"></script>
-  <script src="admin.js?v=20261226-3"></script>
+  <script src="legal-pages.js?v=20261226-4"></script>
+  <script src="option-chain-engine.js?v=20261226-4"></script>
+  <script src="script.js?v=20261226-4"></script>
+  <script src="admin.js?v=20261226-4"></script>
 </body>
 </html>

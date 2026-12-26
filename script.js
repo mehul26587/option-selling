@@ -272,68 +272,56 @@ let uploadedPaymentScreenshotDataUrl = "";
 window._pendingPlanAfterAuth = "";
 
 // Default Plans (with full editable descriptions, features, badge & CTA)
+const SHARED_DEFAULT_PLAN_FEATURES = [
+  "Live 3-Strike Basket Signals",
+  "Sensibull-Style Payoff Graph & Greeks",
+  "Private Telegram Channel (Auto PNG Alerts & 1-Time Link)",
+  "Day-by-Day Activity Log & CSV Reports",
+  "Fixed Target, Stop-Loss & Hedging Study"
+];
+
 const PLANS = {
   basic: {
     id: "basic",
-    name: "Basic Starter",
+    name: "Basic",
     description: "Perfect for small accounts learning safe option selling.",
-    price: 999,
+    price: 2999,
     durationDays: 30,
-    trades: "1-2 / day",
-    features: [
-      "1-2 Weekly Nifty Spreads",
-      "Fixed Target & Stop Loss",
-      "Free Hedging Guidance",
-      "Web Dashboard Access"
-    ],
+    trades: "All Live & Closed Trades",
+    features: [...SHARED_DEFAULT_PLAN_FEATURES],
     badge: "",
     buttonText: "Choose Basic"
   },
   silver: {
     id: "silver",
-    name: "Silver Trader",
+    name: "Silver",
     description: "Ideal for consistent monthly returns on NIFTY & BANKNIFTY.",
-    price: 2499,
+    price: 7999,
     durationDays: 90,
-    trades: "2-3 / day",
-    features: [
-      "2-3 High Probability Trades/Week",
-      "Iron Condors & Strangle Alerts",
-      "Expiry Day Zero-Hero Special Calls",
-      "Priority Support on WhatsApp"
-    ],
+    trades: "All Live & Closed Trades",
+    features: [...SHARED_DEFAULT_PLAN_FEATURES],
     badge: "MOST POPULAR",
     buttonText: "Choose Silver"
   },
   gold: {
     id: "gold",
-    name: "Gold Pro",
+    name: "Gold",
     description: "For serious derivative traders seeking professional hedging.",
-    price: 4499,
+    price: 14999,
     durationDays: 180,
-    trades: "3-5 / day + Hedging",
-    features: [
-      "4-5 Spreads across all Indices",
-      "Dynamic Adjustment & Roll-over Alerts",
-      "Intraday Delta Neutral Strategies",
-      "1-on-1 Portfolio Risk Review"
-    ],
+    trades: "All Live & Closed Trades",
+    features: [...SHARED_DEFAULT_PLAN_FEATURES],
     badge: "",
     buttonText: "Choose Gold"
   },
   premium: {
     id: "premium",
-    name: "Premium Elite",
+    name: "Premium",
     description: "Full year institutional level option selling signals.",
-    price: 7999,
+    price: 24999,
     durationDays: 365,
-    trades: "All Access + Direct Support",
-    features: [
-      "Unlimited Access to All Signals",
-      "Complete Algorithmic Logic Alerts",
-      "VIP Dedicated Desk Manager",
-      "Highest Margin Benefit Strategies"
-    ],
+    trades: "All Live & Closed Trades",
+    features: [...SHARED_DEFAULT_PLAN_FEATURES],
     badge: "",
     buttonText: "Choose Premium"
   }
@@ -407,20 +395,50 @@ function buildUpiPayUri(upiCfg, plan) {
   return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
 }
 
+function calculatePlanDiscountVsBasic(plan, basicPlan) {
+  const planPrice = Math.round(Number(plan && plan.price) || 0);
+  const planDays = Math.round(Number(plan && plan.durationDays) || 0);
+  const basicPrice = Number(basicPlan && basicPlan.price) || 0;
+  const basicDays = Number(basicPlan && basicPlan.durationDays) || 0;
+  const isBase = !plan || !basicPlan || plan.id === "basic" || basicPrice <= 0 || basicDays <= 0 || planDays <= 0;
+  if (isBase) {
+    return {
+      isBase: true,
+      hasDiscount: false,
+      regularPrice: planPrice,
+      savings: 0,
+      discountPct: 0
+    };
+  }
+  const regularPrice = Math.round(basicPrice * (planDays / basicDays));
+  const savings = Math.max(0, regularPrice - planPrice);
+  const discountPct = regularPrice > 0 && savings > 0 ? Math.round((savings / regularPrice) * 100) : 0;
+  return {
+    isBase: false,
+    hasDiscount: savings > 0 && discountPct > 0,
+    regularPrice,
+    savings,
+    discountPct
+  };
+}
+
 function syncFrontendPlanCards() {
   if (typeof document === "undefined") return;
   const plans = getDynamicPlans();
+  const basicPlan = plans.basic || Object.values(plans)[0];
   Object.keys(plans).forEach(key => {
     const card = document.querySelector(`[data-plan-key="${key}"]`);
     if (!card) return;
     const plan = plans[key];
     const nameEl = card.querySelector(".plan-name");
     const descEl = card.querySelector(".plan-desc");
+    const priceBoxEl = card.querySelector(".plan-price-box");
     const amountEl = card.querySelector(".plan-amount");
     const durEl = card.querySelector(".plan-duration");
     const featuresEl = card.querySelector(".plan-features");
     const btnEl = card.querySelector(".btn-select-plan");
     let badgeEl = card.querySelector(".popular-badge");
+    let discountEl = card.querySelector(".plan-discount-row");
 
     if (nameEl) nameEl.textContent = plan.name;
     if (descEl) {
@@ -429,6 +447,22 @@ function syncFrontendPlanCards() {
     }
     if (amountEl) amountEl.textContent = `₹${Number(plan.price || 0).toLocaleString("en-IN")}`;
     if (durEl) durEl.textContent = `/ ${plan.durationDays} Days`;
+
+    const disc = calculatePlanDiscountVsBasic(plan, basicPlan);
+    if (!discountEl && priceBoxEl && typeof document.createElement === "function" && typeof priceBoxEl.after === "function") {
+      discountEl = document.createElement("div");
+      discountEl.className = "plan-discount-row";
+      priceBoxEl.after(discountEl);
+    }
+    if (discountEl) {
+      if (disc.hasDiscount) {
+        if (discountEl.classList && typeof discountEl.classList.remove === "function") discountEl.classList.remove("is-base");
+        discountEl.innerHTML = `<span class="plan-mrp">₹${disc.regularPrice.toLocaleString("en-IN")}</span><span class="plan-save-pill">${disc.discountPct}% OFF</span><span class="plan-save-amt">Save ₹${disc.savings.toLocaleString("en-IN")}</span>`;
+      } else {
+        if (discountEl.classList && typeof discountEl.classList.add === "function") discountEl.classList.add("is-base");
+        discountEl.innerHTML = `<span class="plan-base-note">${disc.isBase ? `Base Rate (${Number(plan.durationDays || 30)} Days)` : "Standard Plan Rate"}</span>`;
+      }
+    }
 
     if (plan.badge && plan.badge.trim()) {
       if (card.classList && typeof card.classList.add === "function") card.classList.add("popular");
@@ -457,6 +491,7 @@ function syncFrontendPlanCards() {
 
 if (typeof window !== "undefined") {
   window.getDynamicPlans = getDynamicPlans;
+  window.calculatePlanDiscountVsBasic = calculatePlanDiscountVsBasic;
   window.syncFrontendPlanCards = syncFrontendPlanCards;
 }
 

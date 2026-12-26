@@ -648,64 +648,52 @@ function parseAndImportCSV(csvText) {
 // ==========================================
 // 6. PAYMENTS & TRANSACTIONS
 // ==========================================
+const SHARED_ADMIN_DEFAULT_FEATURES = [
+  "Live 3-Strike Basket Signals",
+  "Sensibull-Style Payoff Graph & Greeks",
+  "Private Telegram Channel (Auto PNG Alerts & 1-Time Link)",
+  "Day-by-Day Activity Log & CSV Reports",
+  "Fixed Target, Stop-Loss & Hedging Study"
+];
+
 const DEFAULT_ADMIN_PLANS = {
   basic: {
     id: "basic",
-    name: "Basic Starter",
+    name: "Basic",
     description: "Perfect for small accounts learning safe option selling.",
-    price: 999,
+    price: 2999,
     durationDays: 30,
-    features: [
-      "1-2 Weekly Nifty Spreads",
-      "Fixed Target & Stop Loss",
-      "Free Hedging Guidance",
-      "Web Dashboard Access"
-    ],
+    features: [...SHARED_ADMIN_DEFAULT_FEATURES],
     badge: "",
     buttonText: "Choose Basic"
   },
   silver: {
     id: "silver",
-    name: "Silver Trader",
+    name: "Silver",
     description: "Ideal for consistent monthly returns on NIFTY & BANKNIFTY.",
-    price: 2499,
+    price: 7999,
     durationDays: 90,
-    features: [
-      "2-3 High Probability Trades/Week",
-      "Iron Condors & Strangle Alerts",
-      "Expiry Day Zero-Hero Special Calls",
-      "Priority Support on WhatsApp"
-    ],
+    features: [...SHARED_ADMIN_DEFAULT_FEATURES],
     badge: "MOST POPULAR",
     buttonText: "Choose Silver"
   },
   gold: {
     id: "gold",
-    name: "Gold Pro",
+    name: "Gold",
     description: "For serious derivative traders seeking professional hedging.",
-    price: 4499,
+    price: 14999,
     durationDays: 180,
-    features: [
-      "4-5 Spreads across all Indices",
-      "Dynamic Adjustment & Roll-over Alerts",
-      "Intraday Delta Neutral Strategies",
-      "1-on-1 Portfolio Risk Review"
-    ],
+    features: [...SHARED_ADMIN_DEFAULT_FEATURES],
     badge: "",
     buttonText: "Choose Gold"
   },
   premium: {
     id: "premium",
-    name: "Premium Elite",
+    name: "Premium",
     description: "Full year institutional level option selling signals.",
-    price: 7999,
+    price: 24999,
     durationDays: 365,
-    features: [
-      "Unlimited Access to All Signals",
-      "Complete Algorithmic Logic Alerts",
-      "VIP Dedicated Desk Manager",
-      "Highest Margin Benefit Strategies"
-    ],
+    features: [...SHARED_ADMIN_DEFAULT_FEATURES],
     badge: "",
     buttonText: "Choose Premium"
   }
@@ -762,6 +750,82 @@ function getAdminPlansConfig() {
   return merged;
 }
 
+function calculateAdminPlanDiscountVsBasic(plan, basicPlan) {
+  const planPrice = Math.round(Number(plan && plan.price) || 0);
+  const planDays = Math.round(Number(plan && plan.durationDays) || 0);
+  const basicPrice = Number(basicPlan && basicPlan.price) || 0;
+  const basicDays = Number(basicPlan && basicPlan.durationDays) || 0;
+  const isBase = !plan || !basicPlan || plan.id === "basic" || basicPrice <= 0 || basicDays <= 0 || planDays <= 0;
+  if (isBase) {
+    return {
+      isBase: true,
+      hasDiscount: false,
+      regularPrice: planPrice,
+      savings: 0,
+      discountPct: 0
+    };
+  }
+  const regularPrice = Math.round(basicPrice * (planDays / basicDays));
+  const savings = Math.max(0, regularPrice - planPrice);
+  const discountPct = regularPrice > 0 && savings > 0 ? Math.round((savings / regularPrice) * 100) : 0;
+  return {
+    isBase: false,
+    hasDiscount: savings > 0 && discountPct > 0,
+    regularPrice,
+    savings,
+    discountPct
+  };
+}
+
+function arePlanFeatureArraysIdentical(plans) {
+  const keys = Object.keys(plans || {});
+  if (keys.length <= 1) return true;
+  const ref = (Array.isArray(plans[keys[0]].features) ? plans[keys[0]].features : []).join("\n");
+  return keys.every(k => ((Array.isArray(plans[k].features) ? plans[k].features : []).join("\n")) === ref);
+}
+
+function refreshAdminPlanDiscountPreviews() {
+  const plans = getAdminPlansConfig();
+  const keys = Object.keys(plans);
+  const basicPriceEl = document.getElementById("planPrice_basic");
+  const basicDaysEl = document.getElementById("planDays_basic");
+  const basicPlan = {
+    id: "basic",
+    price: (basicPriceEl && Number(basicPriceEl.value) > 0) ? Number(basicPriceEl.value) : (plans.basic ? plans.basic.price : 0),
+    durationDays: (basicDaysEl && Number(basicDaysEl.value) > 0) ? Number(basicDaysEl.value) : (plans.basic ? plans.basic.durationDays : 30)
+  };
+
+  keys.forEach(key => {
+    const pEl = document.getElementById(`planPrice_${key}`);
+    const dEl = document.getElementById(`planDays_${key}`);
+    const mrpEl = document.getElementById(`planMrp_${key}`);
+    const discEl = document.getElementById(`planDiscount_${key}`);
+    const curPlan = {
+      id: key,
+      price: (pEl && Number(pEl.value) > 0) ? Number(pEl.value) : plans[key].price,
+      durationDays: (dEl && Number(dEl.value) > 0) ? Number(dEl.value) : plans[key].durationDays
+    };
+    const disc = calculateAdminPlanDiscountVsBasic(curPlan, basicPlan);
+    if (mrpEl) {
+      mrpEl.innerHTML = disc.isBase
+        ? `<span style="font-size: 12px; color: #64748b; font-weight: 600;">Base Rate</span>`
+        : `<span style="font-size: 13px; color: #64748b; font-weight: 600; ${disc.hasDiscount ? "text-decoration: line-through;" : ""}">₹${disc.regularPrice.toLocaleString("en-IN")}</span>`;
+    }
+    if (discEl) {
+      if (disc.isBase) {
+        discEl.innerHTML = `<span style="font-size: 11.5px; color: #64748b; background: #f1f5f9; border: 1px solid #e2e8f0; padding: 3px 8px; border-radius: 999px; font-weight: 600;">Reference Plan</span>`;
+      } else if (disc.hasDiscount) {
+        discEl.innerHTML = `<div style="display:flex; flex-direction:column; align-items:flex-start; gap:3px;">
+          <span style="font-size: 11px; font-weight: 800; color: #065f46; background: #d1fae5; border: 1px solid #6ee7b7; padding: 2px 8px; border-radius: 999px;">${disc.discountPct}% OFF</span>
+          <span style="font-size: 12px; font-weight: 700; color: #059669;">Save ₹${disc.savings.toLocaleString("en-IN")}</span>
+        </div>`;
+      } else {
+        discEl.innerHTML = `<span style="font-size: 11.5px; color: #64748b; font-weight: 600;">No Discount</span>`;
+      }
+    }
+  });
+}
+
 function loadAdminUpiAndPlans() {
   const upiCfg = getAdminUpiConfig();
   const plans = getAdminPlansConfig();
@@ -771,12 +835,21 @@ function loadAdminUpiAndPlans() {
   if (upiInput) upiInput.value = upiCfg.upiId;
   if (payeeInput) payeeInput.value = upiCfg.payeeName;
 
+  const sharedEl = document.getElementById("adminSharedPlanFeatures");
+  const syncToggleEl = document.getElementById("adminSyncSharedPlanFeatures");
+  const basicRef = plans.basic || Object.values(plans)[0];
+  if (sharedEl) {
+    sharedEl.value = (basicRef && Array.isArray(basicRef.features) ? basicRef.features : []).join("\n");
+  }
+  if (syncToggleEl) {
+    syncToggleEl.checked = arePlanFeatureArraysIdentical(plans);
+  }
+
   const tbody = document.getElementById("adminPlansConfigBody");
   if (!tbody) return;
 
   tbody.innerHTML = Object.keys(plans).map(key => {
     const p = plans[key];
-    const featText = (Array.isArray(p.features) ? p.features : []).join("\n");
     return `
       <tr>
         <td style="vertical-align: top; padding-top: 12px;">
@@ -786,18 +859,19 @@ function loadAdminUpiAndPlans() {
         <td style="vertical-align: top;">
           <input type="text" id="planName_${key}" value="${escapeHtmlAttr(p.name)}" placeholder="Plan Display Name" style="width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 600; margin-bottom: 6px;" />
           <input type="text" id="planDesc_${key}" value="${escapeHtmlAttr(p.description || "")}" placeholder="Short subtitle / description..." style="width: 100%; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; color: #334155; margin-bottom: 6px;" />
-          <input type="text" id="planBadge_${key}" value="${escapeHtmlAttr(p.badge || "")}" placeholder="Badge (e.g. MOST POPULAR)" style="width: 100%; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11.5px; color: #1d4ed8; background: #f8fafc;" />
+          <div style="display: flex; gap: 6px;">
+            <input type="text" id="planBadge_${key}" value="${escapeHtmlAttr(p.badge || "")}" placeholder="Badge (e.g. MOST POPULAR)" style="flex: 1; padding: 4px 7px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11px; color: #1d4ed8; background: #f8fafc;" />
+            <input type="text" id="planBtn_${key}" value="${escapeHtmlAttr(p.buttonText || `Choose ${p.name}`)}" placeholder="Button text" style="flex: 1; padding: 4px 7px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11px; background: #f8fafc;" />
+          </div>
         </td>
         <td style="vertical-align: top;">
-          <input type="number" id="planPrice_${key}" value="${Number(p.price) || 1}" min="1" style="width: 102px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 700;" />
+          <input type="number" id="planDays_${key}" value="${Number(p.durationDays) || 30}" min="1" oninput="refreshAdminPlanDiscountPreviews()" style="width: 78px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-variant-numeric: tabular-nums;" />
         </td>
+        <td style="vertical-align: top; padding-top: 12px; font-variant-numeric: tabular-nums;" id="planMrp_${key}"></td>
         <td style="vertical-align: top;">
-          <input type="number" id="planDays_${key}" value="${Number(p.durationDays) || 30}" min="1" style="width: 78px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;" />
+          <input type="number" id="planPrice_${key}" value="${Number(p.price) || 1}" min="1" oninput="refreshAdminPlanDiscountPreviews()" style="width: 100px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;" />
         </td>
-        <td style="vertical-align: top;">
-          <textarea id="planFeatures_${key}" rows="4" placeholder="1 bullet point per line..." style="width: 100%; min-width: 240px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; line-height: 1.45; color: #1e293b; resize: vertical; font-family: inherit; margin-bottom: 6px;">${escapeHtmlAttr(featText)}</textarea>
-          <input type="text" id="planBtn_${key}" value="${escapeHtmlAttr(p.buttonText || `Choose ${p.name}`)}" placeholder="Button text (e.g. Choose Basic)" style="width: 100%; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 11.5px; background: #f8fafc;" />
-        </td>
+        <td style="vertical-align: top; padding-top: 10px; font-variant-numeric: tabular-nums;" id="planDiscount_${key}"></td>
         <td style="vertical-align: top;">
           <div style="display: flex; flex-direction: column; gap: 6px;">
             <button type="button" class="admin-btn-primary" style="padding: 6px 10px; font-size: 12px; font-weight: 600; justify-content: center;" onclick="openEditPlanModal('${key}')">
@@ -811,6 +885,8 @@ function loadAdminUpiAndPlans() {
       </tr>
     `;
   }).join("");
+
+  refreshAdminPlanDiscountPreviews();
 }
 
 function persistAdminPlansConfig(updatedPlans, upiConfigOpt) {
@@ -839,6 +915,13 @@ function saveAdminUpiAndPlans() {
   const cleanUpiCfg = { upiId, payeeName: payeeName || "LiveIPO Option Selling" };
   localStorage.setItem("liveipo_upi_config", JSON.stringify(cleanUpiCfg));
 
+  const sharedEl = document.getElementById("adminSharedPlanFeatures");
+  const syncToggleEl = document.getElementById("adminSyncSharedPlanFeatures");
+  const syncShared = Boolean(sharedEl && syncToggleEl && syncToggleEl.checked);
+  const sharedFeatures = sharedEl
+    ? sharedEl.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    : [];
+
   const currentPlans = getAdminPlansConfig();
   const updatedPlans = {};
   Object.keys(currentPlans).forEach(key => {
@@ -850,9 +933,11 @@ function saveAdminUpiAndPlans() {
     const featuresEl = document.getElementById(`planFeatures_${key}`);
     const btnEl = document.getElementById(`planBtn_${key}`);
     const cleanName = (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : currentPlans[key].name;
-    const features = featuresEl
-      ? featuresEl.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-      : [...(currentPlans[key].features || [])];
+    const features = syncShared
+      ? [...sharedFeatures]
+      : (featuresEl
+          ? featuresEl.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+          : [...(currentPlans[key].features || [])]);
     updatedPlans[key] = {
       id: key,
       name: cleanName,
@@ -866,7 +951,7 @@ function saveAdminUpiAndPlans() {
   });
 
   persistAdminPlansConfig(updatedPlans, cleanUpiCfg);
-  alert("✓ UPI ID અને Subscription Plans (કિંમત, વેલિડિટી અને કન્ટેન્ટ) ક્લાઉડ પર સેવ થઈ ગયા છે!");
+  alert("✓ UPI ID, Subscription Plans અને Shared Features (ઓટો ડિસ્કાઉન્ટ સાથે) ક્લાઉડ પર સેવ થઈ ગયા છે!");
 }
 
 function previewPlanUpiQr(planKey) {
@@ -3167,6 +3252,8 @@ if (typeof window !== "undefined") {
   window.removeEditPlanFeatureRow = removeEditPlanFeatureRow;
   window.handleEditPlanSubmit = handleEditPlanSubmit;
   window.getAdminPlansConfig = getAdminPlansConfig;
+  window.calculateAdminPlanDiscountVsBasic = calculateAdminPlanDiscountVsBasic;
+  window.refreshAdminPlanDiscountPreviews = refreshAdminPlanDiscountPreviews;
   window.loadAdminUpiAndPlans = loadAdminUpiAndPlans;
   window.saveAdminUpiAndPlans = saveAdminUpiAndPlans;
 }
