@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 
   <!-- External Stylesheets -->
-  <link rel="stylesheet" href="style.css?v=20261226-8">
+  <link rel="stylesheet" href="style.css?v=20261226-9">
 
   <!-- Google Identity Services (GSI) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -39,7 +39,7 @@
         <a onclick="switchTab('analytics')"><span class="icon">📈</span> PNL Analysis</a>
       </li>
       <li data-tab="trades">
-        <a onclick="switchTab('trades')"><span class="icon">📑</span> Trade History</a>
+        <a onclick="switchTab('trades')"><span class="icon">📑</span> Draft Positions</a>
       </li>
       <li data-tab="subscription">
         <a onclick="switchTab('subscription')"><span class="icon">👑</span> My Subscription</a>
@@ -134,29 +134,29 @@
         <div class="stats-grid phase-kpi-grid" id="dashboardMetricsSlot">
           <div class="stat-card">
             <div class="stat-header">
-              <span class="stat-label" id="dashClosedPnlLabel">Verified Closed P&amp;L</span>
+              <span class="stat-label" id="dashClosedPnlLabel">Closed Draft P&amp;L</span>
               <div class="stat-icon icon-green">₹</div>
             </div>
             <div class="stat-value" id="dashClosedPnlVal" style="color: #059669;">₹0</div>
-            <span class="stat-subtext" id="dashClosedPnlSubtext">Free historical performance record</span>
+            <span class="stat-subtext" id="dashClosedPnlSubtext">Educational historical study record</span>
           </div>
 
           <div class="stat-card">
             <div class="stat-header">
-              <span class="stat-label">Live Active Baskets</span>
+              <span class="stat-label">Active Draft Positions</span>
               <div class="stat-icon icon-blue">⚡</div>
             </div>
             <div class="stat-value" id="dashLiveSignalsVal">0</div>
-            <span class="stat-subtext" id="dashLiveSignalsSub">Premium live calls</span>
+            <span class="stat-subtext" id="dashLiveSignalsSub">Active draft study positions</span>
           </div>
 
           <div class="stat-card">
             <div class="stat-header">
-              <span class="stat-label">Win Accuracy</span>
+              <span class="stat-label">Historical Outcome Ratio</span>
               <div class="stat-icon icon-purple">🎯</div>
             </div>
             <div class="stat-value" id="dashAccuracyVal">--</div>
-            <span class="stat-subtext" id="dashAccuracySubtext">Closed basket success rate</span>
+            <span class="stat-subtext" id="dashAccuracySubtext">Closed draft positions study metric</span>
           </div>
 
           <div class="stat-card">
@@ -173,7 +173,7 @@
         <div class="dashboard-layout-grid">
           <div class="phase-empty-card" id="dashboardMainSlot">
             <div class="phase-card-head">
-              <h3>Premium Live Signals &amp; Exclusive Workspace</h3>
+              <h3>Active Draft Positions &amp; Study Workspace</h3>
               <span class="phase-slot-tag" id="dashWorkspaceAccessTag">🔒 Locked</span>
             </div>
             <div id="dashboardPremiumBody" style="padding: 14px;">
@@ -198,7 +198,7 @@
         <div class="phase-shell-header">
           <div>
             <h2>PNL Analysis</h2>
-            <p>Switch between Your Taken Trades P&amp;L and Overall Platform P&amp;L, with heatmap &amp; range breakdown.</p>
+            <p>Switch between Your Selected Draft Positions P&amp;L and Overall Platform Record, with heatmap &amp; range breakdown.</p>
           </div>
           <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
             <div id="pnlPageScopeSwitcher" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
@@ -244,7 +244,7 @@
               <div class="stat-icon icon-green">+</div>
             </div>
             <div class="stat-value profit" id="pnlCardTotalProfit">₹0</div>
-            <span class="stat-subtext">Gross profitable trades in range</span>
+            <span class="stat-subtext">Positive draft positions in range</span>
           </div>
 
           <div class="stat-card">
@@ -253,7 +253,7 @@
               <div class="stat-icon icon-amber">-</div>
             </div>
             <div class="stat-value" id="pnlCardTotalLoss" style="color: #dc2626;">₹0</div>
-            <span class="stat-subtext">Gross losing trades in range</span>
+            <span class="stat-subtext">Negative draft positions in range</span>
           </div>
 
           <div class="stat-card">
@@ -271,7 +271,7 @@
           <div class="pnl-heatmap-header">
             <div>
               <h3>Calendar P&amp;L Heatmap</h3>
-              <span class="pnl-heatmap-sub">Green = Profit &bull; Red = Loss &bull; Gray = No Trade Data (hover any day)</span>
+              <span class="pnl-heatmap-sub">Green = Profit &bull; Red = Loss &bull; Gray = No Draft Data (hover any day)</span>
             </div>
             <div class="pnl-legend">
               <span class="pnl-legend-label">Loss</span>
@@ -297,11 +297,11 @@
               <span class="pnl-strip-val" id="stripRealisedPnl">₹0</span>
             </div>
             <div class="pnl-strip-item">
-              <span class="pnl-strip-label">Profit Days / Trades</span>
+              <span class="pnl-strip-label">Positive Days / Drafts</span>
               <span class="pnl-strip-val" id="stripProfitCount" style="color: #0f172a;">0</span>
             </div>
             <div class="pnl-strip-item">
-              <span class="pnl-strip-label">Loss Days / Trades</span>
+              <span class="pnl-strip-label">Negative Days / Drafts</span>
               <span class="pnl-strip-val" id="stripLossCount" style="color: #0f172a;">0</span>
             </div>
             <div class="pnl-strip-item">
@@ -323,15 +323,15 @@
           <div class="trade-filter-bar" style="flex-wrap: wrap; gap: 10px;">
             <div>
               <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">Selected Range P&amp;L Breakdown (Executed vs Not Executed Bifurcation)</h3>
-              <span style="font-size: 11.5px; color: #64748b;">માર્ક કરો કે તમે કયો ટ્રેડ એક્ઝિક્યુટ કર્યો છે અને કયો નથી કર્યો — My Executed P&amp;L અને Admin પેનલમાં બંને જગ્યાએ તરત અપડેટ થશે.</span>
+              <span style="font-size: 11.5px; color: #64748b;">માર્ક કરો કે તમે કઈ ડ્રાફ્ટ પોઝિશન સ્ટડી / ફોલો કરી છે અને કઈ નથી કરી — Personal P&amp;L અને Admin પેનલમાં બંને જગ્યાએ તરત અપડેટ થશે.</span>
             </div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <div id="pnlBreakdownExecFilterGroup" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
-                <button type="button" id="pnlExecFilterAllBtn" onclick="setPnlBreakdownExecFilter('all')" style="border: none; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;">📋 All Trades</button>
+                <button type="button" id="pnlExecFilterAllBtn" onclick="setPnlBreakdownExecFilter('all')" style="border: none; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;">📋 All Drafts</button>
                 <button type="button" id="pnlExecFilterTakenBtn" onclick="setPnlBreakdownExecFilter('executed')" style="border: none; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;">✅ Executed</button>
                 <button type="button" id="pnlExecFilterMissedBtn" onclick="setPnlBreakdownExecFilter('not_executed')" style="border: none; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;">❌ Not Executed</button>
               </div>
-              <span id="pnlTableCountBadge" style="font-size: 12px; font-weight: 600; color: #64748b;">0 Trades in Range</span>
+              <span id="pnlTableCountBadge" style="font-size: 12px; font-weight: 600; color: #64748b;">0 Draft Positions in Range</span>
             </div>
           </div>
           <div class="table-responsive">
@@ -339,7 +339,7 @@
               <thead>
                 <tr>
                   <th>Date</th>
-                  <th>Trade ID / Basket</th>
+                  <th>Draft ID / Basket</th>
                   <th>Index / Symbol</th>
                   <th>Strategy</th>
                   <th>Status</th>
@@ -363,10 +363,10 @@
       <section class="tab-content" id="tab-trades">
         <div class="phase-shell-header">
           <div>
-            <h2>Trade History</h2>
-            <p>Active Draft Positions published from Admin Terminal automatically move to Closed Draft Positions &amp; PNL Analysis upon closing.</p>
+            <h2>Draft Positions</h2>
+            <p>Educational Active Draft Positions published from Admin Terminal automatically move to Closed Draft Positions &amp; PNL Analysis upon closing.</p>
           </div>
-          <span class="phase-stage-badge" id="liveTradeStatusPill">Live Sync Active</span>
+          <span class="phase-stage-badge" id="liveTradeStatusPill">Educational Sync Active</span>
         </div>
 
         <!-- Live Trade / New Trade Section (Premium Content: Locked for Guest/Free/Expired, Unlocked for Paid Verified Email) -->
@@ -387,7 +387,7 @@
               <thead>
                 <tr>
                   <th style="width: 36px;">Sr.No</th>
-                  <th style="width: 78px;">Trade ID</th>
+                  <th style="width: 78px;">Draft ID</th>
                   <th>Date</th>
                   <th>Index</th>
                   <th>Strategy</th>
@@ -413,13 +413,13 @@
         <div class="section-head" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
           <h3 id="thSummaryHeading" style="font-size: 15px; font-weight: 700; color: #1e293b; margin: 0;">A. Closed Draft Positions Summary</h3>
           <div id="tradeHistoryScopeSwitcher" style="display: inline-flex; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 3px; gap: 3px;">
-            <button type="button" id="thScopeOverallBtn" onclick="setTradeHistoryScope('overall')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">🌐 Overall Trades (Mark Executed)</button>
-            <button type="button" id="thScopeMyBtn" onclick="setTradeHistoryScope('my')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">👤 My Executed Trades Only</button>
+            <button type="button" id="thScopeOverallBtn" onclick="setTradeHistoryScope('overall')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">🌐 Overall Draft Positions</button>
+            <button type="button" id="thScopeMyBtn" onclick="setTradeHistoryScope('my')" style="border: none; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;">👤 My Selected Draft Positions</button>
           </div>
         </div>
         <div class="trade-summary-grid-6" id="tradeSummaryGrid">
           <div class="stat-card">
-            <div class="stat-label">Total Trades Taken</div>
+            <div class="stat-label">Total Draft Positions</div>
             <div class="stat-value" id="thSumTotalTrades" style="margin-top: 8px;">0</div>
           </div>
           <div class="stat-card">
@@ -435,11 +435,11 @@
             <div class="stat-value" id="thSumNetPnl" style="margin-top: 8px;">₹0</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">Successful Trades</div>
+            <div class="stat-label">Positive Draft Positions</div>
             <div class="stat-value" id="thSumWins" style="margin-top: 8px; color: #059669;">0</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">Failed Trades</div>
+            <div class="stat-label">Negative Draft Positions</div>
             <div class="stat-value" id="thSumLosses" style="margin-top: 8px; color: #dc2626;">0</div>
           </div>
         </div>
@@ -451,7 +451,7 @@
               <h3 style="font-size: 15.5px; font-weight: 700; color: #0f172a; margin: 0;">B. Closed Draft Positions</h3>
             </div>
             <div class="trade-filter-controls">
-              <input type="text" id="thSearchTradeId" class="filter-control-input" placeholder="Trade ID (TRD-101)" aria-label="Search or View Trade ID" oninput="renderFrontendTradeHistoryPage()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); if(typeof lookupAndOpenTradeById==='function') lookupAndOpenTradeById('thSearchTradeId'); }" style="width: 148px;">
+              <input type="text" id="thSearchTradeId" class="filter-control-input" placeholder="Draft ID (TRD-101)" aria-label="Search or View Draft ID" oninput="renderFrontendTradeHistoryPage()" onkeydown="if(event.key==='Enter'){ event.preventDefault(); if(typeof lookupAndOpenTradeById==='function') lookupAndOpenTradeById('thSearchTradeId'); }" style="width: 148px;">
               <input type="date" id="thFilterDate" class="filter-control-input" aria-label="Filter by date" onchange="renderFrontendTradeHistoryPage()">
               <button type="button" class="btn-export" style="padding: 5px 10px; font-size: 11.5px;" onclick="resetTradeHistoryFilters()">Clear Date</button>
               <select id="thFilterOutcome" class="filter-control-input" aria-label="Filter Profit or Loss" onchange="renderFrontendTradeHistoryPage()">
@@ -459,7 +459,7 @@
                 <option value="profit">Profit Only</option>
                 <option value="loss">Loss Only</option>
               </select>
-              <select id="thSortBy" class="filter-control-input" aria-label="Sort trades" onchange="renderFrontendTradeHistoryPage()">
+              <select id="thSortBy" class="filter-control-input" aria-label="Sort draft positions" onchange="renderFrontendTradeHistoryPage()">
                 <option value="date_desc">Sort: Latest First</option>
                 <option value="pnl_desc">Highest Profit</option>
                 <option value="pnl_asc">Highest Loss</option>
@@ -473,7 +473,7 @@
               <thead>
                 <tr>
                   <th style="width: 36px;">Sr.No</th>
-                  <th style="width: 78px;">Trade ID</th>
+                  <th style="width: 78px;">Draft ID</th>
                   <th>Date</th>
                   <th>Index</th>
                   <th>Strategy</th>
@@ -876,8 +876,8 @@
   <div class="toast-msg" id="toastNotification"></div>
 
   <!-- JavaScript -->
-  <script src="legal-pages.js?v=20261226-8"></script>
-  <script src="option-chain-engine.js?v=20261226-8"></script>
-  <script src="script.js?v=20261226-8"></script>
+  <script src="legal-pages.js?v=20261226-9"></script>
+  <script src="option-chain-engine.js?v=20261226-9"></script>
+  <script src="script.js?v=20261226-9"></script>
 </body>
 </html>

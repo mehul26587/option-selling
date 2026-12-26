@@ -213,7 +213,7 @@ function openPremiumPromptModal() {
     if (titleEl) titleEl.textContent = "Subscription Required";
     msgEl.textContent = ctx.pendingPayment
       ? `Your payment (${ctx.pendingPayment.invoiceId}) for ${ctx.email} is currently Pending Verification. Premium features will unlock automatically once verified.`
-      : `You are signed in as ${ctx.email} (Free Account). Purchase a subscription plan to unlock premium live trades & downloads.`;
+      : `You are signed in as ${ctx.email} (Free Account). Purchase a subscription plan to unlock Active Draft Positions & downloads.`;
     actionsEl.innerHTML = `
       <button type="button" class="btn-select-plan" style="max-width: 220px; padding: 10px 18px;" onclick="closePremiumPromptModal(); switchTab('pricing');">💳 Buy Subscription</button>
       <button type="button" class="btn-export" style="padding: 10px 16px; font-weight: 600;" onclick="closePremiumPromptModal(); switchTab('subscription');">👑 My Subscription</button>
@@ -1628,7 +1628,7 @@ function openTradeDetailByIdModal(tradeIdOrQuery, opts) {
     `
     : (canSeeFull && accessCtx.isLoggedIn
         ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><span style="font-size:12px; color:#475569; font-weight:600;">My Execution Status:</span>${buildTradeExecutionToggleHtml(commonId, isTaken, { compact: false })}</div>`
-        : (!canSeeFull ? `<button type="button" class="btn-select-plan" style="width:auto; padding:7px 14px; font-size:12.5px;" onclick="closeTradeDetailByIdModal(); handleLockedFeatureClick();">🔓 Unlock Live Trade Details</button>` : ""));
+        : (!canSeeFull ? `<button type="button" class="btn-select-plan" style="width:auto; padding:7px 14px; font-size:12.5px;" onclick="closeTradeDetailByIdModal(); handleLockedFeatureClick();">🔓 Unlock Active Draft Position</button>` : ""));
 
   let bodyHtml = "";
   if (!canSeeFull || !analysis) {
@@ -1649,7 +1649,7 @@ function openTradeDetailByIdModal(tradeIdOrQuery, opts) {
     }).join("");
     bodyHtml = `
       <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:10px; padding:12px 14px; margin-bottom:14px; font-size:13px; color:#92400e;">
-        🔒 <strong>Active LIVE Signal Locked:</strong> Subscribe or log in with an active plan to unlock live strikes, entries, Payoff Graph, Greeks, and Day-by-Day analytics.
+        🔒 <strong>Active Draft Position Locked:</strong> Subscribe or log in with an active plan to unlock educational draft strikes, entries, Payoff Graph, Greeks, and Day-by-Day study logs.
       </div>
       <div class="table-responsive" style="border:1px solid #cbd5e1; border-radius:8px;">
         <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
@@ -2026,7 +2026,7 @@ function openTradeDetailByIdModal(tradeIdOrQuery, opts) {
         <div style="padding:13px 18px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:10px; background:#ffffff;">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <span style="background:#1d4ed8; color:#ffffff; font-weight:700; font-size:13px; padding:4px 11px; border-radius:7px;">${escapePlanHtml(commonId)}</span>
-            <span class="${isLive ? "badge-status-live" : "badge-status-closed"}">${isLive ? '<span class="live-pulse-dot"></span> LIVE' : "CLOSED"}</span>
+            <span class="${isLive ? "badge-status-live" : "badge-status-closed"}">${isLive ? '<span class="live-pulse-dot"></span> ACTIVE DRAFT' : "CLOSED DRAFT"}</span>
             <span style="font-size:15px; font-weight:700; color:#0f172a;">${escapePlanHtml(trade.index || "NIFTY")} &bull; ${escapePlanHtml(trade.strategy || "LiveIPO Pro")}</span>
             <span style="font-size:12px; font-weight:700; color:${canSeeFull ? (totalProfit >= 0 ? "#059669" : "#dc2626") : "#b45309"}; background:#f8fafc; border:1px solid #e2e8f0; border-radius:999px; padding:2px 10px;">${canSeeFull ? `P&L: ${pnlText}` : "🔒 Locked"}</span>
           </div>
@@ -3471,11 +3471,11 @@ function buildUserTelegramAccessCardHtml(ctx) {
             <span style="background:#ffffff; color:#059669; border:1px solid #a7f3d0; padding:3px 10px; border-radius:999px; font-size:11.5px; font-weight:700;">${ctx.isLifetime ? "∞ Lifetime Unlimited" : `${ctx.daysLeft} Days Remaining`}</span>
           </div>
           <p style="font-size: 13.5px; color: #334155; margin: 0 0 14px 0; line-height: 1.5;">
-            Welcome back, <strong>${ctx.name}</strong> (<code>${ctx.email}</code>). ${ctx.isLifetime ? "Your Owner ID has permanent lifetime access to all premium features —" : ""} There are currently <strong>${liveCount} active live trade basket(s)</strong> unlocked with exact strikes, entries, live LTPs &amp; CSV reports.
+            Welcome back, <strong>${ctx.name}</strong> (<code>${ctx.email}</code>). ${ctx.isLifetime ? "Your Owner ID has permanent lifetime access to all study features —" : ""} There are currently <strong>${liveCount} Active Draft Position(s)</strong> unlocked with exact strikes, entries, live LTPs &amp; CSV reports.
           </p>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button type="button" class="btn-select-plan" style="max-width:210px; padding:9px 14px;" onclick="switchTab('trades')">🟢 View Live Signals</button>
-            <button type="button" class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Trade Report</button>
+            <button type="button" class="btn-select-plan" style="max-width:210px; padding:9px 14px;" onclick="switchTab('trades')">🟢 View Active Draft Positions</button>
+            <button type="button" class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Study Report</button>
           </div>
           ${buildUserTelegramAccessCardHtml(ctx)}
         </div>
@@ -3484,7 +3484,7 @@ function buildUserTelegramAccessCardHtml(ctx) {
       mainBody.innerHTML = `
         <div style="background: #f8fafc; border: 1.5px dashed #cbd5e1; border-radius: 12px; padding: 24px; text-align: center;">
           <div style="font-size: 30px; margin-bottom: 8px;">🔒</div>
-          <h4 style="font-size: 16px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0;">Premium Live Signals &amp; Exclusive Workspace</h4>
+          <h4 style="font-size: 16px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0;">Active Draft Positions &amp; Study Workspace</h4>
           <p style="font-size: 13.5px; color: #334155; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
             To access premium features and exclusive content, please login and purchase a subscription.
           </p>
@@ -3500,7 +3500,7 @@ function buildUserTelegramAccessCardHtml(ctx) {
           <div style="font-size: 28px; margin-bottom: 8px;">⚠️</div>
           <h4 style="font-size: 16px; font-weight: 700; color: #991b1b; margin: 0 0 8px 0;">Subscription Expired (${ctx.plan})</h4>
           <p style="font-size: 13.5px; color: #7f1d1d; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
-            Your subscription for <strong>${ctx.email}</strong> expired on <strong>${formatIsoDateToDmy(ctx.expiryDate)}</strong>. Closed P&amp;L Analysis &amp; Trade History remain available; renew to restore premium features.
+            Your subscription for <strong>${ctx.email}</strong> expired on <strong>${formatIsoDateToDmy(ctx.expiryDate)}</strong>. Closed Draft Positions &amp; P&amp;L Analysis remain available; renew to restore Active Draft Positions.
           </p>
           <button type="button" class="btn-select-plan" style="max-width:220px; padding:9px 16px; margin:0 auto;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
           ${buildUserTelegramAccessCardHtml(ctx)}
@@ -3510,9 +3510,9 @@ function buildUserTelegramAccessCardHtml(ctx) {
       mainBody.innerHTML = `
         <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; padding: 22px; text-align: center;">
           <div style="font-size: 28px; margin-bottom: 8px;">🔐</div>
-          <h4 style="font-size: 16px; font-weight: 700; color: #92400e; margin: 0 0 8px 0;">Free Account &mdash; Upgrade to Unlock Premium Signals</h4>
+          <h4 style="font-size: 16px; font-weight: 700; color: #92400e; margin: 0 0 8px 0;">Free Account &mdash; Upgrade to Unlock Active Draft Positions</h4>
           <p style="font-size: 13.5px; color: #78350f; max-width: 480px; margin: 0 auto 16px; line-height: 1.55;">
-            Signed in as <strong>${ctx.email}</strong>. You have access to PNL Analysis &amp; Closed Trade History. ${ctx.pendingPayment ? `Payment <strong>${ctx.pendingPayment.invoiceId}</strong> is currently <strong>Pending Verification</strong>.` : "Purchase a subscription to unlock Live Trades &amp; Downloads."}
+            Signed in as <strong>${ctx.email}</strong>. You have access to PNL Analysis &amp; Closed Draft Positions. ${ctx.pendingPayment ? `Payment <strong>${ctx.pendingPayment.invoiceId}</strong> is currently <strong>Pending Verification</strong>.` : "Purchase a subscription to unlock Active Draft Positions &amp; Downloads."}
           </p>
           <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
             <button type="button" class="btn-select-plan" style="max-width:200px; padding:9px 14px;" onclick="switchTab('pricing')">💳 Buy Subscription</button>
@@ -3533,7 +3533,7 @@ function buildUserTelegramAccessCardHtml(ctx) {
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('analytics')">📈 Free PNL Analysis</button>
-          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('trades')">📑 Trade History</button>
+          <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('trades')">📑 Draft Positions</button>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn-export" style="flex:1;" onclick="switchTab('subscription')">👑 My Subscription</button>
@@ -4300,7 +4300,7 @@ function renderSubscriptionTab(userData) {
           <span style="background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; font-weight: 800; padding: 6px 14px; border-radius: 20px; font-size: 12.5px;">FREE USER (PREMIUM LOCKED)</span>
         </div>
         <p style="font-size: 13.5px; color: #475569; margin: 0 0 18px 0;">
-          PNL Analysis and Closed Trade History are unlocked. Purchase a verified subscription plan below to unlock Live Signals &amp; Downloads for <strong>${ctx.email}</strong>:
+          PNL Analysis and Closed Draft Positions are unlocked. Purchase a verified subscription plan below to unlock Active Draft Positions &amp; Downloads for <strong>${ctx.email}</strong>:
         </p>
         <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-bottom:18px;">
           ${planPreviewCards}
@@ -4373,8 +4373,8 @@ function renderSubscriptionTab(userData) {
       <div style="display: flex; gap: 12px; flex-wrap: wrap;">
         ${isLifetime ? "" : `<button class="btn-select-plan" style="max-width: 220px;" onclick="switchTab('pricing')">${isExpired ? "🔄 Renew Subscription" : "⚡ Upgrade Plan"}</button>`}
         ${!isExpired ? `
-          <button class="btn-export" onclick="switchTab('trades')">🟢 View Live Signals</button>
-          <button class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Trade CSV</button>
+          <button class="btn-export" onclick="switchTab('trades')">🟢 View Active Draft Positions</button>
+          <button class="btn-export" onclick="handleProtectedCsvDownload()">📥 Download Draft CSV</button>
           ${isLifetime ? `<button class="btn-export" onclick="switchTab('analytics')">📈 PNL Analysis</button>` : ""}
         ` : ""}
       </div>
@@ -4691,7 +4691,7 @@ function switchTab(tabId) {
   const titles = {
     dashboard: { title: "Dashboard", sub: "Overview workspace and portfolio layout" },
     analytics: { title: "PNL Analysis", sub: "Monthly, Quarterly, Yearly & Custom Date Range analysis structure" },
-    trades: { title: "Trade History", sub: "Trade summary metrics & detailed historical trade log" },
+    trades: { title: "Draft Positions", sub: "Active & Closed Draft Positions for educational and analytical study" },
     subscription: { title: "My Subscription", sub: "Current plan, dates, payment details & subscription status" },
     pricing: { title: "Plan & Pricing", sub: "Compare membership plans, validity & pricing options" }
   };
@@ -4822,14 +4822,14 @@ function renderFrontendTradeHistoryPage() {
       lockBanner.style.display = "flex";
       lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#fef2f2; border-bottom:1px solid #fecaca; color:#991b1b; font-size:13px;";
       lockBanner.innerHTML = `
-        <span>⚠️ <strong>Subscription Expired (${formatIsoDateToDmy(ctx.expiryDate)}):</strong> Your premium access is paused. Free closed history stays visible — renew to unlock Live Trades.</span>
+        <span>⚠️ <strong>Subscription Expired (${formatIsoDateToDmy(ctx.expiryDate)}):</strong> Your study access is paused. Closed Draft Positions remain visible — renew to unlock Active Draft Positions.</span>
         <button type="button" class="btn-select-plan" style="width:auto; padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">🔄 Renew Subscription</button>
       `;
     } else {
       lockBanner.style.display = "flex";
       lockBanner.style.cssText = "display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:12px 16px; background:#eff6ff; border-bottom:1px solid #bfdbfe; color:#1e3a8a; font-size:13px;";
       lockBanner.innerHTML = `
-        <span>🔐 <strong>Free Account (${ctx.email}):</strong> ${ctx.pendingPayment ? `Payment <code>${ctx.pendingPayment.invoiceId}</code> is awaiting verification.` : "Live Trades &amp; Entry prices are locked for Free users."}</span>
+        <span>🔐 <strong>Free Account (${ctx.email}):</strong> ${ctx.pendingPayment ? `Payment <code>${ctx.pendingPayment.invoiceId}</code> is awaiting verification.` : "Active Draft Positions &amp; Entry prices are locked for Free users."}</span>
         <button type="button" class="btn-select-plan" style="width:auto; padding:6px 14px; font-size:12px;" onclick="switchTab('pricing')">💳 Buy Subscription</button>
       `;
     }
@@ -4846,8 +4846,8 @@ function renderFrontendTradeHistoryPage() {
   const myTakenCount = myTakenClosedCount + myTakenLiveCount;
   if (thMyBtnEl) {
     thMyBtnEl.textContent = ctx.isLoggedIn
-      ? `👤 My Executed Trades (${myTakenClosedCount} Closed${myTakenLiveCount ? ` + ${myTakenLiveCount} Live` : ""})`
-      : "👤 My Executed Trades Only";
+      ? `👤 My Selected Draft Positions (${myTakenClosedCount} Closed${myTakenLiveCount ? ` + ${myTakenLiveCount} Active` : ""})`
+      : "👤 My Selected Draft Positions";
   }
 
   const filterTradeId = (document.getElementById("thSearchTradeId")?.value || "").trim().toUpperCase();
@@ -5177,17 +5177,17 @@ function renderPnlAnalysisPage() {
     if (!accessCtx.isLoggedIn) {
       noticeBanner.innerHTML = `
         <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #334155;">
-          <span>🌐 <strong>Overall Platform P&amp;L (Common Record):</strong> Login with your email to separate <strong>My Executed Trades</strong> vs <strong>Not Executed Trades</strong>.</span>
+          <span>🌐 <strong>Overall Platform P&amp;L (Common Record):</strong> Login with your email to separate <strong>My Selected Draft Positions</strong> vs <strong>Other Draft Positions</strong>.</span>
           <button type="button" class="btn-select-plan" style="max-width: 170px; padding: 6px 12px; font-size: 12px;" onclick="openAuthModal()">🔐 Login / Sign Up</button>
         </div>
       `;
     } else if (isMyScope) {
-      const liveText = accessCtx.isPremium ? ` | Live: <strong>${formatSignedInr(executedLiveNet)}</strong>` : "";
+      const liveText = accessCtx.isPremium ? ` | Active Draft: <strong>${formatSignedInr(executedLiveNet)}</strong>` : "";
       noticeBanner.innerHTML = `
         <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #1e3a8a;">
-          <span>👤 <strong>My Executed P&amp;L (${accessCtx.email}):</strong> ✅ <strong>${totalExecCount} Executed</strong> (${executedClosedInRange.length} Closed, ${executedLiveInRange.length} Live — Realised: <strong>${formatSignedInr(executedClosedNet)}</strong>${liveText}) &bull; ❌ <strong>${totalMissedCount} Not Executed</strong> (Overall Only)</span>
+          <span>👤 <strong>My Draft Positions P&amp;L (${accessCtx.email}):</strong> ✅ <strong>${totalExecCount} Selected</strong> (${executedClosedInRange.length} Closed, ${executedLiveInRange.length} Active — Realised: <strong>${formatSignedInr(executedClosedNet)}</strong>${liveText}) &bull; ❌ <strong>${totalMissedCount} Not Selected</strong> (Overall Only)</span>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="switchTab('trades')">✅ Go to Trade History</button>
+            <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="switchTab('trades')">✅ Go to Draft Positions</button>
             <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="setGlobalPnlScope('overall')">🌐 View Overall</button>
           </div>
         </div>
@@ -5195,8 +5195,8 @@ function renderPnlAnalysisPage() {
     } else {
       noticeBanner.innerHTML = `
         <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 11px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13px; color: #065f46;">
-          <span>🌐 <strong>Overall Platform P&amp;L (${accessCtx.email}):</strong> ✅ <strong>${totalExecCount} Executed</strong> &bull; ❌ <strong>${totalMissedCount} Not Executed</strong>. નીચે ટેબલમાં <strong>Executed</strong> / <strong>Not Executed</strong> બટનથી સીધું માર્ક કરી શકાય છે.</span>
-          <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="setGlobalPnlScope('my')">👤 Switch to My Executed P&amp;L</button>
+          <span>🌐 <strong>Overall Draft Positions P&amp;L (${accessCtx.email}):</strong> ✅ <strong>${totalExecCount} Selected</strong> &bull; ❌ <strong>${totalMissedCount} Not Selected</strong>. નીચે ટેબલમાં બટનથી સીધું માર્ક કરી શકાય છે.</span>
+          <button type="button" class="btn-export" style="padding: 5px 11px; font-size: 12px;" onclick="setGlobalPnlScope('my')">👤 Switch to My Draft P&amp;L</button>
         </div>
       `;
     }
@@ -5212,10 +5212,10 @@ function renderPnlAnalysisPage() {
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px;">
           <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:10px; padding:12px 14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-              <span style="font-size:12px; font-weight:700; color:#15803d;">✅ Executed Trades (My P&amp;L)</span>
-              <span style="background:#dcfce7; color:#166534; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">${totalExecCount} Trade${totalExecCount === 1 ? "" : "s"}</span>
+              <span style="font-size:12px; font-weight:700; color:#15803d;">✅ Selected Draft Positions (My P&amp;L)</span>
+              <span style="background:#dcfce7; color:#166534; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700;">${totalExecCount} Draft${totalExecCount === 1 ? "" : "s"}</span>
             </div>
-            <div style="font-size:12.5px; color:#1e293b;">Closed (${executedClosedInRange.length}): <strong>${formatSignedInr(executedClosedNet)}</strong> &bull; Live (${executedLiveInRange.length}): <strong>${execLiveDisplay}</strong></div>
+            <div style="font-size:12.5px; color:#1e293b;">Closed Draft (${executedClosedInRange.length}): <strong>${formatSignedInr(executedClosedNet)}</strong> &bull; Active Draft (${executedLiveInRange.length}): <strong>${execLiveDisplay}</strong></div>
           </div>
           <div style="background:#fff7ed; border:1px solid #fed7aa; border-radius:10px; padding:12px 14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -5436,7 +5436,7 @@ function renderPnlAnalysisPage() {
             <td><button type="button" class="trade-id-chip" onclick="openTradeDetailByIdModal('${cid}')" title="View Full Basket Details (${cid})">${cid}</button></td>
             <td><strong>${t.symbol}</strong></td>
             <td>${t.strategy}</td>
-            <td><span style="${statusCls} padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700;">${t.status} (${isLiveRow ? "Unrealised" : "Realised"})</span></td>
+            <td><span style="${statusCls} padding: 3px 8px; border-radius: 5px; font-size: 11px; font-weight: 700;">${isLiveRow ? "ACTIVE DRAFT (Unrealised)" : "CLOSED DRAFT (Realised)"}</span></td>
             <td>${takenCellBtn}</td>
             <td>${scopeBadgeHtml}</td>
             <td>${pnlCellHtml}</td>
